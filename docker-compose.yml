@@ -18,6 +18,10 @@ services:
       - DATA_DIR=/data
       - BLE_ENABLED=true
       - SCALE_MAC=${SCALE_MAC:-}
+      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
+      - AUTH_PASSWORD=${AUTH_PASSWORD:-}
+      - AUTH_PASSWORD_HASH=${AUTH_PASSWORD_HASH:-}
+      - AUTH_SESSION_DAYS=${AUTH_SESSION_DAYS:-90}
       - PULSE_SERVER=unix:/run/pulse/native
       - PULSE_COOKIE=/etc/pulse-cookie
       - PULSE_UID=${PULSE_UID:-1000}

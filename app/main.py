@@ -15,12 +15,13 @@ import re
 import time
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import BaseModel, Field
 
+from app.auth import AuthManager, COOKIE_NAME
 from app.database import Database
 from app.protocol import (
     BlueZManufacturerTracker,
@@ -42,6 +43,10 @@ BLE_ENABLED = os.getenv("BLE_ENABLED", "true").lower() not in ("0", "false", "no
 STATIC_DIR = Path(__file__).parent / "static"
 
 db = Database(DB_PATH)
+auth = AuthManager(
+    data_dir=DATA_DIR,
+    session_days=int(os.getenv("AUTH_SESSION_DAYS", "90")),
+)
 
 
 def slugify(text: str) -> str:
@@ -324,7 +329,37 @@ async def lifespan(_app: FastAPI):
         await service.stop()
 
 
-app = FastAPI(title="Balança Inteligente", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Balança Inteligente", version="1.2.0", lifespan=lifespan)
+
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _is_https(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto", "").lower()
+    return proto == "https" or request.url.scheme == "https"
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    if not auth.enabled or auth.is_public_path(request.url.path):
+        return await call_next(request)
+
+    token = request.cookies.get(COOKIE_NAME)
+    user = auth.verify_session_token(token)
+    if user:
+        request.state.user = user
+        return await call_next(request)
+
+    if request.url.path.startswith("/api/"):
+        return JSONResponse(status_code=401, content={"detail": "Autenticação necessária."})
+    return RedirectResponse(url="/login", status_code=302)
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -379,6 +414,71 @@ class SimulatePayload(BaseModel):
     rssi: int = Field(default=-75)
 
 
+class LoginPayload(BaseModel):
+    username: str = Field(..., min_length=1, max_length=80)
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+# ---------- Auth Routes ----------
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    if not auth.enabled or auth.verify_session_token(request.cookies.get(COOKIE_NAME)):
+        return RedirectResponse(url="/", status_code=302)
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, Any]:
+    user = auth.verify_session_token(request.cookies.get(COOKIE_NAME)) if auth.enabled else auth.username
+    return {
+        "auth_enabled": auth.enabled,
+        "authenticated": bool(user),
+        "username": user,
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(payload: LoginPayload, request: Request) -> JSONResponse:
+    if not auth.enabled:
+        return JSONResponse({"ok": True, "username": auth.username})
+
+    ip = _client_ip(request)
+    blocked, retry_after = auth.rate_limiter.is_blocked(ip)
+    if blocked:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": f"Muitas tentativas. Aguarde {retry_after}s e tente novamente."},
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    if not auth.check_credentials(payload.username, payload.password):
+        auth.rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Usuário ou senha inválidos.")
+
+    auth.rate_limiter.reset(ip)
+    token = auth.create_session_token(auth.username)
+    resp = JSONResponse({"ok": True, "username": auth.username})
+    resp.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        max_age=auth.session_days * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def auth_logout() -> JSONResponse:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(key=COOKIE_NAME, path="/")
+    return resp
+
+
 # ---------- Routes ----------
 
 
@@ -400,6 +500,7 @@ async def service_worker() -> FileResponse:
 async def get_status() -> dict[str, Any]:
     settings = db.get_settings()
     return {
+        "auth_enabled": auth.enabled,
         "ble_enabled": BLE_ENABLED,
         "ble_running": service.ble_running,
         "ble_error": service.ble_error,

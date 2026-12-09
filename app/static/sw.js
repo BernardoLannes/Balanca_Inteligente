@@ -1,6 +1,5 @@
-const CACHE_NAME = "balanca-inteligente-v1";
+const CACHE_NAME = "balanca-inteligente-v2";
 const STATIC_ASSETS = [
-  "/",
   "/static/icon.png",
   "/static/favicon.png",
   "/static/manifest.json"
@@ -24,8 +23,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Nunca faz cache de API ou stream SSE
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/login" || url.pathname === "/") return;
   event.respondWith(
     fetch(event.request).catch(() => caches.match(event.request))
   );

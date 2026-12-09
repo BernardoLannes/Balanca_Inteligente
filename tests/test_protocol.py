@@ -304,6 +304,35 @@ class TestProtocolAndDatabase(unittest.TestCase):
             self.assertEqual(restored["restored"], bk["filename"])
             self.assertEqual(len(db.list_measurements(limit=100)), before_count)
 
+    def test_auth_manager_scrypt_sessions_and_rate_limit(self):
+        from app.auth import AuthManager, hash_password, verify_password
+
+        h = hash_password("MinhaSenhaForte#123")
+        self.assertTrue(verify_password("MinhaSenhaForte#123", h))
+        self.assertFalse(verify_password("SenhaErrada", h))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = AuthManager(Path(tmp), username="admin", password="MinhaSenhaForte#123", session_days=30)
+            self.assertTrue(mgr.enabled)
+            self.assertTrue(mgr.check_credentials("admin", "MinhaSenhaForte#123"))
+            self.assertTrue(mgr.check_credentials("ADMIN", "MinhaSenhaForte#123"))
+            self.assertFalse(mgr.check_credentials("admin", "errada"))
+            self.assertFalse(mgr.check_credentials("outro", "MinhaSenhaForte#123"))
+
+            token = mgr.create_session_token("admin")
+            self.assertEqual(mgr.verify_session_token(token), "admin")
+            self.assertIsNone(mgr.verify_session_token(token + "x"))
+            self.assertIsNone(mgr.verify_session_token(None))
+
+            # Rate limiting bloqueia após 8 falhas
+            for _ in range(8):
+                mgr.rate_limiter.record_failure("1.2.3.4")
+            blocked, retry_after = mgr.rate_limiter.is_blocked("1.2.3.4")
+            self.assertTrue(blocked)
+            self.assertGreater(retry_after, 0)
+            mgr.rate_limiter.reset("1.2.3.4")
+            self.assertFalse(mgr.rate_limiter.is_blocked("1.2.3.4")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

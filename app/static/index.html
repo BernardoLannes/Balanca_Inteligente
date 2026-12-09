@@ -307,6 +307,7 @@
         <button onclick="openSettingsModal()">⚙️ Config / HA</button>
         <button onclick="toggleConsole()">📡 Log BLE</button>
         <a class="btn" id="exportCsvBtn" href="/api/measurements/export.csv">⬇️ CSV</a>
+        <button id="logoutBtn" style="display:none" onclick="doLogout()" title="Encerrar sessão">🚪 Sair</button>
       </div>
     </header>
 
@@ -708,11 +709,20 @@
         headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
         ...opts,
       });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        throw new Error("Sessão expirada");
+      }
       if (!res.ok) {
         const text = await res.text();
         throw new Error(text || `Erro HTTP ${res.status}`);
       }
       return res.json();
+    }
+
+    async function doLogout() {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
     }
 
     async function refreshAll() {
@@ -787,6 +797,9 @@
     }
 
     function renderStatus(st) {
+      if (st.auth_enabled) {
+        document.getElementById("logoutBtn").style.display = "inline-flex";
+      }
       const dot = document.getElementById("bleDot");
       const txt = document.getElementById("bleStatusText");
       dot.className = "dot " + (st.ble_running ? "ok" : st.ble_error ? "err" : "warn");

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Entrar • Balança Inteligente</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="apple-touch-icon" href="/static/icon.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: rgba(17, 24, 39, 0.9);
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0284c7;
+      --red: #fca5a5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 52%);
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 390px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+    }
+    .head {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 22px;
+    }
+    .icon {
+      width: 72px;
+      height: 72px;
+      border-radius: 18px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      box-shadow: 0 12px 28px rgba(14, 165, 233, 0.35);
+    }
+    .icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    h1 { margin: 0; font-size: 1.3rem; letter-spacing: -0.02em; }
+    p { margin: 5px 0 0; font-size: 0.84rem; color: var(--muted); }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.94rem;
+    }
+    input:focus { outline: none; border-color: #38bdf8; }
+    button {
+      width: 100%;
+      padding: 11px 14px;
+      margin-top: 6px;
+      border: 1px solid #38bdf8;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.94rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #0369a1; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .err {
+      display: none;
+      margin-bottom: 14px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: var(--red);
+    }
+    .err.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="icon"><img src="/static/icon.png" alt="Balança Inteligente" /></div>
+      <h1>Balança Inteligente</h1>
+      <p>Acesso protegido • CasaOS</p>
+    </div>
+
+    <div class="err" id="errBox"></div>
+
+    <form onsubmit="doLogin(event)">
+      <div class="field">
+        <label for="u">Usuário</label>
+        <input id="u" type="text" autocomplete="username" required autofocus />
+      </div>
+      <div class="field">
+        <label for="p">Senha</label>
+        <input id="p" type="password" autocomplete="current-password" required />
+      </div>
+      <button id="btn" type="submit">Entrar</button>
+    </form>
+  </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    async function doLogin(ev) {
+      ev.preventDefault();
+      const err = document.getElementById("errBox");
+      const btn = document.getElementById("btn");
+      err.classList.remove("show");
+      btn.disabled = true;
+      btn.textContent = "Entrando...";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("u").value.trim(),
+            password: document.getElementById("p").value,
+          }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || "Usuário ou senha inválidos.");
+        }
+        window.location.href = "/";
+      } catch (e) {
+        err.textContent = e.message;
+        err.classList.add("show");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Entrar";
+      }
+    }
+  </script>
+</body>
+</html>

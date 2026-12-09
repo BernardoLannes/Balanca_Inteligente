@@ -26,6 +26,7 @@
 - **Limpeza Automática de "Sem Perfil":** pesagens não atribuídas ficam isoladas na aba *Sem perfil* (sem poluir o dashboard *Todos*) e são apagadas automaticamente após 3 horas (configurável).
 - **Backup Automático Diário + Restauração em 1 Clique:** snapshots online seguros via SQLite Backup API (mantém os últimos 7 dias) com download e restauração direto pela interface.
 - **PWA Instalável no Celular:** inclui Service Worker (`sw.js`), `manifest.json` e ícones para instalar na tela inicial (Android/iOS).
+- **Autenticação Segura Opcional:** tela de login com hash `scrypt`, cookie de sessão `HttpOnly` assinado via HMAC-SHA256 (90 dias) e *rate limiting* contra força bruta — ideal para acesso remoto HTTPS via **Tailscale Funnel**.
 - **Integração com Home Assistant:** suporte a Webhook JSON e atualização direta de entidades via API REST (`sensor.balanca_peso` e `sensor.balanca_peso_<perfil>`).
 
 ---
