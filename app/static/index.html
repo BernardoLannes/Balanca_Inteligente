@@ -1,0 +1,1709 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Balança" />
+  <title>Balança Inteligente • CasaOS</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="apple-touch-icon" href="/static/icon.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --pink: #f472b6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 48%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 46px; height: 46px; border-radius: 12px; overflow: hidden;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid; place-items: center;
+      box-shadow: 0 8px 24px rgba(14, 165, 233, 0.35);
+      flex-shrink: 0;
+    }
+    .brand-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .brand h1 { margin: 0; font-size: 1.25rem; letter-spacing: -0.02em; }
+    .brand p { margin: 2px 0 0; font-size: 0.82rem; color: var(--muted); }
+
+    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 500;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .dot.err { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+    button, .btn {
+      appearance: none; border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); padding: 8px 13px; border-radius: 10px;
+      font-size: 0.84rem; font-weight: 500; cursor: pointer;
+      transition: all 0.15s ease; text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover, .btn:hover { background: #293548; border-color: rgba(148, 163, 184, 0.35); }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button.pet-btn { background: rgba(244, 114, 182, 0.14); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8; }
+    button.pet-btn:hover { background: rgba(244, 114, 182, 0.25); }
+    button.danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    button.danger:hover { background: rgba(239, 68, 68, 0.18); }
+    button.small { padding: 5px 9px; font-size: 0.78rem; border-radius: 8px; }
+
+    .live-banner {
+      display: none; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 12px; padding: 14px 18px; border-radius: var(--radius);
+      margin-bottom: 16px;
+      background: linear-gradient(90deg, rgba(14, 165, 233, 0.18), rgba(34, 197, 94, 0.14));
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      animation: fadeIn 0.2s ease;
+    }
+    .live-banner.show { display: flex; }
+    .live-weight { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.03em; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
+    .alert-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    .pet-alert {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; border-radius: var(--radius); font-size: 0.86rem; line-height: 1.4;
+      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.48); color: #fecaca;
+    }
+    .pet-alert.warn {
+      background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.48); color: #fde68a;
+    }
+
+    .compare-stats {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    @media (max-width: 600px) { .compare-stats { grid-template-columns: 1fr; } }
+    .mini-stat {
+      padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--border);
+    }
+    .mini-stat .k { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; }
+    .mini-stat .v { font-size: 1.18rem; font-weight: 700; margin-top: 3px; }
+
+    .filters-row {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 16px;
+    }
+
+    .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+    .chip {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--muted); font-size: 0.82rem; cursor: pointer;
+    }
+    .chip.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+    .chip.pet.active {
+      background: rgba(244, 114, 182, 0.18);
+      border-color: var(--pink);
+      color: #fdf2f8;
+    }
+    .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+    .grid-4 {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px; margin-bottom: 18px;
+    }
+    @media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 540px) { .grid-4 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: rgba(17, 24, 39, 0.86);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      backdrop-filter: blur(8px);
+    }
+
+    .kpi-label {
+      font-size: 0.76rem; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .kpi-value {
+      font-size: 1.82rem; font-weight: 700; margin: 6px 0 4px;
+      letter-spacing: -0.03em;
+    }
+    .kpi-sub { font-size: 0.79rem; color: var(--muted); line-height: 1.4; }
+
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 600;
+      background: rgba(148, 163, 184, 0.16); color: var(--text);
+    }
+    .badge.green { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .badge.amber { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .badge.red { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .badge.blue { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+    .badge.pink { background: rgba(244, 114, 182, 0.2); color: #f9a8d4; }
+
+    .section-head {
+      display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 10px; margin-bottom: 14px;
+    }
+    .section-head h2 { margin: 0; font-size: 1.02rem; }
+
+    .chart-controls {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    }
+
+    .toggle-label {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 0.8rem; color: var(--muted); cursor: pointer;
+      background: var(--surface-2); padding: 5px 10px; border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .toggle-label input { accent-color: var(--accent); cursor: pointer; }
+
+    .chart-wrap { position: relative; height: 320px; width: 100%; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td {
+      text-align: left; padding: 10px 9px;
+      border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    th {
+      color: var(--muted); font-weight: 600; font-size: 0.74rem;
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+    select, input[type="text"], input[type="number"], input[type="password"], input[type="url"] {
+      background: #0f172a; border: 1px solid var(--border); color: var(--text);
+      padding: 7px 10px; border-radius: 8px; font-size: 0.85rem; width: 100%;
+    }
+    select.inline-select { width: auto; padding: 4px 8px; font-size: 0.8rem; }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem; color: #cbd5e1;
+    }
+
+    .stack { display: flex; flex-direction: column; gap: 18px; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 650px; max-height: 90vh; overflow-y: auto;
+      background: #0f172a; border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .modal-head h3 { margin: 0; font-size: 1.08rem; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } }
+    .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; }
+    .field.full { grid-column: 1 / -1; }
+
+    .info-box {
+      padding: 10px 12px; border-radius: 10px; font-size: 0.8rem; line-height: 1.45;
+      background: rgba(244, 114, 182, 0.1); border: 1px solid rgba(244, 114, 182, 0.35);
+      color: #fbcfe8;
+    }
+
+    .profile-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border: 1px solid var(--border);
+      border-radius: 10px; background: var(--surface); margin-bottom: 8px;
+    }
+
+    .console-box {
+      background: #020617; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; max-height: 280px; overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; line-height: 1.5;
+    }
+
+    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); }
+
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; background: #0f172a;
+      border: 1px solid var(--accent); color: var(--text);
+      padding: 10px 14px; border-radius: 10px; font-size: 0.84rem;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); display: none; z-index: 100;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon"><img src="/static/icon.png" alt="Balança Inteligente" /></div>
+        <div>
+          <h1>Balança Inteligente</h1>
+          <p>Yoda1 BLE • Auto-ID Probabilístico, Normalização &amp; Modo Pet</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span class="pill" id="bleStatusPill">
+          <span class="dot" id="bleDot"></span>
+          <span id="bleStatusText">Conectando BLE...</span>
+        </span>
+        <button id="installPwaBtn" class="primary" style="display:none" onclick="installPwa()">📱 Instalar App</button>
+        <button onclick="openProfilesModal()">👥 Perfis</button>
+        <button onclick="openBackupsModal()">💾 Backups</button>
+        <button onclick="openSettingsModal()">⚙️ Config / HA</button>
+        <button onclick="toggleConsole()">📡 Log BLE</button>
+        <a class="btn" id="exportCsvBtn" href="/api/measurements/export.csv">⬇️ CSV</a>
+      </div>
+    </header>
+
+    <div class="alert-stack" id="petAlertsBox" style="display:none"></div>
+
+    <div class="live-banner" id="liveBanner">
+      <div>
+        <div class="kpi-label" id="liveLabel">Leitura ao vivo da balança</div>
+        <div class="live-weight" id="liveWeight">-- kg</div>
+      </div>
+      <div style="text-align:right">
+        <div id="liveBadge"></div>
+        <div class="mono" id="liveRaw" style="margin-top:4px"></div>
+      </div>
+    </div>
+
+    <div class="filters-row">
+      <div class="chip-group" id="profileBar"></div>
+      <div class="chip-group" id="periodBar">
+        <button class="chip active" data-period="all" onclick="selectPeriod('all')">🕐 Todos</button>
+        <button class="chip" data-period="morning" onclick="selectPeriod('morning')">☀️ Manhã</button>
+        <button class="chip" data-period="afternoon" onclick="selectPeriod('afternoon')">🌤️ Tarde</button>
+        <button class="chip" data-period="evening" onclick="selectPeriod('evening')">🌙 Noite</button>
+      </div>
+    </div>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="kpi-label">Último Peso</div>
+        <div class="kpi-value" id="kpiWeight">--</div>
+        <div class="kpi-sub" id="kpiWeightSub">Aguardando primeira pesagem</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Peso Normalizado (Tendência)</div>
+        <div class="kpi-value" id="kpiTrend">--</div>
+        <div class="kpi-sub" id="kpiTrendSub">EWMA remove oscilações diárias</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">IMC / ECC (Pet) &amp; Meta</div>
+        <div class="kpi-value" id="kpiBmi">--</div>
+        <div class="kpi-sub" id="kpiBmiSub">Cadastre altura (pessoa) ou peso ideal (pet)</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Pesagens &amp; Horários</div>
+        <div class="kpi-value" id="kpiCount">0</div>
+        <div class="kpi-sub" id="kpiRange">Mín / Máx: --</div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card" id="consoleCard" style="display:none">
+        <div class="section-head">
+          <h2>📡 Pacotes BLE Brutos (Yoda1 • Protocolo 0xC0)</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="small" onclick="simulateWeighIn()">🧪 Simular pesagem</button>
+            <button class="small" onclick="toggleConsole()">Fechar</button>
+          </div>
+        </div>
+        <div class="console-box" id="bleConsole">Aguardando pacotes BLE...</div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2>📈 Evolução &amp; Normalização do Peso</h2>
+          <div class="chart-controls">
+            <label class="toggle-label" title="Mostra a linha suave EWMA que filtra oscilações diárias">
+              <input type="checkbox" id="chkTrend" checked onchange="renderChart()" />
+              Tendência (EWMA)
+            </label>
+            <label class="toggle-label" title="Mostra faixa verde de IMC/ECC ideal e linha horizontal da meta (quando filtrado em 1 perfil)">
+              <input type="checkbox" id="chkBands" checked onchange="renderChart()" />
+              Faixa ideal &amp; Meta
+            </label>
+            <label class="toggle-label" title="Ajusta pesagens de Tarde/Noite para a base Manhã usando seu offset médio">
+              <input type="checkbox" id="chkNormPeriod" onchange="renderChart()" />
+              Normalizar horário (base Manhã)
+            </label>
+            <div style="display:flex;gap:5px">
+              <button class="small" data-days="7" onclick="setDays(7)">7d</button>
+              <button class="small" data-days="30" onclick="setDays(30)">30d</button>
+              <button class="small" data-days="90" onclick="setDays(90)">90d</button>
+              <button class="small" data-days="0" onclick="setDays(0)">Tudo</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="weightChart"></canvas>
+        </div>
+      </div>
+
+      <div class="card" id="compareCard">
+        <div class="section-head">
+          <h2>☀️ Comparativo Manhã vs 🌙 Noite</h2>
+          <span class="badge" id="compareDeltaBadge">Aguardando manhã e noite</span>
+        </div>
+        <div class="compare-stats">
+          <div class="mini-stat">
+            <div class="k">☀️ Média Manhã (05h–12h)</div>
+            <div class="v" id="cmpMorning">--</div>
+          </div>
+          <div class="mini-stat">
+            <div class="k">🌙 Média Noite (18h–05h)</div>
+            <div class="v" id="cmpEvening">--</div>
+          </div>
+          <div class="mini-stat">
+            <div class="k">⚖️ Diferença Intradiária</div>
+            <div class="v" id="cmpDiff">--</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height:220px">
+          <canvas id="compareChart"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2>📋 Histórico de Pesagens</h2>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="small" onclick="openManualModal()">+ Pesagem manual</button>
+            <a class="btn small" id="exportJsonBtn" href="/api/measurements/export.json" target="_blank">JSON</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data / Hora</th>
+                <th>Período</th>
+                <th>Perfil</th>
+                <th>Peso</th>
+                <th>Normalizado</th>
+                <th>Auto-ID</th>
+                <th>IMC / ECC</th>
+                <th>Nota</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+          <div class="empty-state" id="emptyState" style="display:none">
+            Nenhuma pesagem encontrada neste filtro. Suba na balança que ela aparece aqui automaticamente!
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Perfis -->
+  <div class="modal-backdrop" id="profilesModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>👥 Perfis (Pessoas &amp; Pets)</h3>
+        <button class="small" onclick="closeModal('profilesModal')">✕</button>
+      </div>
+      <div id="profilesList" style="margin-bottom:14px"></div>
+
+      <h4 id="profileFormTitle" style="margin:12px 0 10px;font-size:0.95rem">Novo Perfil</h4>
+      <form id="profileForm" onsubmit="saveProfile(event)">
+        <input type="hidden" id="pfId" />
+        <div class="form-grid">
+          <div class="field">
+            <label>Nome *</label>
+            <input type="text" id="pfName" required placeholder="Ex.: Alex ou Luna" />
+          </div>
+          <div class="field">
+            <label>Tipo de perfil</label>
+            <select id="pfType" onchange="toggleProfileTypeFields()">
+              <option value="human">👤 Pessoa (auto-ID probabilístico)</option>
+              <option value="pet">🐱 Pet (modo tara: diferença &gt; 2 kg)</option>
+            </select>
+          </div>
+          <div class="field full" id="petHelpBox" style="display:none">
+            <div class="info-box" id="petHelpText">
+              <strong>Como funciona o modo Pet (Tara no CasaOS):</strong> pese-se normalmente primeiro (o CasaOS toca o 1º som e salva seu peso). Se você subir de novo segurando o pet dentro da janela configurada com diferença ≥ 2 kg, o servidor reconhece automaticamente o pet, calcula a diferença e toca o 2º som!
+            </div>
+          </div>
+          <div class="field">
+            <label>Peso aproximado atual (kg) — ponto inicial do modelo</label>
+            <input type="number" step="0.1" id="pfExpected" placeholder="Ex.: 79.0 (ou 4.5 para gata)" />
+          </div>
+          <div class="field">
+            <label>Cor no gráfico</label>
+            <input type="color" id="pfColor" value="#38bdf8" style="height:36px;padding:3px;width:100%;background:#0f172a;border:1px solid var(--border);border-radius:8px" />
+          </div>
+          <div class="field">
+            <label title="Apenas um leve bônus probabilístico (+15%) — não impede o auto-ID de acompanhar sua variação de peso">Faixa de referência mín. (suave, kg)</label>
+            <input type="number" step="0.1" id="pfMinW" value="65" required />
+          </div>
+          <div class="field">
+            <label title="Apenas um leve bônus probabilístico (+15%) — não impede o auto-ID de acompanhar sua variação de peso">Faixa de referência máx. (suave, kg)</label>
+            <input type="number" step="0.1" id="pfMaxW" value="95" required />
+          </div>
+          <div class="field human-only">
+            <label>Altura (cm) — para IMC</label>
+            <input type="number" step="0.5" id="pfHeight" placeholder="Ex.: 178" />
+          </div>
+          <div class="field">
+            <label id="pfTargetLabel">Meta de peso (kg)</label>
+            <input type="number" step="0.1" id="pfTarget" placeholder="Ex.: 74.0" />
+          </div>
+          <div class="field human-only">
+            <label>Ano de nascimento (opcional)</label>
+            <input type="number" id="pfBirth" placeholder="Ex.: 1995" />
+          </div>
+          <div class="field human-only">
+            <label>Sexo (opcional — estimativa IMC)</label>
+            <select id="pfSex">
+              <option value="">Não informar</option>
+              <option value="M">Masculino</option>
+              <option value="F">Feminino</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+          <button type="button" onclick="resetProfileForm()">Limpar</button>
+          <button type="submit" class="primary">Salvar Perfil</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Config / Home Assistant -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>⚙️ Configurações, Tara Pet &amp; Home Assistant</h3>
+        <button class="small" onclick="closeModal('settingsModal')">✕</button>
+      </div>
+      <form id="settingsForm" onsubmit="saveSettings(event)">
+        <div class="form-grid">
+          <div class="field full">
+            <label>MAC Address da Balança (vazio = qualquer Yoda1)</label>
+            <input type="text" id="stMac" placeholder="AA:BB:CC:DD:EE:FF" />
+          </div>
+          <div class="field">
+            <label>Deduplicação (segundos)</label>
+            <input type="number" id="stDedup" min="3" max="120" />
+          </div>
+          <div class="field">
+            <label>Peso mínimo para gravar (kg)</label>
+            <input type="number" step="0.5" id="stMinW" min="0.5" max="50" />
+          </div>
+          <div class="field">
+            <label>🐱 Tara Pet — diferença mínima (kg)</label>
+            <input type="number" step="0.1" id="stPetMin" min="0.5" max="20" />
+          </div>
+          <div class="field">
+            <label>🐱 Tara Pet — diferença máxima (kg)</label>
+            <input type="number" step="0.5" id="stPetMax" min="2" max="40" />
+          </div>
+          <div class="field">
+            <label>🐱 Tara Pet — janela após pesagem humana (s)</label>
+            <input type="number" id="stPetWin" min="5" max="600" />
+          </div>
+          <div class="field">
+            <label>📈 Suavização EWMA (τ em dias)</label>
+            <input type="number" step="0.5" id="stTau" min="1" max="30" />
+          </div>
+          <div class="field">
+            <label>🧹 Apagar "Sem perfil" após (horas)</label>
+            <input type="number" step="0.1" id="stUnassignedTtl" min="0.1" max="72" />
+          </div>
+          <div class="field">
+            <label>🔊 Som no CasaOS ao coletar peso</label>
+            <select id="stSoundEnabled">
+              <option value="true">Ativado</option>
+              <option value="false">Desativado</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>🔊 Volume do aviso sonoro (%)</label>
+            <input type="number" id="stSoundVol" min="10" max="100" />
+          </div>
+          <div class="field full">
+            <label>Home Assistant — Webhook URL (opcional)</label>
+            <input type="url" id="stWebhook" placeholder="http://127.0.0.1:8123/api/webhook/balanca_peso" />
+          </div>
+          <div class="field">
+            <label>Home Assistant — URL base (opcional)</label>
+            <input type="url" id="stHaBase" placeholder="http://127.0.0.1:8123" />
+          </div>
+          <div class="field">
+            <label>Prefixo da entidade no HA</label>
+            <input type="text" id="stHaPrefix" placeholder="sensor.balanca" />
+          </div>
+          <div class="field full">
+            <label>Home Assistant — Token de Longa Duração <span id="haTokenHint" style="color:var(--green)"></span></label>
+            <input type="password" id="stHaToken" placeholder="Deixe vazio para manter o atual" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" onclick="testSound('human')">🔊 Testar som</button>
+            <button type="button" onclick="testSound('pet')">🐱 Som Pet</button>
+            <button type="button" onclick="testHomeAssistant()">🔌 Testar HA</button>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button type="button" onclick="closeModal('settingsModal')">Cancelar</button>
+            <button type="submit" class="primary">Salvar Configurações</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Backups -->
+  <div class="modal-backdrop" id="backupsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>💾 Backups do Banco de Dados</h3>
+        <button class="small" onclick="closeModal('backupsModal')">✕</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div style="font-size:.82rem;color:var(--muted)">
+          Backup automático diário ativo (mantém os últimos 7 snapshots em <code>/data/backups</code>).
+        </div>
+        <button class="primary small" onclick="createBackupNow()">+ Criar backup agora</button>
+      </div>
+      <div id="backupsList">Carregando backups...</div>
+    </div>
+  </div>
+
+  <!-- Modal Pesagem Manual -->
+  <div class="modal-backdrop" id="manualModal">
+    <div class="modal" style="max-width:420px">
+      <div class="modal-head">
+        <h3>➕ Registrar Pesagem Manual</h3>
+        <button class="small" onclick="closeModal('manualModal')">✕</button>
+      </div>
+      <form onsubmit="saveManual(event)">
+        <div class="form-grid">
+          <div class="field full">
+            <label>Peso (kg) *</label>
+            <input type="number" step="0.01" id="mnWeight" required placeholder="78.50" />
+          </div>
+          <div class="field full">
+            <label>Perfil (automático usa probabilidade / modo tara)</label>
+            <select id="mnProfile"></select>
+          </div>
+          <div class="field full">
+            <label>Nota (opcional)</label>
+            <input type="text" id="mnNote" placeholder="Ex.: Em jejum" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+          <button type="button" onclick="closeModal('manualModal')">Cancelar</button>
+          <button type="submit" class="primary">Registrar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      profiles: [],
+      measurements: [],
+      analytics: null,
+      petAlerts: [],
+      settings: {},
+      unassignedCount: 0,
+      filterMode: "all", // "all" (só com perfil) | "unassigned" | number
+      period: "all",     // "all" | "morning" | "afternoon" | "evening"
+      days: 30,
+      chart: null,
+      compareChart: null,
+      rawLogs: [],
+      deferredInstallPrompt: null,
+    };
+
+    const PERIOD_ICONS = { morning: "☀️ Manhã", afternoon: "🌤️ Tarde", evening: "🌙 Noite" };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 3800);
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return "--";
+      const d = new Date(iso);
+      return d.toLocaleString("pt-BR", {
+        day: "2-digit", month: "2-digit", year: "2-digit",
+        hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    function fmtShortDate(iso) {
+      const d = new Date(iso);
+      return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) +
+        " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `Erro HTTP ${res.status}`);
+      }
+      return res.json();
+    }
+
+    async function refreshAll() {
+      const [profiles, status, settings] = await Promise.all([
+        api("/api/profiles"),
+        api("/api/status"),
+        api("/api/settings"),
+      ]);
+      state.profiles = profiles;
+      state.settings = settings;
+      renderStatus(status);
+      renderProfileBar();
+      if (status.recent_packets && state.rawLogs.length === 0) {
+        state.rawLogs = status.recent_packets;
+        renderConsole();
+      }
+      await refreshMeasurements();
+    }
+
+    async function refreshMeasurements() {
+      const qs = new URLSearchParams();
+      if (state.filterMode === "unassigned") {
+        qs.set("unassigned_only", "true");
+      } else if (typeof state.filterMode === "number") {
+        qs.set("profile_id", String(state.filterMode));
+      } else {
+        // Em "Todos", exibe apenas pesagens atribuídas a algum perfil
+        qs.set("assigned_only", "true");
+      }
+      if (state.period !== "all") qs.set("period", state.period);
+      if (state.days > 0) qs.set("days", String(state.days));
+      qs.set("limit", "500");
+
+      const data = await api(`/api/analytics?${qs.toString()}`);
+      state.measurements = data.measurements || [];
+      state.analytics = data.analytics || null;
+      state.unassignedCount = data.unassigned_count || 0;
+      state.petAlerts = data.pet_alerts || [];
+
+      const exp = new URLSearchParams();
+      if (typeof state.filterMode === "number") exp.set("profile_id", String(state.filterMode));
+      else if (state.filterMode === "all") exp.set("assigned_only", "true");
+      if (state.period !== "all") exp.set("period", state.period);
+      const expStr = exp.toString() ? `?${exp.toString()}` : "";
+      document.getElementById("exportCsvBtn").href = `/api/measurements/export.csv${expStr}`;
+      document.getElementById("exportJsonBtn").href = `/api/measurements/export.json${expStr}`;
+
+      renderPetAlerts();
+      renderProfileBar();
+      updatePeriodButtons();
+      updateDaysButtons();
+      renderKPIs();
+      renderChart();
+      renderCompareChart();
+      renderTable();
+    }
+
+    function renderPetAlerts() {
+      const box = document.getElementById("petAlertsBox");
+      if (!state.petAlerts || state.petAlerts.length === 0) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+      }
+      box.style.display = "flex";
+      box.innerHTML = state.petAlerts.map((a) => `
+        <div class="pet-alert ${a.severity === "warn" ? "warn" : ""}">
+          <div>🐱 <strong>${escapeHtml(a.message)}</strong></div>
+          <button class="small" onclick="selectFilter(${a.profile_id})">Ver ${escapeHtml(a.profile_name)}</button>
+        </div>
+      `).join("");
+    }
+
+    function renderStatus(st) {
+      const dot = document.getElementById("bleDot");
+      const txt = document.getElementById("bleStatusText");
+      dot.className = "dot " + (st.ble_running ? "ok" : st.ble_error ? "err" : "warn");
+      const rssi = st.last_packet ? ` • ${st.last_packet.rssi} dBm` : "";
+      if (st.ble_running) {
+        txt.textContent = `BLE Ativo (${st.scale_mac || "Qualquer"})${rssi}`;
+      } else if (st.ble_error) {
+        txt.textContent = `Erro BLE: ${st.ble_error}`;
+      } else {
+        txt.textContent = st.ble_enabled ? "Iniciando BLE..." : "BLE desabilitado";
+      }
+    }
+
+    function renderProfileBar() {
+      const bar = document.getElementById("profileBar");
+      const chips = [];
+      chips.push(`
+        <button class="chip ${state.filterMode === "all" ? "active" : ""}" onclick="selectFilter('all')">
+          Todos
+        </button>
+      `);
+      for (const p of state.profiles) {
+        const active = state.filterMode === p.id ? "active" : "";
+        const isPet = p.profile_type === "pet";
+        const mu = p.model ? `μ ${p.model.mu.toFixed(1)}kg` : "";
+        chips.push(`
+          <button class="chip ${isPet ? "pet" : ""} ${active}" onclick="selectFilter(${p.id})" title="Modelo adaptativo: μ=${p.model?.mu ?? '--'}kg, σ=${p.model?.sigma ?? '--'}kg">
+            <span class="swatch" style="background:${p.color}"></span>
+            ${isPet ? "🐱 " : ""}${escapeHtml(p.name)}
+            <span style="opacity:.65;font-size:.73rem">${mu}</span>
+          </button>
+        `);
+      }
+      const pendingBadge = state.unassignedCount > 0
+        ? ` <span class="badge amber">${state.unassignedCount}</span>`
+        : "";
+      const ttlH = state.settings?.unassigned_ttl_hours || "3";
+      chips.push(`
+        <button class="chip ${state.filterMode === "unassigned" ? "active" : ""}" onclick="selectFilter('unassigned')" title="Pesagens sem perfil são apagadas automaticamente após ${ttlH}h">
+          Sem perfil${pendingBadge}
+        </button>
+      `);
+      chips.push(`
+        <button class="chip" onclick="openProfilesModal()">+ Perfil</button>
+      `);
+      bar.innerHTML = chips.join("");
+    }
+
+    function selectFilter(mode) {
+      state.filterMode = mode;
+      renderProfileBar();
+      refreshMeasurements();
+    }
+
+    function selectPeriod(p) {
+      state.period = p;
+      refreshMeasurements();
+    }
+
+    function updatePeriodButtons() {
+      const counts = state.analytics?.period_counts || {};
+      document.querySelectorAll("[data-period]").forEach((btn) => {
+        const p = btn.getAttribute("data-period");
+        btn.classList.toggle("active", p === state.period);
+        if (p === "morning") btn.textContent = `☀️ Manhã${counts.morning ? ` (${counts.morning})` : ""}`;
+        if (p === "afternoon") btn.textContent = `🌤️ Tarde${counts.afternoon ? ` (${counts.afternoon})` : ""}`;
+        if (p === "evening") btn.textContent = `🌙 Noite${counts.evening ? ` (${counts.evening})` : ""}`;
+      });
+    }
+
+    function setDays(days) {
+      state.days = days;
+      refreshMeasurements();
+    }
+
+    function updateDaysButtons() {
+      document.querySelectorAll("[data-days]").forEach((btn) => {
+        const d = Number(btn.getAttribute("data-days"));
+        btn.classList.toggle("primary", d === state.days);
+      });
+    }
+
+    function renderKPIs() {
+      const items = state.measurements;
+      const latest = items[0];
+      const prev = items[1];
+      const an = state.analytics;
+
+      if (!latest) {
+        document.getElementById("kpiWeight").textContent = "--";
+        document.getElementById("kpiWeightSub").textContent = "Aguardando pesagens neste filtro";
+        document.getElementById("kpiTrend").textContent = "--";
+        document.getElementById("kpiTrendSub").textContent = "EWMA remove oscilações diárias";
+        document.getElementById("kpiBmi").textContent = "--";
+        document.getElementById("kpiBmiSub").textContent = "Cadastre altura/meta no perfil";
+        document.getElementById("kpiCount").textContent = "0";
+        document.getElementById("kpiRange").textContent = "Mín / Máx: --";
+        return;
+      }
+
+      document.getElementById("kpiWeight").textContent = `${latest.weight_kg.toFixed(2)} kg`;
+      let wSub = `${PERIOD_ICONS[latest.time_period] || ""} • ${fmtDate(latest.measured_at)}`;
+      if (latest.is_pet_tare) {
+        wSub += `<br><span class="badge pink">🐱 Tara: ${latest.gross_weight_kg?.toFixed(2)} − ${latest.tare_base_weight_kg?.toFixed(2)} kg</span>`;
+      } else if (prev && latest.profile_id === prev.profile_id) {
+        const diff = latest.weight_kg - prev.weight_kg;
+        const sign = diff > 0 ? "+" : "";
+        const color = diff === 0 ? "var(--muted)" : diff < 0 ? "var(--green)" : "var(--amber)";
+        wSub += ` • <span style="color:${color};font-weight:600">${sign}${diff.toFixed(2)} kg</span>`;
+      }
+      document.getElementById("kpiWeightSub").innerHTML = wSub;
+
+      // KPI 2: Peso Normalizado (EWMA + Offset Manhã vs Noite)
+      const trendVal = latest.trend_kg ?? an?.latest_trend_kg;
+      document.getElementById("kpiTrend").textContent = trendVal != null ? `${Number(trendVal).toFixed(2)} kg` : "--";
+      let tParts = [];
+      if (an?.weekly_rate_kg !== null && an?.weekly_rate_kg !== undefined) {
+        const sign = an.weekly_rate_kg > 0 ? "+" : "";
+        const c = an.weekly_rate_kg <= 0 ? "var(--green)" : "var(--amber)";
+        tParts.push(`Ritmo: <strong style="color:${c}">${sign}${an.weekly_rate_kg.toFixed(2)} kg/sem</strong>`);
+      }
+      if (an?.period_offsets?.evening !== null && an?.period_offsets?.evening !== undefined) {
+        const off = an.period_offsets.evening;
+        const sign = off >= 0 ? "+" : "";
+        tParts.push(`Noite vs Manhã: <strong>${sign}${off.toFixed(2)} kg</strong>`);
+      }
+      document.getElementById("kpiTrendSub").innerHTML = tParts.length
+        ? tParts.join("<br>")
+        : "Suavização EWMA (precisa de manhã + noite para calcular offset)";
+
+      // KPI 3: IMC (humano) ou ECC / BCS 1-9 (pet) + faixa ideal + meta dinâmica (+/-)
+      if (latest.profile_type === "pet") {
+        if (latest.pet_bcs !== null && latest.pet_bcs !== undefined) {
+          const bcs = latest.pet_bcs;
+          const bcsCls = bcs === 5 ? "green" : (bcs === 3 || bcs === 6) ? "amber" : bcs < 3 ? "blue" : "red";
+          const delta = latest.target_diff_kg;
+          const deltaStr = delta == null
+            ? ""
+            : Math.abs(delta) < 0.05
+              ? " • Na meta 🎯"
+              : ` • Meta: <strong>${delta > 0 ? "+" : ""}${delta.toFixed(2)} kg</strong>`;
+          const rangeStr = (latest.ideal_weight_min_kg != null && latest.ideal_weight_max_kg != null)
+            ? `<br>ECC ideal 5/9: <strong>${latest.ideal_weight_min_kg.toFixed(2)}–${latest.ideal_weight_max_kg.toFixed(2)} kg</strong>`
+            : "";
+          document.getElementById("kpiBmi").textContent = `ECC ${bcs}/9`;
+          document.getElementById("kpiBmiSub").innerHTML =
+            `<span class="badge ${bcsCls}">🐱 ${escapeHtml(latest.pet_bcs_category)}</span>${deltaStr}${rangeStr}`;
+        } else {
+          document.getElementById("kpiBmi").textContent = "🐱 Pet";
+          document.getElementById("kpiBmiSub").textContent = "Defina o peso ideal do pet no perfil para calcular o ECC (BCS 1–9)";
+        }
+      } else if (latest.bmi !== null && latest.bmi !== undefined) {
+        document.getElementById("kpiBmi").textContent = `IMC ${latest.bmi.toFixed(1)}`;
+        const catClass = latest.bmi < 18.5 ? "blue" : latest.bmi < 25 ? "green" : latest.bmi < 30 ? "amber" : "red";
+        let sub = `<span class="badge ${catClass}">${latest.bmi_category}</span>`;
+        if (latest.target_diff_kg !== null && latest.target_diff_kg !== undefined) {
+          const d = latest.target_diff_kg;
+          const metaLabel = Math.abs(d) < 0.10
+            ? "Na meta 🎯"
+            : `Meta (${latest.target_weight_kg?.toFixed(1)} kg): <strong>${d > 0 ? "+" : ""}${d.toFixed(2)} kg</strong>`;
+          sub += ` • ${metaLabel}`;
+        }
+        if (latest.ideal_weight_min_kg != null && latest.ideal_weight_max_kg != null) {
+          sub += `<br>IMC ideal: <strong>18.5–24.9</strong> (${latest.ideal_weight_min_kg.toFixed(1)}–${latest.ideal_weight_max_kg.toFixed(1)} kg)`;
+        }
+        if (an?.goal_eta_date && an?.goal_eta_days != null) {
+          const [y, m, day] = an.goal_eta_date.split("-");
+          sub += `<br>Previsão meta: <strong>~${day}/${m}/${y.slice(2)}</strong> (${an.goal_eta_days}d)`;
+        }
+        document.getElementById("kpiBmiSub").innerHTML = sub;
+      } else if (latest.target_diff_kg !== null && latest.target_diff_kg !== undefined) {
+        const d = latest.target_diff_kg;
+        document.getElementById("kpiBmi").textContent = Math.abs(d) < 0.10 ? "Na meta 🎯" : `${d > 0 ? "+" : ""}${d.toFixed(2)} kg`;
+        document.getElementById("kpiBmiSub").textContent = `Meta: ${latest.target_weight_kg?.toFixed(1)} kg (cadastre altura para ver faixa de IMC ideal)`;
+      } else {
+        document.getElementById("kpiBmi").textContent = "--";
+        document.getElementById("kpiBmiSub").textContent = "Adicione altura/meta no perfil";
+      }
+
+      // KPI 4: Contagem e amplitude
+      const weights = items.map((m) => m.weight_kg);
+      const minW = Math.min(...weights);
+      const maxW = Math.max(...weights);
+      document.getElementById("kpiCount").textContent = String(items.length);
+      document.getElementById("kpiRange").innerHTML =
+        `Mín ${minW.toFixed(2)} • Máx ${maxW.toFixed(2)} kg`;
+    }
+
+    const referenceOverlayPlugin = {
+      id: "referenceOverlay",
+      beforeDatasetsDraw(chart) {
+        const cfg = chart.options.plugins?.referenceOverlay;
+        if (!cfg || !cfg.enabled) return;
+        const { ctx, chartArea, scales: { y } } = chart;
+        if (!chartArea || !y) return;
+
+        ctx.save();
+        // Faixa verde de IMC / ECC ideal
+        if (cfg.idealBand) {
+          const yTop = Math.max(chartArea.top, y.getPixelForValue(cfg.idealBand.max_kg));
+          const yBot = Math.min(chartArea.bottom, y.getPixelForValue(cfg.idealBand.min_kg));
+          if (yBot > yTop) {
+            ctx.fillStyle = "rgba(34, 197, 94, 0.11)";
+            ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, yBot - yTop);
+            ctx.strokeStyle = "rgba(34, 197, 94, 0.35)";
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left, yTop);
+            ctx.lineTo(chartArea.right, yTop);
+            ctx.moveTo(chartArea.left, yBot);
+            ctx.lineTo(chartArea.right, yBot);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = "#86efac";
+            ctx.font = "11px Inter, sans-serif";
+            ctx.fillText(cfg.idealBand.label, chartArea.left + 8, yTop + 14);
+          }
+        }
+
+        // Linha tracejada da Meta
+        if (cfg.targetKg != null) {
+          const yMeta = y.getPixelForValue(cfg.targetKg);
+          if (yMeta >= chartArea.top - 5 && yMeta <= chartArea.bottom + 5) {
+            ctx.strokeStyle = "#f59e0b";
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([7, 5]);
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left, yMeta);
+            ctx.lineTo(chartArea.right, yMeta);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = "#fcd34d";
+            ctx.font = "600 11px Inter, sans-serif";
+            ctx.fillText(`Meta ${Number(cfg.targetKg).toFixed(1)} kg`, chartArea.right - 92, Math.max(chartArea.top + 13, yMeta - 6));
+          }
+        }
+        ctx.restore();
+      },
+    };
+
+    function renderChart() {
+      const ctx = document.getElementById("weightChart");
+      if (typeof Chart === "undefined") return;
+
+      const showTrend = document.getElementById("chkTrend").checked;
+      const showBands = document.getElementById("chkBands").checked;
+      const usePeriodNorm = document.getElementById("chkNormPeriod").checked;
+      const sorted = [...state.measurements].reverse();
+      const labels = sorted.map((m) => fmtShortDate(m.measured_at));
+
+      const groups = new Map();
+      sorted.forEach((m, idx) => {
+        const key = m.profile_id ?? "none";
+        if (!groups.has(key)) {
+          groups.set(key, {
+            label: (m.profile_type === "pet" ? "🐱 " : "") + (m.profile_name || "Sem perfil"),
+            color: m.profile_color || "#94a3b8",
+            raw: Array(sorted.length).fill(null),
+            trend: Array(sorted.length).fill(null),
+          });
+        }
+        const g = groups.get(key);
+        g.raw[idx] = usePeriodNorm ? (m.period_normalized_kg ?? m.weight_kg) : m.weight_kg;
+        g.trend[idx] = m.trend_kg ?? m.weight_kg;
+      });
+
+      const datasets = [];
+      for (const g of groups.values()) {
+        datasets.push({
+          label: usePeriodNorm ? `${g.label} (norm. horário)` : g.label,
+          data: g.raw,
+          borderColor: g.color,
+          backgroundColor: g.color + "33",
+          spanGaps: true,
+          tension: 0.2,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          borderWidth: showTrend ? 1.8 : 2.5,
+        });
+        if (showTrend && sorted.length >= 2) {
+          datasets.push({
+            label: `${g.label} • Tendência`,
+            data: g.trend,
+            borderColor: g.color,
+            borderDash: [6, 4],
+            spanGaps: true,
+            tension: 0.35,
+            pointRadius: 0,
+            borderWidth: 2.6,
+          });
+        }
+      }
+
+      const an = state.analytics;
+      const bandEnabled = showBands && (an?.ideal_band || an?.target_weight_kg != null);
+
+      if (state.chart) state.chart.destroy();
+      state.chart = new Chart(ctx, {
+        type: "line",
+        data: { labels, datasets },
+        plugins: [referenceOverlayPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "nearest", intersect: false },
+          plugins: {
+            referenceOverlay: {
+              enabled: Boolean(bandEnabled),
+              idealBand: an?.ideal_band || null,
+              targetKg: an?.target_weight_kg ?? null,
+            },
+            legend: { labels: { color: "#cbd5e1" } },
+            tooltip: {
+              callbacks: {
+                label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(2)} kg`,
+              },
+            },
+          },
+          scales: {
+            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
+            y: { ticks: { color: "#94a3b8", callback: (v) => `${v} kg` }, grid: { color: "rgba(148,163,184,0.1)" } },
+          },
+        },
+      });
+    }
+
+    function renderCompareChart() {
+      const cmp = state.analytics?.period_comparison;
+      const morningEl = document.getElementById("cmpMorning");
+      const eveningEl = document.getElementById("cmpEvening");
+      const diffEl = document.getElementById("cmpDiff");
+      const badgeEl = document.getElementById("compareDeltaBadge");
+
+      morningEl.textContent = cmp?.morning_avg != null ? `${cmp.morning_avg.toFixed(2)} kg` : "--";
+      eveningEl.textContent = cmp?.evening_avg != null ? `${cmp.evening_avg.toFixed(2)} kg` : "--";
+
+      if (cmp?.evening_minus_morning != null) {
+        const d = cmp.evening_minus_morning;
+        const sign = d >= 0 ? "+" : "";
+        diffEl.textContent = `${sign}${d.toFixed(2)} kg`;
+        badgeEl.textContent = `Noite ${sign}${d.toFixed(2)} kg vs Manhã`;
+        badgeEl.className = "badge blue";
+      } else {
+        diffEl.textContent = "--";
+        badgeEl.textContent = "Registre manhã e noite para comparar";
+        badgeEl.className = "badge";
+      }
+
+      const ctx = document.getElementById("compareChart");
+      if (typeof Chart === "undefined") return;
+      const pts = cmp?.daily_points || [];
+      const labels = pts.map((p) => {
+        const [_y, m, d] = p.date.split("-");
+        return `${d}/${m}`;
+      });
+
+      if (state.compareChart) state.compareChart.destroy();
+      state.compareChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "☀️ Manhã",
+              data: pts.map((p) => p.morning_kg),
+              borderColor: "#fbbf24",
+              backgroundColor: "rgba(251, 191, 36, 0.2)",
+              spanGaps: true,
+              tension: 0.25,
+              pointRadius: 4,
+              borderWidth: 2.2,
+            },
+            {
+              label: "🌙 Noite",
+              data: pts.map((p) => p.evening_kg),
+              borderColor: "#818cf8",
+              backgroundColor: "rgba(129, 140, 248, 0.2)",
+              spanGaps: true,
+              tension: 0.25,
+              pointRadius: 4,
+              borderWidth: 2.2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { labels: { color: "#cbd5e1" } },
+            tooltip: {
+              callbacks: {
+                label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(2)} kg`,
+              },
+            },
+          },
+          scales: {
+            x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } },
+            y: { ticks: { color: "#94a3b8", callback: (v) => `${v} kg` }, grid: { color: "rgba(148,163,184,0.1)" } },
+          },
+        },
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("historyBody");
+      const empty = document.getElementById("emptyState");
+      if (state.measurements.length === 0) {
+        tbody.innerHTML = "";
+        empty.style.display = "block";
+        return;
+      }
+      empty.style.display = "none";
+
+      tbody.innerHTML = state.measurements.map((m) => {
+        const opts = [
+          `<option value="">Sem perfil</option>`,
+          ...state.profiles.map(
+            (p) => `<option value="${p.id}" ${p.id === m.profile_id ? "selected" : ""}>${p.profile_type === "pet" ? "🐱 " : ""}${escapeHtml(p.name)}</option>`
+          ),
+        ].join("");
+
+        let weightCell = `<strong>${m.weight_kg.toFixed(2)} kg</strong>`;
+        if (m.is_pet_tare) {
+          weightCell += `<div style="margin-top:2px"><span class="badge pink" title="Peso bruto ${m.gross_weight_kg} − base ${m.tare_base_weight_kg}">🐱 Tara (${m.gross_weight_kg?.toFixed(1)}−${m.tare_base_weight_kg?.toFixed(1)})</span></div>`;
+        }
+
+        const normCell = m.trend_kg != null
+          ? `<span title="Normalizado p/ base Manhã: ${m.period_normalized_kg?.toFixed(2) ?? '--'} kg">${m.trend_kg.toFixed(2)} kg</span>`
+          : "--";
+
+        let confBadge = `<span style="color:var(--muted);font-size:.76rem">--</span>`;
+        if (m.match_confidence != null) {
+          const pct = Math.round(m.match_confidence * 100);
+          const cls = m.is_pet_tare ? "pink" : pct >= 80 ? "green" : pct >= 55 ? "amber" : "red";
+          confBadge = `<span class="badge ${cls}" title="${escapeHtml(m.match_reason)}">${pct}%</span>`;
+        } else if (m.match_reason) {
+          confBadge = `<span class="badge" title="${escapeHtml(m.match_reason)}">info</span>`;
+        }
+
+        let bmiCell = "--";
+        if (m.profile_type === "pet") {
+          if (m.pet_bcs != null) {
+            const cls = m.pet_bcs === 5 ? "green" : (m.pet_bcs === 3 || m.pet_bcs === 6) ? "amber" : "red";
+            const sign = (m.pet_ideal_pct ?? 0) > 0 ? "+" : "";
+            bmiCell = `<span class="badge ${cls}" title="${escapeHtml(m.pet_bcs_category || "")} (${sign}${m.pet_ideal_pct}%)">ECC ${m.pet_bcs}/9</span>`;
+          } else {
+            bmiCell = `<span style="color:var(--muted)" title="Defina o peso ideal no perfil">🐱 --</span>`;
+          }
+        } else if (m.bmi !== null && m.bmi !== undefined) {
+          bmiCell = `${m.bmi.toFixed(1)}`;
+        }
+
+        if (m.profile_id == null && m.expires_in_minutes != null) {
+          const h = Math.floor(m.expires_in_minutes / 60);
+          const min = m.expires_in_minutes % 60;
+          const ttlStr = h > 0 ? `${h}h ${min}m` : `${min}m`;
+          confBadge += ` <span class="badge amber" title="Será apagada automaticamente se não atribuída a um perfil">⏳ ${ttlStr}</span>`;
+        }
+
+        const undoBtn = m.is_pet_tare
+          ? `<button class="small" title="Desfazer tara e restaurar ${m.gross_weight_kg} kg" onclick="undoTare(${m.id})">↩️</button>`
+          : "";
+
+        return `
+          <tr>
+            <td>${fmtDate(m.measured_at)}</td>
+            <td><span class="badge">${PERIOD_ICONS[m.time_period] || m.time_period}</span></td>
+            <td>
+              <select class="inline-select" onchange="reassignProfile(${m.id}, this.value)">
+                ${opts}
+              </select>
+            </td>
+            <td>${weightCell}</td>
+            <td class="mono">${normCell}</td>
+            <td>${confBadge}</td>
+            <td>${bmiCell}</td>
+            <td>${escapeHtml(m.note || "")}</td>
+            <td>
+              ${undoBtn}
+              <button class="small" onclick="editNote(${m.id}, ${JSON.stringify(m.note || "")})">📝</button>
+              <button class="small danger" onclick="deleteMeasurement(${m.id})">🗑️</button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function reassignProfile(id, val) {
+      try {
+        await api(`/api/measurements/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ update_profile: true, profile_id: val ? Number(val) : null }),
+        });
+        showToast("Perfil atualizado e modelo recalculado!");
+        await refreshAll();
+      } catch (e) {
+        showToast("Erro: " + e.message);
+      }
+    }
+
+    async function undoTare(id) {
+      if (!confirm("Desfazer a tara e restaurar o peso bruto original?")) return;
+      await api(`/api/measurements/${id}/undo-tare`, { method: "POST" });
+      showToast("Tara desfeita — peso bruto restaurado.");
+      await refreshAll();
+    }
+
+    async function editNote(id, current) {
+      const note = prompt("Nota para esta pesagem:", current);
+      if (note === null) return;
+      await api(`/api/measurements/${id}`, { method: "PATCH", body: JSON.stringify({ note }) });
+      showToast("Nota salva!");
+      await refreshMeasurements();
+    }
+
+    async function deleteMeasurement(id) {
+      if (!confirm("Remover esta pesagem do histórico?")) return;
+      await api(`/api/measurements/${id}`, { method: "DELETE" });
+      showToast("Pesagem removida.");
+      await refreshAll();
+    }
+
+    // ---------- Profiles Modal ----------
+    function openProfilesModal() {
+      renderProfilesList();
+      resetProfileForm();
+      document.getElementById("profilesModal").classList.add("open");
+    }
+
+    function toggleProfileTypeFields() {
+      const isPet = document.getElementById("pfType").value === "pet";
+      document.getElementById("petHelpBox").style.display = isPet ? "block" : "none";
+      if (isPet) {
+        const winS = state.settings?.pet_tare_window_seconds || "180";
+        const minD = state.settings?.pet_tare_min_diff_kg || "2.0";
+        document.getElementById("petHelpText").innerHTML =
+          `<strong>Como funciona o modo Pet (Tara no CasaOS):</strong> pese-se normalmente primeiro (o CasaOS toca o 1º som e salva seu peso). Se você subir de novo segurando o pet em até <strong>${winS}s</strong> com diferença ≥ <strong>${minD} kg</strong>, o servidor reconhece o pet automaticamente, salva a diferença e toca o 2º som!`;
+      }
+      document.getElementById("pfTargetLabel").textContent = isPet
+        ? "Peso ideal veterinário (kg) — calcula ECC (BCS 1–9)"
+        : "Meta de peso (kg)";
+      document.getElementById("pfTarget").placeholder = isPet ? "Ex.: 4.2" : "Ex.: 74.0";
+      document.querySelectorAll(".human-only").forEach((el) => {
+        el.style.display = isPet ? "none" : "block";
+      });
+      if (isPet && !document.getElementById("pfId").value) {
+        document.getElementById("pfMinW").value = "2.0";
+        document.getElementById("pfMaxW").value = "12.0";
+        document.getElementById("pfExpected").value = "4.5";
+        document.getElementById("pfColor").value = "#f472b6";
+      }
+    }
+
+    function renderProfilesList() {
+      const el = document.getElementById("profilesList");
+      if (state.profiles.length === 0) {
+        el.innerHTML = `<div style="color:var(--muted);font-size:.85rem">Nenhum perfil cadastrado ainda. Cadastre pessoas e pets para ativar o auto-ID probabilístico e o modo tara!</div>`;
+        return;
+      }
+      el.innerHTML = state.profiles.map((p) => {
+        const isPet = p.profile_type === "pet";
+        const modelStr = p.model ? `Modelo: μ=${p.model.mu.toFixed(1)}kg ±${p.model.sigma.toFixed(1)}kg (${p.model.samples} amostras)` : "";
+        return `
+          <div class="profile-row">
+            <div>
+              <div>
+                <span class="swatch" style="background:${p.color};margin-right:6px"></span>
+                <strong>${isPet ? "🐱 " : "👤 "}${escapeHtml(p.name)}</strong>
+                ${isPet ? `<span class="badge pink" style="margin-left:6px">Modo Tara</span>` : ""}
+              </div>
+              <div style="font-size:.76rem;color:var(--muted);margin-top:3px">
+                ${modelStr} • Faixa suave: ${p.min_weight_kg}–${p.max_weight_kg} kg
+                ${p.height_cm ? ` • ${p.height_cm} cm` : ""}
+                ${p.target_weight_kg ? ` • Meta ${p.target_weight_kg} kg` : ""}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="small" onclick="loadProfileIntoForm(${p.id})">Editar</button>
+              <button class="small danger" onclick="removeProfile(${p.id})">Excluir</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function loadProfileIntoForm(id) {
+      const p = state.profiles.find((x) => x.id === id);
+      if (!p) return;
+      document.getElementById("profileFormTitle").textContent = `Editando: ${p.name}`;
+      document.getElementById("pfId").value = p.id;
+      document.getElementById("pfName").value = p.name;
+      document.getElementById("pfType").value = p.profile_type || "human";
+      document.getElementById("pfExpected").value = p.expected_weight_kg ?? "";
+      document.getElementById("pfColor").value = p.color || "#38bdf8";
+      document.getElementById("pfMinW").value = p.min_weight_kg;
+      document.getElementById("pfMaxW").value = p.max_weight_kg;
+      document.getElementById("pfHeight").value = p.height_cm ?? "";
+      document.getElementById("pfTarget").value = p.target_weight_kg ?? "";
+      document.getElementById("pfBirth").value = p.birth_year ?? "";
+      document.getElementById("pfSex").value = p.sex ?? "";
+      toggleProfileTypeFields();
+    }
+
+    function resetProfileForm() {
+      document.getElementById("profileFormTitle").textContent = "Novo Perfil";
+      document.getElementById("profileForm").reset();
+      document.getElementById("pfId").value = "";
+      document.getElementById("pfType").value = "human";
+      const palette = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#fb7185"];
+      document.getElementById("pfColor").value = palette[state.profiles.length % palette.length];
+      toggleProfileTypeFields();
+    }
+
+    async function saveProfile(ev) {
+      ev.preventDefault();
+      const id = document.getElementById("pfId").value;
+      const isPet = document.getElementById("pfType").value === "pet";
+      const body = {
+        name: document.getElementById("pfName").value.trim(),
+        color: document.getElementById("pfColor").value,
+        profile_type: isPet ? "pet" : "human",
+        expected_weight_kg: numOrNull("pfExpected"),
+        min_weight_kg: Number(document.getElementById("pfMinW").value),
+        max_weight_kg: Number(document.getElementById("pfMaxW").value),
+        height_cm: isPet ? null : numOrNull("pfHeight"),
+        target_weight_kg: numOrNull("pfTarget"),
+        birth_year: isPet ? null : intOrNull("pfBirth"),
+        sex: isPet ? null : (document.getElementById("pfSex").value || null),
+      };
+      try {
+        if (id) {
+          await api(`/api/profiles/${id}`, { method: "PUT", body: JSON.stringify(body) });
+          showToast("Perfil atualizado!");
+        } else {
+          await api("/api/profiles", { method: "POST", body: JSON.stringify(body) });
+          showToast("Perfil criado!");
+        }
+        await refreshAll();
+        renderProfilesList();
+        resetProfileForm();
+      } catch (e) {
+        showToast("Erro: " + e.message);
+      }
+    }
+
+    async function removeProfile(id) {
+      if (!confirm("Excluir este perfil? (As pesagens continuam salvas como 'Sem perfil'.)")) return;
+      await api(`/api/profiles/${id}`, { method: "DELETE" });
+      if (state.filterMode === id) state.filterMode = "all";
+      showToast("Perfil excluído.");
+      await refreshAll();
+      renderProfilesList();
+    }
+
+    // ---------- Settings Modal ----------
+    async function openSettingsModal() {
+      const s = await api("/api/settings");
+      document.getElementById("stMac").value = s.scale_mac || "";
+      document.getElementById("stDedup").value = s.dedup_seconds || 15;
+      document.getElementById("stMinW").value = s.min_weight_kg || 2.0;
+      document.getElementById("stUnassignedTtl").value = s.unassigned_ttl_hours || 3;
+      document.getElementById("stPetMin").value = s.pet_tare_min_diff_kg || 2.0;
+      document.getElementById("stPetMax").value = s.pet_tare_max_diff_kg || 15.0;
+      document.getElementById("stPetWin").value = s.pet_tare_window_seconds || 180;
+      document.getElementById("stTau").value = s.norm_tau_days || 4.0;
+      document.getElementById("stSoundEnabled").value = s.sound_enabled === "false" ? "false" : "true";
+      document.getElementById("stSoundVol").value = s.sound_volume_pct || 100;
+      document.getElementById("stWebhook").value = s.ha_webhook_url || "";
+      document.getElementById("stHaBase").value = s.ha_base_url || "http://127.0.0.1:8123";
+      document.getElementById("stHaPrefix").value = s.ha_entity_prefix || "sensor.balanca";
+      document.getElementById("stHaToken").value = "";
+      document.getElementById("haTokenHint").textContent = s.ha_token_configured ? "(token salvo)" : "";
+      document.getElementById("settingsModal").classList.add("open");
+    }
+
+    async function saveSettings(ev) {
+      ev.preventDefault();
+      const body = {
+        scale_mac: document.getElementById("stMac").value.trim(),
+        dedup_seconds: Number(document.getElementById("stDedup").value),
+        min_weight_kg: Number(document.getElementById("stMinW").value),
+        unassigned_ttl_hours: Number(document.getElementById("stUnassignedTtl").value),
+        pet_tare_min_diff_kg: Number(document.getElementById("stPetMin").value),
+        pet_tare_max_diff_kg: Number(document.getElementById("stPetMax").value),
+        pet_tare_window_seconds: Number(document.getElementById("stPetWin").value),
+        norm_tau_days: Number(document.getElementById("stTau").value),
+        sound_enabled: document.getElementById("stSoundEnabled").value,
+        sound_volume_pct: Number(document.getElementById("stSoundVol").value),
+        ha_webhook_url: document.getElementById("stWebhook").value.trim(),
+        ha_base_url: document.getElementById("stHaBase").value.trim(),
+        ha_entity_prefix: document.getElementById("stHaPrefix").value.trim(),
+        ha_token: document.getElementById("stHaToken").value.trim(),
+      };
+      try {
+        await api("/api/settings", { method: "PUT", body: JSON.stringify(body) });
+        showToast("Configurações salvas!");
+        closeModal("settingsModal");
+        await refreshAll();
+      } catch (e) {
+        showToast("Erro: " + e.message);
+      }
+    }
+
+    async function testSound(kind) {
+      try {
+        const res = await api(`/api/settings/test-sound?kind=${kind}`, { method: "POST" });
+        showToast(res.ok ? `🔊 Som (${kind}) tocado no CasaOS (${res.volume_pct}%)!` : `Erro som: ${res.error}`);
+      } catch (e) {
+        showToast("Erro ao testar som: " + e.message);
+      }
+    }
+
+    async function testHomeAssistant() {
+      try {
+        const res = await api("/api/settings/test-ha", { method: "POST" });
+        showToast("Teste HA: " + JSON.stringify(res));
+      } catch (e) {
+        showToast("Erro no teste HA: " + e.message);
+      }
+    }
+
+    // ---------- Backups Modal ----------
+    async function openBackupsModal() {
+      document.getElementById("backupsModal").classList.add("open");
+      await loadBackupsList();
+    }
+
+    async function loadBackupsList() {
+      const box = document.getElementById("backupsList");
+      try {
+        const items = await api("/api/backups");
+        if (!items.length) {
+          box.innerHTML = `<div style="color:var(--muted);font-size:.84rem">Nenhum backup salvo ainda. Clique em "+ Criar backup agora".</div>`;
+          return;
+        }
+        box.innerHTML = items.map((b) => `
+          <div class="profile-row">
+            <div>
+              <div class="mono"><strong>${escapeHtml(b.filename)}</strong></div>
+              <div style="font-size:.76rem;color:var(--muted);margin-top:2px">
+                ${fmtDate(b.created_at)} • ${(b.size_bytes / 1024).toFixed(1)} KB
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <a class="btn small" href="/api/backups/${encodeURIComponent(b.filename)}">⬇️</a>
+              <button class="small" onclick="restoreBackup(${JSON.stringify(b.filename)})">♻️ Restaurar</button>
+              <button class="small danger" onclick="deleteBackup(${JSON.stringify(b.filename)})">🗑️</button>
+            </div>
+          </div>
+        `).join("");
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--red)">Erro ao listar backups: ${escapeHtml(e.message)}</div>`;
+      }
+    }
+
+    async function createBackupNow() {
+      const b = await api("/api/backups", { method: "POST" });
+      showToast(`Backup criado: ${b.filename}`);
+      await loadBackupsList();
+    }
+
+    async function restoreBackup(filename) {
+      if (!confirm(`Restaurar o banco a partir de "${filename}"? (Um backup de segurança do estado atual será criado automaticamente antes.)`)) return;
+      const res = await api(`/api/backups/${encodeURIComponent(filename)}/restore`, { method: "POST" });
+      showToast(`Restaurado! Snapshot anterior salvo em ${res.safety_backup}`);
+      await loadBackupsList();
+      await refreshAll();
+    }
+
+    async function deleteBackup(filename) {
+      if (!confirm(`Apagar o backup "${filename}"?`)) return;
+      await api(`/api/backups/${encodeURIComponent(filename)}`, { method: "DELETE" });
+      showToast("Backup apagado.");
+      await loadBackupsList();
+    }
+
+    // ---------- PWA Install & Service Worker ----------
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (ev) => {
+      ev.preventDefault();
+      state.deferredInstallPrompt = ev;
+      document.getElementById("installPwaBtn").style.display = "inline-flex";
+    });
+    async function installPwa() {
+      if (!state.deferredInstallPrompt) return;
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      document.getElementById("installPwaBtn").style.display = "none";
+    }
+
+    // ---------- Manual Modal ----------
+    function openManualModal() {
+      const sel = document.getElementById("mnProfile");
+      sel.innerHTML = `<option value="">Automático (probabilidade / tara Pet)</option>` +
+        state.profiles.map((p) => `<option value="${p.id}">${p.profile_type === "pet" ? "🐱 " : ""}${escapeHtml(p.name)}</option>`).join("");
+      document.getElementById("mnWeight").value = "";
+      document.getElementById("mnNote").value = "";
+      document.getElementById("manualModal").classList.add("open");
+    }
+
+    async function saveManual(ev) {
+      ev.preventDefault();
+      const pval = document.getElementById("mnProfile").value;
+      const saved = await api("/api/measurements", {
+        method: "POST",
+        body: JSON.stringify({
+          weight_kg: Number(document.getElementById("mnWeight").value),
+          profile_id: pval ? Number(pval) : null,
+          note: document.getElementById("mnNote").value.trim(),
+        }),
+      });
+      closeModal("manualModal");
+      const extra = saved.is_pet_tare ? ` (🐱 Tara = ${saved.weight_kg.toFixed(2)} kg!)` : "";
+      showToast(`Registrado: ${saved.profile_name || "Sem perfil"}${extra}`);
+      await refreshAll();
+    }
+
+    // ---------- Console & SSE ----------
+    function toggleConsole() {
+      const card = document.getElementById("consoleCard");
+      card.style.display = card.style.display === "none" ? "block" : "none";
+      renderConsole();
+    }
+
+    function renderConsole() {
+      const box = document.getElementById("bleConsole");
+      if (state.rawLogs.length === 0) {
+        box.textContent = "Aguardando pacotes BLE da balança...";
+        return;
+      }
+      box.innerHTML = state.rawLogs.map((p) => {
+        const st = p.stabilized ? "ESTÁVEL" : "medindo";
+        const imp = p.is_dummy_impedance ? `dummy(${p.impedance_raw})` : `${p.impedance_ohm}Ω`;
+        return `[${p.received_at}] seq=0x${p.seq.toString(16).padStart(2, "0")} peso=<strong>${p.weight_kg.toFixed(2)}kg</strong> (${st}) imp=${imp} rssi=${p.rssi}dBm | raw=${p.raw_hex}`;
+      }).join("<br>");
+    }
+
+    async function simulateWeighIn() {
+      const val = prompt("Peso para simular (kg) — ex.: 78.5 e depois 82.9 para testar tara pet:", "78.50");
+      if (!val) return;
+      const w = Number(val);
+      if (!Number.isFinite(w) || w <= 0) return;
+      await api("/api/simulate", { method: "POST", body: JSON.stringify({ weight_kg: w }) });
+      showToast(`Simulação de ${w.toFixed(2)} kg enviada!`);
+    }
+
+    function showLivePacket(p, savedObj = null) {
+      const banner = document.getElementById("liveBanner");
+      banner.classList.add("show");
+      document.getElementById("liveWeight").textContent = `${p.weight_kg.toFixed(2)} kg`;
+      document.getElementById("liveRaw").textContent = `raw: ${p.raw_hex} • RSSI ${p.rssi} dBm`;
+      if (savedObj) {
+        const icon = savedObj.profile_type === "pet" ? "🐱 " : "";
+        document.getElementById("liveLabel").textContent =
+          `Pesagem registrada • ${icon}${savedObj.profile_name || "Sem perfil"}`;
+        const badgeTxt = savedObj.is_pet_tare
+          ? `🐱 Tara: ${savedObj.gross_weight_kg?.toFixed(2)} − ${savedObj.tare_base_weight_kg?.toFixed(2)} = ${savedObj.weight_kg.toFixed(2)} kg`
+          : `✓ Salvo (${savedObj.match_reason || "ok"})`;
+        document.getElementById("liveBadge").innerHTML =
+          `<span class="badge ${savedObj.is_pet_tare ? "pink" : "green"}">${escapeHtml(badgeTxt)}</span>`;
+      } else {
+        document.getElementById("liveLabel").textContent = "Sinal ao vivo da balança";
+        document.getElementById("liveBadge").innerHTML = p.stabilized
+          ? `<span class="badge blue">Estabilizado</span>`
+          : `<span class="badge amber">Medindo...</span>`;
+      }
+      clearTimeout(banner._t);
+      banner._t = setTimeout(() => banner.classList.remove("show"), 20000);
+    }
+
+    function connectSSE() {
+      const es = new EventSource("/api/stream");
+      es.addEventListener("packet", (ev) => {
+        const p = JSON.parse(ev.data);
+        state.rawLogs.unshift(p);
+        if (state.rawLogs.length > 40) state.rawLogs.pop();
+        renderConsole();
+        showLivePacket(p);
+        document.getElementById("bleDot").className = "dot ok";
+      });
+      es.addEventListener("saved", (ev) => {
+        const saved = JSON.parse(ev.data);
+        showLivePacket({
+          weight_kg: saved.weight_kg,
+          raw_hex: saved.raw_hex,
+          rssi: saved.rssi ?? "--",
+          stabilized: true,
+        }, saved);
+        const label = saved.is_pet_tare
+          ? `🐱 ${saved.profile_name}: ${saved.weight_kg.toFixed(2)} kg (tara!)`
+          : `Nova pesagem: ${saved.weight_kg.toFixed(2)} kg (${saved.profile_name || "Sem perfil"})`;
+        showToast(label);
+        refreshAll();
+      });
+      es.addEventListener("purged", () => {
+        refreshAll();
+      });
+    }
+
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+    function numOrNull(id) { const v = document.getElementById(id).value; return v === "" ? null : Number(v); }
+    function intOrNull(id) { const v = document.getElementById(id).value; return v === "" ? null : parseInt(v, 10); }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    document.querySelectorAll(".modal-backdrop").forEach((m) => {
+      m.addEventListener("click", (e) => { if (e.target === m) m.classList.remove("open"); });
+    });
+
+    refreshAll();
+    connectSSE();
+    setInterval(() => api("/api/status").then(renderStatus).catch(() => {}), 15000);
+  </script>
+</body>
+</html>

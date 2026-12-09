@@ -1,0 +1,29 @@
+# Dados locais e banco SQLite
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Capturas BLE e logs
+*.jsonl
+*.log
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

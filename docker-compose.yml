@@ -1,0 +1,45 @@
+name: balanca-inteligente
+
+services:
+  balanca-inteligente:
+    container_name: balanca-inteligente
+    build: .
+    image: balanca-inteligente:latest
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - apparmor:unconfined
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - PORT=${PORT:-8090}
+      - DATA_DIR=/data
+      - BLE_ENABLED=true
+      - SCALE_MAC=${SCALE_MAC:-}
+      - PULSE_SERVER=unix:/run/pulse/native
+      - PULSE_COOKIE=/etc/pulse-cookie
+      - PULSE_UID=${PULSE_UID:-1000}
+      - PULSE_GID=${PULSE_GID:-1000}
+    volumes:
+      - /var/run/dbus:/var/run/dbus
+      - ${PULSE_RUN_DIR:-/run/user/1000/pulse}:/run/pulse
+      - ${PULSE_COOKIE_PATH:-/home/user/.config/pulse/cookie}:/etc/pulse-cookie:ro
+      - ./data:/data
+    x-casaos:
+      hostname: ""
+      index: /
+      port_map: "8090"
+      scheme: http
+      icon: /static/icon.png
+      title:
+        en_us: Balança Inteligente
+        pt_br: Balança Inteligente
+      description:
+        en_us: Local BLE monitor and dashboard for OKOK / Chipsea (Yoda1) smart scale.
+        pt_br: Monitor BLE local e dashboard para balança inteligente OKOK / Chipsea (Yoda1).
+      tagline:
+        en_us: Local weight tracking via BLE
+        pt_br: Acompanhamento de peso local via Bluetooth
+      category: Utilities

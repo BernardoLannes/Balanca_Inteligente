@@ -1,0 +1,17 @@
+{
+  "name": "Balança Inteligente",
+  "short_name": "Balança",
+  "description": "Monitor BLE local de peso, IMC, normalização e modo pet para CasaOS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/static/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
