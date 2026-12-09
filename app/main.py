@@ -496,6 +496,15 @@ async def service_worker() -> FileResponse:
     )
 
 
+@app.get("/manifest.webmanifest")
+async def web_manifest() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "manifest.json",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/api/status")
 async def get_status() -> dict[str, Any]:
     settings = db.get_settings()

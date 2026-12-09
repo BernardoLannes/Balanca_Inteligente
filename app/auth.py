@@ -14,10 +14,12 @@ COOKIE_NAME = "balanca_session"
 PUBLIC_EXACT_PATHS = {
     "/login",
     "/sw.js",
+    "/manifest.webmanifest",
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/status",
     "/static/icon.png",
+    "/static/icon-192.png",
     "/static/favicon.png",
     "/static/manifest.json",
 }
