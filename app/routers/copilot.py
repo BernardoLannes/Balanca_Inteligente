@@ -6,6 +6,13 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.agent_copilot import (
+    AGENT_MODES,
+    chat_with_copilot,
+    clear_chat_messages,
+    execute_agent_actions,
+    list_chat_messages,
+)
 from app.export_service import (
     export_maestri_csv,
     export_maestri_json,
@@ -77,6 +84,18 @@ class SaladAdjustPayload(BaseModel):
     missing_food_ids: list[str] | None = None
     available_food_ids: list[str] | None = None
     meal_key: str = "almoco"
+
+
+class AgentChatPayload(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    mode: str = "geral"
+    auto_execute: bool = True
+    active_tab: str = ""
+    focus_context: dict[str, Any] | None = None
+
+
+class AgentExecutePayload(BaseModel):
+    actions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class NightHungerPayload(BaseModel):
@@ -267,6 +286,44 @@ async def api_salad_adjust(payload: SaladAdjustPayload | None = Body(default=Non
         available_food_ids=p.available_food_ids,
         meal_key=p.meal_key,
     )
+
+
+@router.get("/ai/chat/history")
+def api_chat_history(limit: int = Query(default=40, ge=1, le=200)):
+    return {
+        "modes": list(AGENT_MODES.values()),
+        "messages": list_chat_messages(get_maestri_db(), limit=limit),
+    }
+
+
+@router.delete("/ai/chat/history")
+def api_clear_chat_history():
+    return clear_chat_messages(get_maestri_db())
+
+
+@router.post("/ai/chat")
+async def api_agent_chat(payload: AgentChatPayload):
+    try:
+        return await chat_with_copilot(
+            get_base_db(),
+            get_maestri_db(),
+            message=payload.message,
+            mode=payload.mode,
+            auto_execute=payload.auto_execute,
+            active_tab=payload.active_tab,
+            focus_context=payload.focus_context,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/ai/chat/execute")
+def api_agent_execute(payload: AgentExecutePayload):
+    results = execute_agent_actions(get_base_db(), get_maestri_db(), payload.actions)
+    return {
+        "ok": all(r.get("ok") for r in results) if results else True,
+        "results": results,
+    }
 
 
 # ---------- Export & Import Routes ----------

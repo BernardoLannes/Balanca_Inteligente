@@ -518,6 +518,21 @@ class MaestriDB:
                     model_used TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS copilot_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    mode TEXT NOT NULL DEFAULT 'geral',
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    actions_json TEXT NOT NULL DEFAULT '[]',
+                    highlights_json TEXT NOT NULL DEFAULT '[]',
+                    follow_ups_json TEXT NOT NULL DEFAULT '[]',
+                    model_used TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_copilot_messages_created
+                    ON copilot_messages(id DESC);
                 """
             )
 

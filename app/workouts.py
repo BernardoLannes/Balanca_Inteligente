@@ -684,6 +684,86 @@ def get_session(maestri_db: MaestriDB, session_id: int) -> dict[str, Any] | None
         return _enrich_session(conn, dict(row))
 
 
+def update_session(
+    maestri_db: MaestriDB,
+    session_id: int,
+    updates: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Atualiza metadados de uma sessão (título, data, duração, distância, notas, chuva, P/E)."""
+    with maestri_db.connect() as conn:
+        existing = conn.execute("SELECT * FROM workout_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not existing:
+            return None
+        ex = dict(existing)
+
+        new_title = str(updates.get("title", ex["title"])).strip()
+        new_date = str(updates.get("session_date", ex["session_date"]))[:10]
+        new_modality = _validate_modality(updates.get("modality", ex["modality"]))
+        new_duration = max(0.0, float(updates["duration_min"])) if updates.get("duration_min") is not None else float(ex["duration_min"] or 0.0)
+        new_distance = (
+            max(0.0, float(updates["distance_km"]))
+            if updates.get("distance_km") is not None
+            else ex["distance_km"]
+        )
+        new_pace = ex["pace_min_km"]
+        if updates.get("pace_min_km") is not None:
+            new_pace = round(float(updates["pace_min_km"]), 2)
+        elif new_modality == "corrida" and new_distance and new_duration > 0:
+            new_pace = compute_pace_min_km(new_distance, new_duration)
+
+        new_p = (
+            round(max(1.0, min(10.0, float(updates["avg_rpe_p"]))), 2)
+            if updates.get("avg_rpe_p") is not None
+            else ex["avg_rpe_p"]
+        )
+        new_e = (
+            round(max(1.0, min(10.0, float(updates["avg_exec_e"]))), 2)
+            if updates.get("avg_exec_e") is not None
+            else ex["avg_exec_e"]
+        )
+        new_rain = (
+            (1 if bool(updates["weather_rescheduled"]) else 0)
+            if updates.get("weather_rescheduled") is not None
+            else int(ex["weather_rescheduled"] or 0)
+        )
+        new_resched_note = (
+            str(updates["reschedule_note"]).strip()
+            if updates.get("reschedule_note") is not None
+            else (ex["reschedule_note"] or "")
+        )
+        new_notes = (
+            str(updates["notes"]).strip()
+            if updates.get("notes") is not None
+            else (ex["notes"] or "")
+        )
+
+        conn.execute(
+            """
+            UPDATE workout_sessions
+            SET session_date = ?, modality = ?, title = ?, duration_min = ?,
+                distance_km = ?, pace_min_km = ?, avg_rpe_p = ?, avg_exec_e = ?,
+                weather_rescheduled = ?, reschedule_note = ?, notes = ?
+            WHERE id = ?
+            """,
+            (
+                new_date,
+                new_modality,
+                new_title,
+                round(new_duration, 1),
+                round(new_distance, 2) if new_distance is not None else None,
+                new_pace,
+                new_p,
+                new_e,
+                new_rain,
+                new_resched_note,
+                new_notes,
+                session_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM workout_sessions WHERE id = ?", (session_id,)).fetchone()
+        return _enrich_session(conn, dict(row))
+
+
 def list_sessions(
     maestri_db: MaestriDB,
     limit: int = 50,

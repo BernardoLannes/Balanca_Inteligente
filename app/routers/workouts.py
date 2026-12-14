@@ -18,6 +18,7 @@ from app.workouts import (
     list_sessions,
     list_templates,
     update_exercise,
+    update_session,
     update_template,
 )
 
@@ -192,6 +193,31 @@ def api_create_session(payload: WorkoutSessionCreate):
         return create_session(get_maestri_db(), payload.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class WorkoutSessionUpdate(BaseModel):
+    session_date: str | None = None
+    modality: str | None = None
+    title: str | None = Field(default=None, max_length=140)
+    duration_min: float | None = Field(default=None, ge=0.0, le=600.0)
+    distance_km: float | None = Field(default=None, ge=0.0, le=200.0)
+    pace_min_km: float | None = Field(default=None, ge=1.0, le=30.0)
+    avg_rpe_p: float | None = Field(default=None, ge=1.0, le=10.0)
+    avg_exec_e: float | None = Field(default=None, ge=1.0, le=10.0)
+    weather_rescheduled: bool | None = None
+    reschedule_note: str | None = Field(default=None, max_length=300)
+    notes: str | None = Field(default=None, max_length=1200)
+
+
+@router.put("/workouts/sessions/{session_id}")
+def api_update_session(session_id: int, payload: WorkoutSessionUpdate):
+    try:
+        updated = update_session(get_maestri_db(), session_id, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Sessão de treino não encontrada.")
+    return updated
 
 
 @router.delete("/workouts/sessions/{session_id}")

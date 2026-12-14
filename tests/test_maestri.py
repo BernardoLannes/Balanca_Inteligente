@@ -524,6 +524,86 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(r_apply.status_code, 200)
         self.assertEqual(r_apply.json()["applied_count"], 1)
 
+        # Co-Piloto Agêntico Autônomo: cria exercício, atualiza template, cria e renomeia sessão, cadastra alimento e adiciona na refeição
+        r_exec = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {
+                        "type": "create_exercise",
+                        "params": {
+                            "id": "barra_australiana",
+                            "name": "Barra Australiana",
+                            "modality": "calistenia",
+                            "muscle_group": "Costas",
+                            "default_sets": 3,
+                            "default_reps": 12,
+                        },
+                    },
+                    {
+                        "type": "update_workout_template",
+                        "params": {
+                            "template_id": "superiores_core",
+                            "add_exercise_ids": ["barra_australiana"],
+                        },
+                    },
+                    {
+                        "type": "create_workout_session",
+                        "params": {
+                            "session_date": "2026-12-14",
+                            "modality": "calistenia",
+                            "title": "Treino Inicial",
+                            "duration_min": 40,
+                        },
+                    },
+                    {
+                        "type": "update_workout_session",
+                        "params": {
+                            "session_id": "latest",
+                            "title": "Superiores A - Foco Escápula",
+                            "notes": "Execução limpa",
+                        },
+                    },
+                    {
+                        "type": "create_food",
+                        "params": {
+                            "id": "batata_doce",
+                            "name": "Batata Doce Cozida",
+                            "store": "Feira",
+                            "unit": "kg",
+                            "price": 6.50,
+                            "kcal": 77,
+                            "protein": 0.6,
+                            "carbs": 18.4,
+                            "fat": 0.1,
+                            "fiber": 2.2,
+                        },
+                    },
+                    {
+                        "type": "add_meal_item",
+                        "params": {
+                            "meal_key": "almoco",
+                            "food_id": "batata_doce",
+                            "base_qty": 120,
+                            "qty_unit": "g",
+                            "scale_rule": "carbo",
+                        },
+                    },
+                ]
+            },
+        )
+        self.assertEqual(r_exec.status_code, 200)
+        self.assertTrue(r_exec.json()["ok"], f"Falha ao executar ações autônomas: {r_exec.json()}")
+        self.assertEqual(len(r_exec.json()["results"]), 6)
+
+        # Verifica chat history + chat offline graceful
+        r_chat = client.post("/api/maestri/ai/chat", json={"message": "Resumo do dia", "mode": "treino"})
+        self.assertEqual(r_chat.status_code, 200)
+        self.assertIn("message", r_chat.json())
+        r_hist = client.get("/api/maestri/ai/chat/history")
+        self.assertEqual(r_hist.status_code, 200)
+        self.assertGreaterEqual(len(r_hist.json()["messages"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

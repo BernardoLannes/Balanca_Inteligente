@@ -168,6 +168,18 @@
     else body = renderCrudTab();
 
     el.innerHTML = `
+      <div class="m-coach-banner" style="margin-bottom:14px">
+        <div>
+          <strong style="font-size:0.92rem">🏋️ Coach Maestri IA (Autônomo)</strong>
+          <div class="m-xs">Acompanha sua maestria P/E, cria novos exercícios, altera templates e renomeia sessões direto pelo chat.</div>
+        </div>
+        <div class="m-row" style="gap:6px">
+          <button type="button" class="small btn-ai" onclick="MaestriWorkouts.openCoachChat('Analise minhas últimas sessões (P e E) e monte o plano exato de repetições e foco técnico para o meu treino de hoje.', true)">✨ Planejar Treino Hoje</button>
+          <button type="button" class="small" onclick="MaestriWorkouts.openCoachChat('Quero criar um novo exercício ou alterar um template de treino. Me pergunte qual foco quero trabalhar!', false)">➕ Mudar Treino / Exercício</button>
+          <button type="button" class="small" onclick="MaestriWorkouts.openCoachChat('Faça uma análise completa da minha evolução recente em P e E e aponte onde devo consolidar técnica vs subir reps.', true)">📈 Evolução P/E</button>
+        </div>
+      </div>
+
       <div class="m-subtabs">
         ${tabs.map((t) => `
           <button type="button" class="m-subtab-btn ${st.subtab === t.id ? "active" : ""}" onclick="MaestriWorkouts.switchSubtab('${t.id}')">
@@ -575,8 +587,10 @@
                     </td>
                     <td>
                       <div class="m-row" style="gap:4px;flex-wrap:nowrap">
-                        <button type="button" class="small btn-ai" ${aiBtnAttrs("Analisar Sessão IA")} onclick="MaestriWorkouts.runAiCoach(${s.id})">✨ IA</button>
-                        <button type="button" class="small danger" onclick="MaestriWorkouts.deleteSession(${s.id})">🗑️</button>
+                        <button type="button" class="small" title="Editar título e notas" onclick="MaestriWorkouts.openEditSessionModal(${s.id})">✎</button>
+                        <button type="button" class="small btn-ai" title="Análise técnica rápida" ${aiBtnAttrs("Analisar Sessão IA")} onclick="MaestriWorkouts.runAiCoach(${s.id})">✨ IA</button>
+                        <button type="button" class="small" title="Abrir no chat do Coach IA" onclick="MaestriWorkouts.discussSessionWithAi(${s.id})">💬</button>
+                        <button type="button" class="small danger" title="Excluir sessão" onclick="MaestriWorkouts.deleteSession(${s.id})">🗑️</button>
                       </div>
                     </td>
                   </tr>
@@ -1145,6 +1159,104 @@
     }
   }
 
+  function openCoachChat(prefill = "", autoSend = false) {
+    if (window.MaestriFab) {
+      window.MaestriFab.open({
+        mode: "treino",
+        prefill,
+        autoSend,
+        focusContext: { tab: "workouts", template_id: st.selectedTemplateId },
+        focusLabel: "Treinos (P & E)",
+      });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
+  }
+
+  function discussSessionWithAi(sessionId) {
+    const s = st.sessions.find((x) => Number(x.id) === Number(sessionId));
+    if (!s || !window.MaestriFab) return;
+    window.MaestriFab.open({
+      mode: "treino",
+      focusContext: { session_id: s.id, title: s.title, date: s.session_date, modality: s.modality },
+      focusLabel: `Sessão #${s.id}: ${s.title || s.modality}`,
+      prefill: `Sobre a sessão #${s.id} ("${s.title || s.modality}" em ${s.session_date}): `,
+      autoSend: false,
+    });
+  }
+
+  function openEditSessionModal(sessionId) {
+    const s = st.sessions.find((x) => Number(x.id) === Number(sessionId));
+    if (!s) return;
+    const { esc, openModal } = MaestriAPI;
+    openModal({
+      title: `Editar Sessão #${s.id}`,
+      html: `
+        <form id="editSessionForm" class="m-stack">
+          <div class="form-grid">
+            <div class="field full">
+              <label>Título da Sessão</label>
+              <input type="text" id="esTitle" value="${esc(s.title || "")}" required />
+            </div>
+            <div class="field">
+              <label>Data</label>
+              <input type="date" id="esDate" value="${esc((s.session_date || "").slice(0, 10))}" required />
+            </div>
+            <div class="field">
+              <label>Duração (min)</label>
+              <input type="number" step="0.5" min="0" id="esDuration" value="${s.duration_min ?? 0}" />
+            </div>
+            ${s.modality === "corrida" ? `
+              <div class="field">
+                <label>Distância (km)</label>
+                <input type="number" step="0.1" min="0" id="esDist" value="${s.distance_km ?? 5}" />
+              </div>
+              <div class="field">
+                <label style="display:flex;align-items:center;gap:6px;margin-top:20px">
+                  <input type="checkbox" id="esRain" ${s.weather_rescheduled ? "checked" : ""} /> Reagendada por chuva
+                </label>
+              </div>
+            ` : ""}
+            <div class="field full">
+              <label>Observações</label>
+              <textarea id="esNotes" rows="3">${esc(s.notes || "")}</textarea>
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:8px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="primary">Salvar Alterações</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#editSessionForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const payload = {
+            title: body.querySelector("#esTitle").value.trim(),
+            session_date: body.querySelector("#esDate").value,
+            duration_min: Number(body.querySelector("#esDuration").value || 0),
+            notes: body.querySelector("#esNotes").value.trim(),
+          };
+          const distEl = body.querySelector("#esDist");
+          if (distEl) payload.distance_km = Number(distEl.value || 0);
+          const rainEl = body.querySelector("#esRain");
+          if (rainEl) payload.weather_rescheduled = rainEl.checked;
+          try {
+            await MaestriAPI.fetchJson(`/api/maestri/workouts/sessions/${s.id}`, {
+              method: "PUT",
+              body: payload,
+            });
+            MaestriAPI.showToast("Sessão atualizada!", "ok");
+            close();
+            await load();
+          } catch (err) {
+            MaestriAPI.showToast(`Erro ao atualizar sessão: ${err.message}`, "err");
+          }
+        });
+      },
+    });
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "workouts") render();
   });
@@ -1172,6 +1284,9 @@
     selectHistoryExercise,
     setHistoryFilter,
     deleteSession,
+    openEditSessionModal,
+    openCoachChat,
+    discussSessionWithAi,
     openExerciseModal,
     deleteExercise,
     openTemplateModal,
