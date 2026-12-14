@@ -57,14 +57,22 @@ from app.nutrition import (
     update_bulk_stock,
     upsert_daily_meal_log,
 )
+from app.workout_ai import validate_and_ground_exercises
 from app.workouts import (
+    classify_set_pe,
+    compute_effective_load_kg,
     compute_pace_min_km,
     create_session,
     evaluate_exercise_mastery,
+    evaluate_mastery_gate,
+    get_exercise,
     get_exercise_history,
+    get_skill_trees,
     get_weekly_cross_dashboard,
+    list_equipment,
     list_exercises,
     list_templates,
+    parse_mastery_criteria,
 )
 
 
@@ -222,16 +230,34 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(bulk_by_id["aveia"]["suggested_g"] % 50, 0)
         self.assertGreater(bulk_by_id["aveia"]["days_remaining"], 0)
 
-    # ---------- Módulo 3: Treinos Maestri P & E ----------
+    # ---------- Módulo 3: Treinos 2.0 (Bands, Skill Trees, Carga Efetiva & Mastery Gate) ----------
 
     def test_workouts_mastery_pe_alerts_and_rain_streak(self) -> None:
-        self.assertEqual(len(list_exercises(self.maestri_db)), 7)
-        self.assertEqual(len(list_templates(self.maestri_db)), 3)
+        self.assertEqual(len(list_equipment(self.maestri_db)), 9)
+        self.assertGreaterEqual(len(list_exercises(self.maestri_db)), 73)
+        self.assertEqual(len(list_templates(self.maestri_db)), 8)
+
+        # Carga efetiva na calistenia com peso da balança + bands
+        self.assertAlmostEqual(compute_effective_load_kg(77.75, 5.0, "nenhum", 0.0, 0.0), 82.75, places=2)
+        self.assertAlmostEqual(compute_effective_load_kg(77.75, 0.0, "assistencia", 15.0, 30.0), 55.25, places=2)
+        self.assertAlmostEqual(compute_effective_load_kg(77.75, 0.0, "resistencia", 5.0, 15.0), 87.75, places=2)
+        self.assertEqual(compute_effective_load_kg(20.0, 0.0, "assistencia", 30.0, 50.0), 0.0)
+
+        # Classificação automática P vs E
+        self.assertEqual(classify_set_pe(8.0, 8.5)["zone"], "zona_maestri")
+        self.assertEqual(classify_set_pe(6.0, 9.0)["zone"], "pronto_evoluir")
+        self.assertEqual(classify_set_pe(9.0, 6.0)["zone"], "alerta_tecnico")
+
+        # Parsing de critérios Maestri
+        req_s, req_t, req_e = parse_mastery_criteria("4x8 E>=8")
+        self.assertEqual((req_s, req_t, req_e), (4, 8, 8.0))
 
         # Pace automático corrida 5 km em 25 min = 5.0 min/km
         self.assertAlmostEqual(compute_pace_min_km(5.0, 25.0), 5.0, places=2)
 
-        # Sessão 1: Barra fixa baseline
+        # Mastery Gate: 2 sessões consecutivas de pullup_band_resisted (4x8 E>=8) -> dominado + desbloqueia pullup_high_explosive!
+        self.assertEqual(get_exercise(self.maestri_db, "pullup_high_explosive")["status"], "bloqueado_meta_futura")
+
         s1 = create_session(
             self.maestri_db,
             {
@@ -240,14 +266,18 @@ class MaestriEcosystemTests(unittest.TestCase):
                 "title": "Superiores A",
                 "duration_min": 45,
                 "sets": [
-                    {"exercise_id": "barra_fixa", "reps": 8, "rpe_p": 8.0, "exec_e": 8.5},
-                    {"exercise_id": "barra_fixa", "reps": 8, "rpe_p": 8.5, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 8.0, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 8.5, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 8.5, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 9.0, "exec_e": 8.5},
                 ],
             },
+            base_db=self.base_db,
         )
-        self.assertGreater(s1["id"], 0)
+        self.assertIsNotNone(s1["bodyweight_kg"])
+        self.assertGreater(s1["sets"][0]["effective_load_kg"], s1["bodyweight_kg"])
 
-        # Sessão 2: Progressão real (mais reps com E >= 8) + alerta técnico em outro exercício (P>=9, E<=6)
+        # Sessão 2: 2ª qualificada -> domina pullup_band_resisted e desbloqueia pullup_high_explosive + alerta técnico em pike_pushup
         s2 = create_session(
             self.maestri_db,
             {
@@ -256,19 +286,41 @@ class MaestriEcosystemTests(unittest.TestCase):
                 "title": "Superiores B",
                 "duration_min": 50,
                 "sets": [
-                    {"exercise_id": "barra_fixa", "reps": 10, "rpe_p": 9.0, "exec_e": 8.5},
-                    {"exercise_id": "barra_fixa", "reps": 9, "rpe_p": 9.0, "exec_e": 8.5},
-                    {"exercise_id": "flexao_pike", "reps": 12, "rpe_p": 9.5, "exec_e": 5.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 9, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 8.5, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 9, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 8.5, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 9.0, "exec_e": 8.5},
+                    {"exercise_id": "pullup_band_resisted", "reps": 8, "band_id": "band_leve", "band_mode": "resistencia", "rpe_p": 9.0, "exec_e": 8.5},
+                    {"exercise_id": "pike_pushup", "reps": 12, "rpe_p": 9.5, "exec_e": 5.5},
                 ],
             },
+            base_db=self.base_db,
         )
         self.assertTrue(s2["session_mastery"]["has_real_progression"])
         self.assertTrue(s2["session_mastery"]["has_technical_alert"])
+        self.assertEqual(get_exercise(self.maestri_db, "pullup_band_resisted")["status"], "dominado")
+        self.assertEqual(get_exercise(self.maestri_db, "pullup_high_explosive")["status"], "desbloqueado")
 
-        # Ghost previous session + PRs no histórico da barra fixa
-        hist = get_exercise_history(self.maestri_db, "barra_fixa")
-        self.assertEqual(hist["pr"]["max_reps"], 10)
-        self.assertEqual(len(hist["ghost_last_session"]), 2)
+        # Skill Trees
+        trees = get_skill_trees(self.maestri_db)
+        self.assertGreaterEqual(len(trees), 7)
+
+        # Grounding anti-alucinação (descarta IDs inexistentes)
+        ex_map = {e["id"]: e for e in list_exercises(self.maestri_db)}
+        grounded = validate_and_ground_exercises(
+            [
+                {"exercise_id": "pullup_strict", "sets": 4, "target_min": 6, "target_max": 10},
+                {"exercise_id": "exercicio_inventado_fake", "sets": 3, "target_min": 10, "target_max": 12},
+            ],
+            ex_map,
+        )
+        self.assertEqual(len(grounded), 1)
+        self.assertEqual(grounded[0]["exercise_id"], "pullup_strict")
+
+        # Ghost previous session com band + PRs
+        hist = get_exercise_history(self.maestri_db, "pullup_band_resisted")
+        self.assertEqual(hist["pr"]["max_reps"], 9)
+        self.assertEqual(len(hist["ghost_last_session"]), 4)
+        self.assertEqual(hist["ghost_last_session"][0]["band_id"], "band_leve")
 
         # Corrida reagendada por chuva
         create_session(
@@ -282,6 +334,7 @@ class MaestriEcosystemTests(unittest.TestCase):
                 "weather_rescheduled": True,
                 "reschedule_note": "Chuva forte",
             },
+            base_db=self.base_db,
         )
         dash = get_weekly_cross_dashboard(self.base_db, self.maestri_db)
         self.assertGreaterEqual(dash["rain_rescheduled_count"], 1)
@@ -543,7 +596,7 @@ class MaestriEcosystemTests(unittest.TestCase):
                     {
                         "type": "update_workout_template",
                         "params": {
-                            "template_id": "superiores_core",
+                            "template_id": "tpl_upper_maestri",
                             "add_exercise_ids": ["barra_australiana"],
                         },
                     },
@@ -596,13 +649,61 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertTrue(r_exec.json()["ok"], f"Falha ao executar ações autônomas: {r_exec.json()}")
         self.assertEqual(len(r_exec.json()["results"]), 6)
 
-        # Verifica chat history + chat offline graceful
-        r_chat = client.post("/api/maestri/ai/chat", json={"message": "Resumo do dia", "mode": "treino"})
-        self.assertEqual(r_chat.status_code, 200)
-        self.assertIn("message", r_chat.json())
-        r_hist = client.get("/api/maestri/ai/chat/history")
-        self.assertEqual(r_hist.status_code, 200)
-        self.assertGreaterEqual(len(r_hist.json()["messages"]), 2)
+        # Verifica conversas 100% isoladas por modo
+        r_chat_t = client.post("/api/maestri/ai/chat", json={"message": "Treino de hoje", "mode": "treino"})
+        self.assertEqual(r_chat_t.status_code, 200)
+        r_chat_n = client.post("/api/maestri/ai/chat", json={"message": "Dieta de hoje", "mode": "nutricao"})
+        self.assertEqual(r_chat_n.status_code, 200)
+
+        h_treino = client.get("/api/maestri/ai/chat/history?mode=treino").json()["messages"]
+        h_nutri = client.get("/api/maestri/ai/chat/history?mode=nutricao").json()["messages"]
+        self.assertTrue(all(m["mode"] == "treino" for m in h_treino))
+        self.assertTrue(all(m["mode"] == "nutricao" for m in h_nutri))
+
+        # Limpar apenas conversa de treino não apaga nutrição
+        client.delete("/api/maestri/ai/chat/history?mode=treino")
+        self.assertEqual(len(client.get("/api/maestri/ai/chat/history?mode=treino").json()["messages"]), 0)
+        self.assertGreaterEqual(len(client.get("/api/maestri/ai/chat/history?mode=nutricao").json()["messages"]), 2)
+
+        # Testa os 5 endpoints de Treino IA (fallback determinístico offline) + Equipamentos + Skill Trees
+        self.assertEqual(client.get("/api/maestri/workouts/equipment").status_code, 200)
+        self.assertEqual(client.get("/api/maestri/workouts/skill-trees").status_code, 200)
+        r_adapt = client.post("/api/maestri/ai/workout/adapt", json={"request_text": "Choveu e tenho 25 min com bands"})
+        self.assertEqual(r_adapt.status_code, 200)
+        self.assertGreaterEqual(len(r_adapt.json()["data"]["exercises"]), 3)
+
+        r_road = client.post("/api/maestri/ai/workout/roadmap", json={"skill_id": "muscleup_strict"})
+        self.assertEqual(r_road.status_code, 200)
+        self.assertEqual(len(r_road.json()["data"]["weeks"]), 4)
+
+        r_swap = client.post("/api/maestri/ai/workout/swap-exercise", json={"exercise_id": "pullup_strict", "reason": "muito difícil"})
+        self.assertEqual(r_swap.status_code, 200)
+        self.assertGreaterEqual(len(r_swap.json()["data"]["substitutes"]), 1)
+
+        r_wkrev = client.post("/api/maestri/ai/workout/weekly-review", json={"force_refresh": True})
+        self.assertEqual(r_wkrev.status_code, 200)
+
+        # Ação autônoma start_live_workout retorna live_workout aterrado
+        r_live = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {
+                        "type": "start_live_workout",
+                        "params": {
+                            "name": "Treino Express Quíron",
+                            "exercises": [
+                                {"exercise_id": "pullup_strict", "sets": 3, "target_min": 6, "target_max": 10},
+                                {"exercise_id": "pushup_decline_band", "sets": 3, "target_min": 8, "target_max": 12, "band_mode": "resistencia", "band_id": "band_media"},
+                            ],
+                        },
+                    }
+                ]
+            },
+        )
+        self.assertEqual(r_live.status_code, 200)
+        self.assertIsNotNone(r_live.json().get("live_workout"))
+        self.assertEqual(len(r_live.json()["live_workout"]["exercises"]), 2)
 
 
 if __name__ == "__main__":

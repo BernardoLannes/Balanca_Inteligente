@@ -24,6 +24,13 @@ from app.nutrition import (
     update_food,
     update_meal_plan_item,
 )
+from app.workout_ai import (
+    VALID_WORKOUT_MODALITIES,
+    _available_band_ids,
+    _load_equipment_rows,
+    _load_exercises_map,
+    validate_and_ground_exercises,
+)
 from app.workouts import (
     create_exercise,
     create_session,
@@ -72,6 +79,9 @@ AGENT_MODES: dict[str, dict[str, Any]] = {
 }
 
 SUPPORTED_ACTION_TYPES: list[str] = [
+    "start_live_workout",
+    "update_equipment",
+    "update_exercise_status",
     "create_exercise",
     "update_exercise",
     "delete_exercise",
@@ -91,6 +101,13 @@ SUPPORTED_ACTION_TYPES: list[str] = [
     "create_custom_tea_blend",
     "log_tea_cup",
 ]
+
+VALID_EXERCISE_STATUSES = {
+    "bloqueado_meta_futura",
+    "desbloqueado",
+    "em_progresso",
+    "dominado",
+}
 
 AGENT_CHAT_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
@@ -128,13 +145,24 @@ def _now_iso() -> str:
 # ---------- Persistent Chat History ----------
 
 
-def list_chat_messages(maestri_db: MaestriDB, limit: int = 40) -> list[dict[str, Any]]:
+def list_chat_messages(
+    maestri_db: MaestriDB,
+    mode: str | None = None,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
     lim = max(1, min(200, int(limit)))
+    clean_mode = str(mode).strip().lower() if mode else None
     with maestri_db.connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM copilot_messages ORDER BY id DESC LIMIT ?",
-            (lim,),
-        ).fetchall()
+        if clean_mode:
+            rows = conn.execute(
+                "SELECT * FROM copilot_messages WHERE mode = ? ORDER BY id DESC LIMIT ?",
+                (clean_mode, lim),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM copilot_messages ORDER BY id DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
     out: list[dict[str, Any]] = []
     for r in reversed(rows):
         d = dict(r)
@@ -147,10 +175,17 @@ def list_chat_messages(maestri_db: MaestriDB, limit: int = 40) -> list[dict[str,
     return out
 
 
-def clear_chat_messages(maestri_db: MaestriDB) -> dict[str, Any]:
+def clear_chat_messages(maestri_db: MaestriDB, mode: str | None = None) -> dict[str, Any]:
+    clean_mode = str(mode).strip().lower() if mode else None
     with maestri_db.connect() as conn:
-        cur = conn.execute("DELETE FROM copilot_messages")
-    return {"cleared": True, "deleted_count": cur.rowcount}
+        if clean_mode:
+            cur = conn.execute(
+                "DELETE FROM copilot_messages WHERE mode = ?",
+                (clean_mode,),
+            )
+        else:
+            cur = conn.execute("DELETE FROM copilot_messages")
+    return {"cleared": True, "mode": clean_mode, "deleted_count": cur.rowcount}
 
 
 def _save_chat_message(
@@ -216,6 +251,68 @@ def _parse_params(action: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _sync_template_exercises(
+    maestri_db: MaestriDB,
+    template_id: str,
+    ex_ids: list[str],
+    detailed_exercises: list[dict[str, Any]] | None = None,
+    goal_tag: str | None = None,
+    estimated_duration_min: int | None = None,
+) -> list[dict[str, Any]]:
+    """Sincroniza `template_exercises` e colunas extras de `workout_templates` com exercise_ids validados."""
+    ex_map = _load_exercises_map(maestri_db)
+    avail_bands = _available_band_ids(maestri_db)
+
+    if isinstance(detailed_exercises, list) and detailed_exercises:
+        grounded = validate_and_ground_exercises(detailed_exercises, ex_map, available_band_ids=avail_bands)
+    else:
+        raw_list = [{"exercise_id": eid} for eid in (ex_ids or []) if str(eid).strip()]
+        grounded = validate_and_ground_exercises(raw_list, ex_map, available_band_ids=avail_bands)
+
+    final_ids = [g["exercise_id"] for g in grounded] if grounded else [str(x).strip() for x in ex_ids if str(x).strip()]
+
+    with maestri_db.connect() as conn:
+        upd_cols: list[str] = ["exercise_ids_json = ?"]
+        upd_vals: list[Any] = [json.dumps(final_ids, ensure_ascii=False)]
+        if goal_tag is not None and str(goal_tag).strip():
+            upd_cols.append("goal_tag = ?")
+            upd_vals.append(str(goal_tag).strip())
+        if estimated_duration_min is not None:
+            upd_cols.append("estimated_duration_min = ?")
+            upd_vals.append(max(5, min(240, int(estimated_duration_min))))
+        upd_vals.append(template_id)
+        conn.execute(
+            f"UPDATE workout_templates SET {', '.join(upd_cols)} WHERE id = ?",
+            upd_vals,
+        )
+
+        conn.execute("DELETE FROM template_exercises WHERE template_id = ?", (template_id,))
+        for idx, g in enumerate(grounded, start=1):
+            conn.execute(
+                """
+                INSERT INTO template_exercises (
+                    template_id, sort_order, exercise_id, sets, target_min, target_max,
+                    rest_sec, target_p, target_e, suggested_band_mode, suggested_band_id, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    template_id,
+                    idx,
+                    g["exercise_id"],
+                    g["sets"],
+                    g["target_min"],
+                    g["target_max"],
+                    g["rest_sec"],
+                    g["target_p"],
+                    g["target_e"],
+                    g["band_mode"],
+                    g["band_id"],
+                    g["notes"],
+                ),
+            )
+    return grounded
+
+
 def execute_single_action(
     base_db: Database,
     maestri_db: MaestriDB,
@@ -227,6 +324,107 @@ def execute_single_action(
     params = _parse_params(action)
 
     try:
+        # ---- TREINOS 2.0 (AÇÕES AO VIVO, EQUIPAMENTOS & SKILL TREE) ----
+        if atype == "start_live_workout":
+            ex_map = _load_exercises_map(maestri_db)
+            avail_bands = _available_band_ids(maestri_db)
+            raw_exs = params.get("exercises")
+            if not isinstance(raw_exs, list) or not raw_exs:
+                raw_ids = params.get("exercise_ids") or []
+                raw_exs = [{"exercise_id": eid} for eid in raw_ids if str(eid).strip()]
+            grounded = validate_and_ground_exercises(raw_exs, ex_map, available_band_ids=avail_bands)
+            if not grounded:
+                raise ValueError("Nenhum exercise_id válido encontrado no catálogo local para start_live_workout.")
+            w_name = str(params.get("name") or "Treino Quíron ao Vivo").strip()
+            modality = str(params.get("modality") or "calistenia").strip().lower()
+            if modality not in VALID_WORKOUT_MODALITIES:
+                modality = "calistenia"
+            rationale = str(params.get("rationale") or summary_hint or "Treino montado pelo Quíron AI pronto para execução.").strip()
+            try:
+                est_dur = max(10, min(180, int(params.get("estimated_duration_min") or (len(grounded) * 6 + 10))))
+            except Exception:
+                est_dur = len(grounded) * 6 + 10
+
+            live_workout = {
+                "name": w_name,
+                "modality": modality,
+                "rationale": rationale,
+                "estimated_duration_min": est_dur,
+                "exercises": grounded,
+            }
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": "live_workout",
+                "summary": f"Treino ao vivo pronto: {w_name} ({len(grounded)} exercícios)",
+                "params": params,
+                "live_workout": live_workout,
+            }
+
+        if atype == "update_equipment":
+            eq_id = str(params.get("equipment_id") or params.get("id") or "").strip()
+            if not eq_id:
+                raise ValueError("equipment_id é obrigatório para update_equipment.")
+            clean_eq: dict[str, Any] = {}
+            if "available" in params and params["available"] is not None:
+                clean_eq["available"] = 1 if bool(params["available"]) else 0
+            if "band_tension_min_kg" in params and params["band_tension_min_kg"] is not None:
+                clean_eq["band_tension_min_kg"] = max(0.0, float(params["band_tension_min_kg"]))
+            if "band_tension_max_kg" in params and params["band_tension_max_kg"] is not None:
+                clean_eq["band_tension_max_kg"] = max(0.0, float(params["band_tension_max_kg"]))
+            if "name" in params and params["name"] is not None and str(params["name"]).strip():
+                clean_eq["name"] = str(params["name"]).strip()
+            if "band_color" in params and params["band_color"] is not None:
+                clean_eq["band_color"] = str(params["band_color"]).strip()
+
+            with maestri_db.connect() as conn:
+                cur = conn.execute("SELECT * FROM equipment WHERE id = ?", (eq_id,)).fetchone()
+                if not cur:
+                    raise KeyError(f"Equipamento '{eq_id}' não encontrado.")
+                if clean_eq:
+                    sets_sql = ", ".join(f"{col} = ?" for col in clean_eq.keys())
+                    conn.execute(
+                        f"UPDATE equipment SET {sets_sql} WHERE id = ?",
+                        [*clean_eq.values(), eq_id],
+                    )
+                upd = conn.execute("SELECT * FROM equipment WHERE id = ?", (eq_id,)).fetchone()
+            status_lbl = "disponível" if bool(upd["available"]) else "indisponível"
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": upd["id"],
+                "summary": f"Equipamento atualizado: {upd['name']} ({status_lbl})",
+                "params": params,
+            }
+
+        if atype == "update_exercise_status":
+            ex_id = str(params.get("exercise_id") or params.get("id") or "").strip()
+            new_status = str(params.get("status") or "").strip().lower()
+            if not ex_id:
+                raise ValueError("exercise_id é obrigatório para update_exercise_status.")
+            if new_status not in VALID_EXERCISE_STATUSES:
+                raise ValueError(
+                    f"Status inválido '{new_status}'. Use: {', '.join(sorted(VALID_EXERCISE_STATUSES))}."
+                )
+            with maestri_db.connect() as conn:
+                cur = conn.execute("SELECT id, name FROM exercises WHERE id = ?", (ex_id,)).fetchone()
+                if not cur:
+                    raise KeyError(f"Exercício '{ex_id}' não encontrado.")
+                conn.execute(
+                    "UPDATE exercises SET status = ? WHERE id = ?",
+                    (new_status, ex_id),
+                )
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": cur["id"],
+                "summary": f"Status da Skill Tree atualizado: {cur['name']} → {new_status}",
+                "params": params,
+            }
+
         # ---- TREINOS ----
         if atype == "create_exercise":
             created = create_exercise(maestri_db, params)
@@ -269,13 +467,64 @@ def execute_single_action(
             }
 
         if atype == "create_workout_template":
-            tpl = create_template(maestri_db, params)
+            detailed_exs = params.get("exercises") if isinstance(params.get("exercises"), list) else None
+            ex_ids = list(params.get("exercise_ids") or [])
+            if detailed_exs and not ex_ids:
+                ex_ids = [
+                    str(x.get("exercise_id") or x.get("id") or "").strip()
+                    for x in detailed_exs
+                    if isinstance(x, dict) and str(x.get("exercise_id") or x.get("id") or "").strip()
+                ]
+            tpl_modality = str(params.get("modality") or "calistenia").strip().lower()
+            if tpl_modality not in VALID_WORKOUT_MODALITIES:
+                tpl_modality = "calistenia"
+
+            try:
+                tpl = create_template(
+                    maestri_db,
+                    {
+                        **params,
+                        "modality": tpl_modality,
+                        "exercise_ids": ex_ids,
+                    },
+                )
+                tpl_id = tpl["id"]
+                tpl_name = tpl["name"]
+            except ValueError:
+                # Suporte seguro a modalidades estendidas (circuito_chuva / mobilidade)
+                tpl_name = str(params.get("name") or "").strip()
+                if not tpl_name:
+                    raise
+                raw_slug = "".join(ch if ch.isalnum() else "_" for ch in tpl_name.lower()).strip("_") or "tpl"
+                tpl_id = str(params.get("id") or f"tpl_{raw_slug[:32]}").strip()
+                with maestri_db.connect() as conn:
+                    base_id = tpl_id
+                    suf = 2
+                    while conn.execute("SELECT 1 FROM workout_templates WHERE id = ?", (tpl_id,)).fetchone():
+                        tpl_id = f"{base_id}_{suf}"
+                        suf += 1
+                    conn.execute(
+                        """
+                        INSERT INTO workout_templates (id, name, modality, exercise_ids_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (tpl_id, tpl_name, tpl_modality, json.dumps(ex_ids, ensure_ascii=False)),
+                    )
+
+            grounded = _sync_template_exercises(
+                maestri_db,
+                tpl_id,
+                ex_ids,
+                detailed_exercises=detailed_exs,
+                goal_tag=params.get("goal_tag"),
+                estimated_duration_min=params.get("estimated_duration_min"),
+            )
             return {
                 "type": atype,
                 "ok": True,
                 "executed": True,
-                "entity_id": tpl["id"],
-                "summary": f"Template criado: {tpl['name']} ({len(tpl['exercise_ids'])} exercícios)",
+                "entity_id": tpl_id,
+                "summary": f"Template criado: {tpl_name} ({len(grounded) or len(ex_ids)} exercícios)",
                 "params": params,
             }
 
@@ -291,8 +540,18 @@ def execute_single_action(
             if tpl_id not in templates:
                 raise KeyError(f"Template '{tpl_id}' não encontrado.")
             cur = templates[tpl_id]
-            ex_ids = list(cur["exercise_ids"])
-            if isinstance(params.get("exercise_ids"), list):
+            detailed_exs = params.get("exercises") if isinstance(params.get("exercises"), list) else None
+            ex_ids = list(
+                cur.get("exercise_ids")
+                or [x["exercise_id"] for x in (cur.get("items") or []) if isinstance(x, dict) and x.get("exercise_id")]
+            )
+            if detailed_exs:
+                ex_ids = [
+                    str(x.get("exercise_id") or x.get("id") or "").strip()
+                    for x in detailed_exs
+                    if isinstance(x, dict) and str(x.get("exercise_id") or x.get("id") or "").strip()
+                ]
+            elif isinstance(params.get("exercise_ids"), list):
                 ex_ids = [str(x).strip() for x in params["exercise_ids"] if str(x).strip()]
             for add_id in params.get("add_exercise_ids") or []:
                 s_id = str(add_id).strip()
@@ -302,21 +561,74 @@ def execute_single_action(
                 s_id = str(rem_id).strip()
                 ex_ids = [x for x in ex_ids if x != s_id]
 
-            upd = update_template(
+            new_name = str(params.get("name", cur["name"])).strip() or cur["name"]
+            new_mod = str(params.get("modality", cur["modality"])).strip().lower()
+            if new_mod not in VALID_WORKOUT_MODALITIES:
+                new_mod = cur["modality"]
+
+            try:
+                update_template(
+                    maestri_db,
+                    tpl_id,
+                    {
+                        "name": new_name,
+                        "modality": new_mod,
+                        "exercise_ids": ex_ids,
+                    },
+                )
+            except ValueError:
+                with maestri_db.connect() as conn:
+                    conn.execute(
+                        "UPDATE workout_templates SET name = ?, modality = ?, exercise_ids_json = ? WHERE id = ?",
+                        (new_name, new_mod, json.dumps(ex_ids, ensure_ascii=False), tpl_id),
+                    )
+
+            # Se houve apenas add/remove sem detailed_exs, preserva parâmetros existentes de template_exercises para os mantidos
+            merged_detailed = detailed_exs
+            if not merged_detailed:
+                with maestri_db.connect() as conn:
+                    old_te = {
+                        r["exercise_id"]: dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM template_exercises WHERE template_id = ?",
+                            (tpl_id,),
+                        ).fetchall()
+                    }
+                merged_detailed = []
+                for eid in ex_ids:
+                    if eid in old_te:
+                        te = old_te[eid]
+                        merged_detailed.append(
+                            {
+                                "exercise_id": eid,
+                                "sets": te["sets"],
+                                "target_min": te["target_min"],
+                                "target_max": te["target_max"],
+                                "rest_sec": te["rest_sec"],
+                                "band_mode": te["suggested_band_mode"],
+                                "band_id": te["suggested_band_id"],
+                                "target_p": te["target_p"],
+                                "target_e": te["target_e"],
+                                "notes": te["notes"],
+                            }
+                        )
+                    else:
+                        merged_detailed.append({"exercise_id": eid})
+
+            grounded = _sync_template_exercises(
                 maestri_db,
                 tpl_id,
-                {
-                    "name": params.get("name", cur["name"]),
-                    "modality": params.get("modality", cur["modality"]),
-                    "exercise_ids": ex_ids,
-                },
+                ex_ids,
+                detailed_exercises=merged_detailed,
+                goal_tag=params.get("goal_tag"),
+                estimated_duration_min=params.get("estimated_duration_min"),
             )
             return {
                 "type": atype,
                 "ok": True,
                 "executed": True,
-                "entity_id": upd["id"],
-                "summary": f"Template atualizado: {upd['name']} ({len(upd['exercise_ids'])} exercícios)",
+                "entity_id": tpl_id,
+                "summary": f"Template atualizado: {new_name} ({len(grounded) or len(ex_ids)} exercícios)",
                 "params": params,
             }
 
@@ -570,20 +882,37 @@ def _build_agent_context(
 
     ctx["catalog_ids"] = {
         "exercises": [
-            {
-                "id": e["id"],
-                "name": e["name"],
-                "modality": e["modality"],
-                "muscle_group": e["muscle_group"],
-                "sets_reps": f"{e['default_sets']}x{e['default_reps']}",
-            }
+            (
+                {
+                    "id": e["id"],
+                    "name": e["name"],
+                    "pattern": e.get("pattern") or "",
+                    "level": e.get("level") or 2,
+                    "metric_type": e.get("metric_type") or "reps",
+                    "band_usage": e.get("band_usage") or "nenhum",
+                    "tree": e.get("progression_tree") or "",
+                    "status": e.get("status") or "desbloqueado",
+                    "prev_id": e.get("prev_exercise_id"),
+                    "next_id": e.get("next_exercise_id"),
+                    "sets_reps": f"{e['default_sets']}x{e['default_reps']}",
+                }
+                if mode in ("treino", "geral")
+                else {
+                    "id": e["id"],
+                    "name": e["name"],
+                    "modality": e["modality"],
+                    "muscle_group": e["muscle_group"],
+                    "sets_reps": f"{e['default_sets']}x{e['default_reps']}",
+                }
+            )
             for e in exercises
         ],
         "workout_templates": [
             {
                 "id": t["id"],
                 "name": t["name"],
-                "exercise_ids": t["exercise_ids"],
+                "modality": t["modality"],
+                "exercise_ids": t.get("exercise_ids") or [x["exercise_id"] for x in (t.get("items") or []) if isinstance(x, dict) and x.get("exercise_id")],
             }
             for t in templates
         ],
@@ -637,16 +966,22 @@ def _build_agent_context(
             for j in jars
         ],
     }
+    if mode in ("treino", "geral"):
+        all_eq = _load_equipment_rows(maestri_db, only_available=False)
+        ctx["available_equipment"] = [eq for eq in all_eq if eq["available"]]
+        ctx["all_equipment"] = all_eq
     return ctx
 
 
 def _build_system_prompt(mode: str, auto_execute: bool) -> str:
     mode_focus = {
         "treino": (
-            "FOCO ATUAL: TREINOS & MAESTRIA (P e E). "
-            "Acompanhe progressão real (E >= 8), alerte sobrecarga técnica (P >= 9 e E <= 6), proponha e EXECUTE mudanças nos treinos, "
-            "crie novos exercícios, atualize templates (add_exercise_ids/remove_exercise_ids), renomeie títulos/notas de sessões "
-            "e registre sessões quando o usuário pedir ou relatar um treino."
+            "FOCO ATUAL: TREINOS 2.0, CALISTENIA COM BANDS, SKILL TREES & MAESTRIA (P e E). "
+            "Acompanhe progressão real (E >= 8), alerte sobrecarga técnica (P >= 9 e E <= 6), gerencie equipamentos e status das árvores de skill. "
+            "REGRA CRÍTICA DO MODO TREINO: SEMPRE que o usuário pedir para montar, adaptar, sugerir ou iniciar um treino agora, "
+            "retorne a ação `start_live_workout` com a lista completa de exercícios usando EXCLUSIVAMENTE `exercise_id` reais presentes em `catalog_ids.exercises` "
+            "(e opcionalmente também `create_workout_template` se o usuário pedir explicitamente para salvar como template). "
+            "Respeite estritamente `available_equipment` e NUNCA invente IDs de exercícios."
         ),
         "nutricao": (
             "FOCO ATUAL: NUTRICIONISTA MAESTRI (TACO/TBCA, AUTO-ESCALA E CUSTO-BENEFÍCIO). "
@@ -664,33 +999,37 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
         ),
     }.get(
         mode,
-        "FOCO ATUAL: QUÍRON GERAL com autonomia completa sobre Treinos, Nutrição, Biometria e CháDex.",
+        "FOCO ATUAL: QUÍRON GERAL com autonomia completa sobre Treinos (incluindo start_live_workout), Nutrição, Biometria e CháDex.",
     )
 
     actions_doc = """
 AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary` em PT-BR e `params_json` como string JSON válida):
-1. create_exercise: {"name","modality":"calistenia|corrida|futebol","muscle_group","default_sets":3,"default_reps":10,"default_rest_sec":90,"notes"}
-2. update_exercise: {"exercise_id","name?","muscle_group?","default_sets?","default_reps?","default_rest_sec?","notes?"}
-3. delete_exercise: {"exercise_id"}
-4. create_workout_template: {"name","modality":"calistenia","exercise_ids":["id1","id2"]}
-5. update_workout_template: {"template_id","name?","add_exercise_ids?":["id"],"remove_exercise_ids?":["id"],"exercise_ids?":["..."]}
-6. create_workout_session: {"session_date":"YYYY-MM-DD","modality","title","duration_min","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?":false,"notes?","sets?":[{"exercise_id","reps","load_kg":0,"rpe_p":8,"exec_e":8.5}]}
-7. update_workout_session: {"session_id":123 ou "latest","title?","session_date?","duration_min?","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?","reschedule_note?","notes?"}
-8. create_food: {"name","store":"Mercado|Feira|Granel","unit":"kg|un","price":12.0,"yield_factor":1.0,"unit_weight_g":1000,"kcal":100,"protein":10,"carbs":10,"fat":2,"fiber":2,"calcium":20,"iron":1.0,"magnesium":25,"potassium":250,"zinc":0.8,"sodium":10,"vit_c":5,"vit_d":0,"vit_b12":0,"vit_a":10,"folate":20,"vit_e":0.5,"omega3":0.05}
-9. update_food: {"food_id","price?","name?","kcal?","protein?","carbs?","fat?"}
-10. add_meal_item: {"meal_key":"cafe|almoco|lanche|jantar|extra","meal_name?","food_id","base_qty":100,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias","is_extra?":false}
-11. update_meal_item: {"item_id" ou ("meal_key"+"food_id"),"base_qty?","scale_rule?","enabled?"}
-12. remove_meal_item: {"item_id" ou ("meal_key"+"food_id")}
-13. activate_diet_mode: {"mode_id":"cutting_agressivo|cutting_padrao|cutting_leve|manutencao|lean_bulking|bulking_classico"}
-14. set_salad_availability: {"food_id","enabled":true|false}
-15. update_biometrics: {"target_weight_kg?","goal_title?","goal_deadline?","activity_level?","body_fat_pct?","weight_source?","auto_scale_enabled?"}
-16. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
-17. create_custom_tea_blend: {"name","base_id","ingredient_ids":["BASE_...","..."],"description","is_boss":true}
-18. log_tea_cup: {"blend_id","cups":1}
+1. start_live_workout: {"name","modality":"calistenia|circuito_chuva|mobilidade|corrida|futebol","rationale","estimated_duration_min":40,"exercises":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":"band_media"|null,"target_p":8.0,"target_e":8.5,"notes":""}]}
+2. update_equipment: {"equipment_id","available?":true|false,"band_tension_min_kg?":5,"band_tension_max_kg?":15}
+3. update_exercise_status: {"exercise_id","status":"bloqueado_meta_futura|desbloqueado|em_progresso|dominado"}
+4. create_exercise: {"name","modality":"calistenia|corrida|futebol","muscle_group","default_sets":3,"default_reps":10,"default_rest_sec":90,"notes"}
+5. update_exercise: {"exercise_id","name?","muscle_group?","default_sets?","default_reps?","default_rest_sec?","notes?"}
+6. delete_exercise: {"exercise_id"}
+7. create_workout_template: {"name","modality":"calistenia|circuito_chuva|mobilidade","goal_tag?":"hipertrofia","estimated_duration_min?":45,"exercise_ids":["id1","id2"],"exercises?":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":null,"target_p":8.5,"target_e":8.0,"notes":""}]}
+8. update_workout_template: {"template_id","name?","goal_tag?","estimated_duration_min?","add_exercise_ids?":["id"],"remove_exercise_ids?":["id"],"exercise_ids?":["..."],"exercises?":[...]}
+9. create_workout_session: {"session_date":"YYYY-MM-DD","modality","title","duration_min","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?":false,"notes?","sets?":[{"exercise_id","reps","load_kg":0,"rpe_p":8,"exec_e":8.5}]}
+10. update_workout_session: {"session_id":123 ou "latest","title?","session_date?","duration_min?","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?","reschedule_note?","notes?"}
+11. create_food: {"name","store":"Mercado|Feira|Granel","unit":"kg|un","price":12.0,"yield_factor":1.0,"unit_weight_g":1000,"kcal":100,"protein":10,"carbs":10,"fat":2,"fiber":2,"calcium":20,"iron":1.0,"magnesium":25,"potassium":250,"zinc":0.8,"sodium":10,"vit_c":5,"vit_d":0,"vit_b12":0,"vit_a":10,"folate":20,"vit_e":0.5,"omega3":0.05}
+12. update_food: {"food_id","price?","name?","kcal?","protein?","carbs?","fat?"}
+13. add_meal_item: {"meal_key":"cafe|almoco|lanche|jantar|extra","meal_name?","food_id","base_qty":100,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias","is_extra?":false}
+14. update_meal_item: {"item_id" ou ("meal_key"+"food_id"),"base_qty?","scale_rule?","enabled?"}
+15. remove_meal_item: {"item_id" ou ("meal_key"+"food_id")}
+16. activate_diet_mode: {"mode_id":"cutting_agressivo|cutting_padrao|cutting_leve|manutencao|lean_bulking|bulking_classico"}
+17. set_salad_availability: {"food_id","enabled":true|false}
+18. update_biometrics: {"target_weight_kg?","goal_title?","goal_deadline?","activity_level?","body_fat_pct?","weight_source?","auto_scale_enabled?"}
+19. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
+20. create_custom_tea_blend: {"name","base_id","ingredient_ids":["BASE_...","..."],"description","is_boss":true}
+21. log_tea_cup: {"blend_id","cups":1}
 
 REGRAS DE AUTONOMIA:
+- Se o usuário pedir para montar um treino agora, SEMPRE use `start_live_workout` com `exercise_id` reais do catálogo `catalog_ids.exercises` (e adicione `create_workout_template` se pedir para salvar como template).
 - Se o usuário pedir para criar, cadastrar, alterar, renomear, adicionar, remover ou registrar algo, INCLUA as ações correspondentes em `actions` na ordem lógica (ex.: primeiro `create_exercise` com `id` explícito slug, depois `update_workout_template` usando esse mesmo `id`!).
-- Se for apenas uma pergunta consultiva/análise (sem pedido de alteração), retorne `actions: []`.
+- Se for apenas uma pergunta consultiva/análise (sem pedido de alteração ou treino para executar), retorne `actions: []`.
 - Ao cadastrar um novo alimento (`create_food`), preencha valores nutricionais TACO/TBCA realistas por 100g pronto e um `id` curto em minúsculas sem acentos (ex.: `batata_doce`).
 - Ao criar exercício (`create_exercise`), informe também um `id` curto em minúsculas (ex.: `barra_australiana`) se for referenciá-lo em seguida num template!
 - Mantenha `reply` conciso, técnico, motivador sem clichês e em português do Brasil.
@@ -728,8 +1067,8 @@ async def chat_with_copilot(
     clean_mode = mode if mode in AGENT_MODES else "geral"
     cfg = get_ai_config(maestri_db)
 
-    # Histórico recente (últimas 8 mensagens para manter continuidade sem explodir tokens)
-    history = list_chat_messages(maestri_db, limit=8)
+    # Histórico recente ISOLADO POR MODO (últimas 8 mensagens daquele modo apenas)
+    history = list_chat_messages(maestri_db, mode=clean_mode, limit=8)
     _save_chat_message(maestri_db, mode=clean_mode, role="user", content=clean_msg)
 
     ctx = _build_agent_context(
@@ -793,10 +1132,14 @@ async def chat_with_copilot(
 
     action_results: list[dict[str, Any]] = []
     mutated = False
+    live_workout: dict[str, Any] | None = None
     if res.get("ok") and proposed_actions:
         if auto_execute:
             action_results = execute_agent_actions(base_db, maestri_db, proposed_actions)
-            mutated = any(a.get("ok") for a in action_results)
+            mutated = any(a.get("ok") and a.get("type") != "start_live_workout" for a in action_results)
+            for a in action_results:
+                if a.get("ok") and a.get("type") == "start_live_workout" and isinstance(a.get("live_workout"), dict):
+                    live_workout = a["live_workout"]
         else:
             for act in proposed_actions[:10]:
                 action_results.append(
@@ -830,5 +1173,6 @@ async def chat_with_copilot(
         "error": res.get("error"),
         "mode": clean_mode,
         "mutated": mutated,
+        "live_workout": live_workout,
         "message": saved_ai,
     }

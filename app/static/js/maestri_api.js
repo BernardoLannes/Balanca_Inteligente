@@ -372,7 +372,25 @@
       const tip = payload.tip ? `<div class="m-ai-tip">💡 ${esc(payload.tip)}</div>` : "";
       bodyHtml = `${intro}<div class="m-ai-cards-grid">${cards}</div>${tip}`;
     }
-    // 6) Coach Técnico de Treino (next_session_targets)
+    // 6) Coach Técnico de Treino / Debriefing / Roadmap 4 Semanas / Swap
+    else if (Array.isArray(payload.weeks) && payload.weeks.length) {
+      const head = payload.skill_name || payload.goal || payload.title || "";
+      const summary = payload.summary || payload.rationale || payload.current_status || "";
+      const weeksHtml = payload.weeks.map((w, idx) => `
+        <div class="m-ai-card-item">
+          <div class="m-row-between" style="margin-bottom:4px">
+            <strong>Semana ${w.week ?? idx + 1}${w.focus ? ` — ${esc(w.focus)}` : ""}</strong>
+            ${w.target_p || w.target_e ? `<span class="m-badge info">P ${esc(w.target_p ?? "--")} • E≥${esc(w.target_e ?? 8)}</span>` : ""}
+          </div>
+          ${w.band_guidance ? `<div class="m-xs" style="color:#7dd3fc;margin-bottom:4px">🎯 Band: ${esc(w.band_guidance)}</div>` : ""}
+          ${Array.isArray(w.drills) ? `<ul class="m-ai-list">${w.drills.map((d) => `<li>${esc(typeof d === "string" ? d : `${d.exercise_name || d.exercise_id || ""}: ${d.sets || ""}×${d.reps_or_sec || d.target || ""} ${d.notes || ""}`)}</li>`).join("")}</ul>` : ""}
+          ${w.prescription ? `<div class="m-ai-line">${esc(w.prescription)}</div>` : ""}
+          ${w.checkpoint ? `<div class="m-ai-prep">✓ Checkpoint: ${esc(w.checkpoint)}</div>` : ""}
+        </div>
+      `).join("");
+      const tip = payload.safety_note || payload.tip ? `<div class="m-ai-tip">🛡️ ${esc(payload.safety_note || payload.tip)}</div>` : "";
+      bodyHtml = `${head ? `<div class="m-ai-subhead">Meta: <strong>${esc(head)}</strong></div>` : ""}${summary ? `<div class="m-ai-lead">${esc(summary)}</div>` : ""}<div class="m-ai-cards-grid">${weeksHtml}</div>${tip}`;
+    }
     else if (Array.isArray(payload.next_session_targets)) {
       const verdict = payload.summary || payload.overall_assessment || payload.verdict || "";
       const rows = payload.next_session_targets.map((t) => `

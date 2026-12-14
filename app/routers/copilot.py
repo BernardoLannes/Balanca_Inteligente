@@ -36,6 +36,13 @@ from app.gemini_service import (
     update_ai_config,
 )
 from app.routers import get_base_db, get_maestri_db
+from app.workout_ai import (
+    debriefing_pos_treino,
+    gerar_roadmap_skill,
+    gerar_treino_adaptado,
+    revisao_semanal_treino_dieta,
+    substituir_exercicio_em_tempo_real,
+)
 
 router = APIRouter(prefix="/api/maestri", tags=["Maestri Co-Piloto IA & Export"])
 
@@ -119,6 +126,24 @@ class TeaSuggestPayload(BaseModel):
 class TeaBossCreatePayload(BaseModel):
     theme: str = Field(default="", max_length=300)
     zero_caffeine: bool | None = None
+
+
+class WorkoutAdaptPayload(BaseModel):
+    request_text: str = Field(..., min_length=1, max_length=1200)
+    duration_min: int | None = Field(default=None, ge=10, le=180)
+
+
+class WorkoutDebriefPayload(BaseModel):
+    session_id: int = Field(..., ge=1)
+
+
+class WorkoutRoadmapPayload(BaseModel):
+    skill_id: str = Field(..., min_length=1, max_length=80)
+
+
+class WorkoutSwapExercisePayload(BaseModel):
+    exercise_id: str = Field(..., min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=400)
 
 
 # ---------- Co-Piloto IA Routes ----------
@@ -289,16 +314,20 @@ async def api_salad_adjust(payload: SaladAdjustPayload | None = Body(default=Non
 
 
 @router.get("/ai/chat/history")
-def api_chat_history(limit: int = Query(default=40, ge=1, le=200)):
+def api_chat_history(
+    mode: str | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=200),
+):
     return {
+        "mode": mode,
         "modes": list(AGENT_MODES.values()),
-        "messages": list_chat_messages(get_maestri_db(), limit=limit),
+        "messages": list_chat_messages(get_maestri_db(), mode=mode, limit=limit),
     }
 
 
 @router.delete("/ai/chat/history")
-def api_clear_chat_history():
-    return clear_chat_messages(get_maestri_db())
+def api_clear_chat_history(mode: str | None = Query(default=None)):
+    return clear_chat_messages(get_maestri_db(), mode=mode)
 
 
 @router.post("/ai/chat")
@@ -320,10 +349,80 @@ async def api_agent_chat(payload: AgentChatPayload):
 @router.post("/ai/chat/execute")
 def api_agent_execute(payload: AgentExecutePayload):
     results = execute_agent_actions(get_base_db(), get_maestri_db(), payload.actions)
+    live_workout = None
+    for r in results:
+        if r.get("ok") and r.get("type") == "start_live_workout" and isinstance(r.get("live_workout"), dict):
+            live_workout = r["live_workout"]
     return {
         "ok": all(r.get("ok") for r in results) if results else True,
+        "live_workout": live_workout,
         "results": results,
     }
+
+
+# ---------- Treinos 2.0 IA Routes ----------
+
+
+@router.post("/ai/workout/adapt")
+async def api_workout_adapt(payload: WorkoutAdaptPayload):
+    try:
+        return await gerar_treino_adaptado(
+            get_base_db(),
+            get_maestri_db(),
+            request_text=payload.request_text,
+            duration_min=payload.duration_min,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/ai/workout/debrief")
+async def api_workout_debrief(payload: WorkoutDebriefPayload):
+    try:
+        return await debriefing_pos_treino(
+            get_base_db(),
+            get_maestri_db(),
+            session_id=payload.session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/workout/roadmap")
+async def api_workout_roadmap(payload: WorkoutRoadmapPayload):
+    try:
+        return await gerar_roadmap_skill(
+            get_base_db(),
+            get_maestri_db(),
+            skill_id=payload.skill_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/workout/swap-exercise")
+async def api_workout_swap_exercise(payload: WorkoutSwapExercisePayload):
+    try:
+        return await substituir_exercicio_em_tempo_real(
+            get_base_db(),
+            get_maestri_db(),
+            exercise_id=payload.exercise_id,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/workout/weekly-review")
+async def api_workout_weekly_review(
+    payload: ForceRefreshPayload | None = Body(default=None),
+):
+    p = payload or ForceRefreshPayload()
+    return await revisao_semanal_treino_dieta(
+        get_base_db(),
+        get_maestri_db(),
+        force_refresh=p.force_refresh,
+    )
 
 
 # ---------- Export & Import Routes ----------

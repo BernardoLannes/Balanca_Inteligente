@@ -1,7 +1,6 @@
 /* ==========================================================================
-   Co-Piloto Agêntico Flutuante Maestri (FAB + Drawer Multi-Modo + Autonomia)
-   Disponível em todas as abas; executa ações reais em Treinos, Nutrição,
-   Biometria e CháDex e atualiza a tela instantaneamente.
+   Quíron AI — Co-Piloto Agêntico Flutuante (FAB + Drawer com Chat Isolado
+   por Modo + Autonomia + Ação start_live_workout direto na aba Treinos)
    ========================================================================== */
 (function () {
   "use strict";
@@ -14,6 +13,8 @@
     { id: "executivo", icon: "📊", label: "Metas" },
   ];
 
+  const MODE_LABELS = Object.fromEntries(MODES.map((m) => [m.id, m.label]));
+
   const MODE_PROMPTS = {
     geral: [
       { label: "📊 Panorama do dia", text: "Faça um diagnóstico rápido do meu dia hoje (peso, dieta, treinos e chás) e me diga a prioridade #1." },
@@ -21,10 +22,10 @@
       { label: "🥗 Cadastrar alimento", text: "Quero cadastrar um novo alimento na base. Pergunte qual ou me diga o que precisa." },
     ],
     treino: [
-      { label: "🏋️ Planejar treino de hoje", text: "Analise minhas últimas sessões (P e E) e monte o foco exato de repetições e execução para o meu treino de hoje." },
-      { label: "➕ Novo exercício + template", text: "Crie o exercício Barra Australiana (3x12, costas/bíceps, foco escapular) e adicione no template Superiores Completo + Core." },
-      { label: "✏️ Renomear última sessão", text: "Analise minha última sessão registrada e sugira/atualize um título mais descritivo refletindo o foco técnico dela." },
-      { label: "🔄 Evoluir meu template", text: "Revise meus templates de calistenia e sugira ajustes ou novos exercícios para melhorar equilíbrio muscular e maestria." },
+      { label: "⚡ Montar treino agora", text: "Monte um treino de calistenia com bands adaptado para hoje (~40 min) usando meus equipamentos disponíveis e abra na tela de execução." },
+      { label: "🌧️ Plano B Dia de Chuva", text: "Está chovendo hoje. Monte um circuito indoor de 25 min com bands e abra pronto para eu executar agora." },
+      { label: "🌳 Evoluir nas Skill Trees", text: "Analise minhas 7 árvores de progressão e últimas sessões (P e E) e sugira qual skill devo priorizar nas próximas 4 semanas." },
+      { label: "📈 Revisão P/E vs Dieta", text: "Cruze minha curva de peso normalizado, adesão à dieta e performance (P/E e volume) desta semana." },
     ],
     nutricao: [
       { label: "🍠 Cadastrar novo alimento", text: "Cadastre Batata Doce Cozida (Feira, R$ 6,50/kg) com macros TACO/TBCA na base de alimentos." },
@@ -55,11 +56,47 @@
     mode: "geral",
     autoExecute: true,
     busy: false,
-    loaded: false,
-    messages: [],
+    messagesByMode: {
+      geral: [],
+      treino: [],
+      nutricao: [],
+      chadex: [],
+      executivo: [],
+    },
+    loadedByMode: {},
     focusContext: null,
     focusLabel: "",
   };
+
+  function currentMessages() {
+    if (!Array.isArray(st.messagesByMode[st.mode])) {
+      st.messagesByMode[st.mode] = [];
+    }
+    return st.messagesByMode[st.mode];
+  }
+
+  function extractLiveWorkout(res, msg) {
+    const candidates = [
+      res && res.live_workout,
+      msg && msg.live_workout,
+      msg && msg._live_workout,
+    ];
+    const actions = (msg && Array.isArray(msg.actions) ? msg.actions : []).concat(
+      res && Array.isArray(res.results) ? res.results : []
+    );
+    for (const a of actions) {
+      if (!a || typeof a !== "object") continue;
+      if (a.type === "start_live_workout" || a.live_workout) {
+        candidates.push(a.live_workout, a.result && a.result.live_workout, a.result, a.data, a.params);
+      }
+    }
+    for (const c of candidates) {
+      if (c && typeof c === "object" && Array.isArray(c.exercises) && c.exercises.length > 0) {
+        return c;
+      }
+    }
+    return null;
+  }
 
   function ensureDom() {
     if (document.getElementById("maestriFabBtn")) return;
@@ -109,19 +146,29 @@
     else if (curTab === "scale" && typeof window.refreshAll === "function") window.refreshAll();
   }
 
-  async function loadHistory() {
+  async function loadHistory(mode = st.mode) {
+    const targetMode = MODE_LABELS[mode] ? mode : "geral";
     try {
-      const res = await MaestriAPI.fetchJson("/api/maestri/ai/chat/history?limit=40");
-      st.messages = Array.isArray(res.messages) ? res.messages : [];
-      st.loaded = true;
+      const res = await MaestriAPI.fetchJson(
+        `/api/maestri/ai/chat/history?mode=${encodeURIComponent(targetMode)}&limit=40`
+      );
+      const raw = Array.isArray(res.messages) ? res.messages : [];
+      // Isola defensivamente apenas mensagens do modo selecionado caso o backend antigo retorne mista
+      const filtered = raw.filter((m) => !m.mode || m.mode === targetMode);
+      filtered.forEach((m) => {
+        const lw = extractLiveWorkout(null, m);
+        if (lw) m._live_workout = lw;
+      });
+      st.messagesByMode[targetMode] = filtered;
+      st.loadedByMode[targetMode] = true;
     } catch (_) {
-      st.messages = [];
+      st.messagesByMode[targetMode] = st.messagesByMode[targetMode] || [];
     }
   }
 
   async function open(opts = {}) {
     ensureDom();
-    if (opts.mode) {
+    if (opts.mode && MODE_LABELS[opts.mode]) {
       st.mode = opts.mode;
     } else if (!st.open && window.MaestriAPI) {
       const curTab = MaestriAPI.state.activeTab || "scale";
@@ -134,7 +181,11 @@
     st.open = true;
     const bd = document.getElementById("maestriDrawerBackdrop");
     if (bd) bd.classList.add("open");
-    if (!st.loaded) await loadHistory();
+
+    if (!st.loadedByMode[st.mode]) {
+      render();
+      await loadHistory(st.mode);
+    }
     render();
     scrollBottom();
 
@@ -164,9 +215,15 @@
     else open();
   }
 
-  function setMode(mode) {
+  async function setMode(mode) {
+    if (!MODE_LABELS[mode]) return;
     st.mode = mode;
+    if (!st.loadedByMode[mode]) {
+      render();
+      await loadHistory(mode);
+    }
     render();
+    scrollBottom();
   }
 
   function toggleAutoExecute() {
@@ -188,29 +245,60 @@
   }
 
   async function clearChat() {
-    if (!confirm("Limpar o histórico da conversa com Quíron AI?")) return;
+    const modeName = MODE_LABELS[st.mode] || st.mode;
+    if (!confirm(`Limpar apenas o histórico da conversa "${modeName}" do Quíron AI?`)) return;
     try {
-      await MaestriAPI.fetchJson("/api/maestri/ai/chat/history", { method: "DELETE" });
-      st.messages = [];
+      await MaestriAPI.fetchJson(`/api/maestri/ai/chat/history?mode=${encodeURIComponent(st.mode)}`, {
+        method: "DELETE",
+      });
+      st.messagesByMode[st.mode] = [];
+      st.loadedByMode[st.mode] = true;
       render();
-      MaestriAPI.showToast("Conversa limpa.", "ok");
+      MaestriAPI.showToast(`Conversa de ${modeName} limpa.`, "ok");
     } catch (err) {
       MaestriAPI.showToast(err.message, "err");
     }
   }
 
+  async function launchLiveWorkout(msgIdx) {
+    const msgs = currentMessages();
+    const msg = msgs[msgIdx];
+    const lw = msg && (msg._live_workout || extractLiveWorkout(null, msg));
+    if (!lw) {
+      MaestriAPI.showToast("Treino não encontrado nesta mensagem.", "warn");
+      return;
+    }
+    close();
+    if (window.MaestriAPI) {
+      MaestriAPI.switchTab("workouts");
+    }
+    if (window.MaestriWorkouts && typeof window.MaestriWorkouts.loadLiveWorkout === "function") {
+      await window.MaestriWorkouts.loadLiveWorkout(lw);
+    } else {
+      MaestriAPI.showToast("Módulo de Treinos carregando...", "info");
+      setTimeout(() => {
+        if (window.MaestriWorkouts && window.MaestriWorkouts.loadLiveWorkout) {
+          window.MaestriWorkouts.loadLiveWorkout(lw);
+        }
+      }, 450);
+    }
+  }
+
   async function executePendingActions(msgIdx) {
-    const msg = st.messages[msgIdx];
+    const msgs = currentMessages();
+    const msg = msgs[msgIdx];
     if (!msg || !Array.isArray(msg.actions)) return;
     const pending = msg.actions.filter((a) => a.pending && !a.executed);
     if (!pending.length) return;
     try {
-      MaestriAPI.showToast("Executando ações...", "info");
+      MaestriAPI.showToast("Executando ações no Quíron...", "info");
       const res = await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
         method: "POST",
         body: { actions: pending },
       });
       msg.actions = res.results || msg.actions;
+      const lw = extractLiveWorkout(res, msg);
+      if (lw) msg._live_workout = lw;
       render();
       refreshActiveModule();
       const okCount = (res.results || []).filter((r) => r.ok).length;
@@ -226,11 +314,14 @@
     const text = (explicitText !== null ? explicitText : (inp ? inp.value : "")).trim();
     if (!text) return;
 
+    const targetMode = st.mode;
+    const msgs = currentMessages();
+
     if (inp) inp.value = "";
     st.busy = true;
-    st.messages.push({
+    msgs.push({
       role: "user",
-      mode: st.mode,
+      mode: targetMode,
       content: text,
       actions: [],
       highlights: [],
@@ -245,7 +336,7 @@
         method: "POST",
         body: {
           message: text,
-          mode: st.mode,
+          mode: targetMode,
           auto_execute: st.autoExecute,
           active_tab: (window.MaestriAPI && MaestriAPI.state.activeTab) || "scale",
           focus_context: st.focusContext,
@@ -254,19 +345,24 @@
       if (res && res.message) {
         if (res.error) res.message._error = res.error;
         if (res.offline) res.message._offline = true;
-        st.messages.push(res.message);
+        const lw = extractLiveWorkout(res, res.message);
+        if (lw) res.message._live_workout = lw;
+        st.messagesByMode[targetMode].push(res.message);
       }
       if (res && res.mutated) {
         refreshActiveModule();
         const okCount = ((res.message && res.message.actions) || []).filter((a) => a.ok && a.executed).length;
         if (okCount > 0) {
-          MaestriAPI.showToast(`🏹 Quíron AI executou ${okCount} alteração(ões) no app!`, "ok");
+          MaestriAPI.showToast(`🏹 Quíron AI executou ${okCount} alteração(ões)!`, "ok");
         }
       }
+      if (res && extractLiveWorkout(res, res.message)) {
+        MaestriAPI.showToast("🏋️ Treino montado pelo Quíron AI! Clique em 'Iniciar Treino Agora'.", "ok");
+      }
     } catch (err) {
-      st.messages.push({
+      st.messagesByMode[targetMode].push({
         role: "assistant",
-        mode: st.mode,
+        mode: targetMode,
         content: `Não consegui concluir agora: ${err.message}`,
         actions: [],
         highlights: [],
@@ -287,7 +383,38 @@
       .replace(/`([^`]+)`/g, "<code>$1</code>");
   }
 
-  function renderMessage(m, idx) {
+  function renderLiveWorkoutCard(lw, idx) {
+    const { esc } = MaestriAPI;
+    const exs = Array.isArray(lw.exercises) ? lw.exercises : [];
+    return `
+      <div class="m-chat-workout-card">
+        <div class="m-row-between">
+          <strong style="font-size:0.84rem;color:#e0f2fe">🏋️ ${esc(lw.name || "Treino Quíron")}</strong>
+          ${lw.estimated_duration_min ? `<span class="m-badge info">~${lw.estimated_duration_min} min</span>` : ""}
+        </div>
+        ${lw.rationale ? `<div class="m-xs" style="color:#cbd5e1">${esc(lw.rationale)}</div>` : ""}
+        <ul class="m-chat-workout-list">
+          ${exs.slice(0, 8).map((e) => {
+            const target = (e.target_min && e.target_max && e.target_min !== e.target_max)
+              ? `${e.target_min}–${e.target_max}`
+              : (e.target_max || e.target_min || e.reps || 10);
+            const unit = e.metric_type === "tempo_seg" ? "s" : "r";
+            const bandTxt = (e.band_mode && e.band_mode !== "nenhum")
+              ? ` • ${e.band_mode}${e.band_id ? ` (${e.band_id})` : ""}`
+              : "";
+            return `<li><strong>${esc(e.exercise_name || e.exercise_id)}</strong> — ${e.sets || 3}×${target}${unit}${esc(bandTxt)}</li>`;
+          }).join("")}
+          ${exs.length > 8 ? `<li>+${exs.length - 8} exercício(s)...</li>` : ""}
+        </ul>
+        <button type="button" class="primary small" style="width:100%;justify-content:center;font-weight:700"
+          onclick="MaestriFab.launchLiveWorkout(${idx})">
+          ▶ Iniciar Treino Agora
+        </button>
+      </div>
+    `;
+  }
+
+  function renderMessage(m, idx, totalLen) {
     const { esc } = MaestriAPI;
     const isUser = m.role === "user";
     if (isUser) {
@@ -302,6 +429,7 @@
     const highlights = Array.isArray(m.highlights) ? m.highlights : [];
     const followUps = Array.isArray(m.follow_ups) ? m.follow_ups : [];
     const hasPending = actions.some((a) => a.pending && !a.executed);
+    const liveWorkout = m._live_workout || extractLiveWorkout(null, m);
 
     const actionsHtml = actions.length ? `
       <div class="m-chat-actions-box">
@@ -336,7 +464,7 @@
       </ul>
     ` : "";
 
-    const fuHtml = (followUps.length && idx === st.messages.length - 1 && !st.busy) ? `
+    const fuHtml = (followUps.length && idx === totalLen - 1 && !st.busy) ? `
       <div class="m-chat-followups">
         ${followUps.map((f) => `
           <button type="button" class="m-chat-chip" data-prompt="${esc(f)}" onclick="MaestriFab.sendMessage(this.dataset.prompt)">${esc(f)}</button>
@@ -350,6 +478,7 @@
           ${m._error ? `<div class="m-ai-notice" style="margin-bottom:6px">${esc(m._error)}</div>` : ""}
           <div style="white-space:pre-wrap;line-height:1.48">${formatChatText(m.content)}</div>
           ${hlHtml}
+          ${liveWorkout ? renderLiveWorkoutCard(liveWorkout, idx) : ""}
           ${actionsHtml}
           ${m.model_used ? `<div class="m-xs" style="margin-top:6px;opacity:0.75">✨ ${esc(m.model_used)}</div>` : ""}
         </div>
@@ -364,6 +493,8 @@
     const { esc } = MaestriAPI;
     const configured = Boolean(MaestriAPI.state.aiConfigured);
     const prompts = MODE_PROMPTS[st.mode] || MODE_PROMPTS.geral;
+    const msgs = currentMessages();
+    const modeLabel = MODE_LABELS[st.mode] || st.mode;
 
     drawer.innerHTML = `
       <div class="m-drawer-head">
@@ -375,22 +506,25 @@
         </div>
         <div class="m-row" style="gap:5px">
           <button type="button" class="small ${st.autoExecute ? "btn-ok" : ""}"
-            title="Quando ativo, a IA executa criações e edições automaticamente no banco"
+            title="Quando ativo, o Quíron AI executa criações e edições automaticamente no banco"
             onclick="MaestriFab.toggleAutoExecute()">
             ${st.autoExecute ? "⚡ Autônomo" : "👁️ Sugerir"}
           </button>
-          <button type="button" class="small" title="Limpar conversa" onclick="MaestriFab.clearChat()">🗑️</button>
+          <button type="button" class="small" title="Limpar conversa de ${esc(modeLabel)}" onclick="MaestriFab.clearChat()">🗑️</button>
           <button type="button" class="small" title="Fechar (Esc)" onclick="MaestriFab.close()">✕</button>
         </div>
       </div>
 
       <div class="m-drawer-modes">
-        ${MODES.map((m) => `
-          <button type="button" class="m-drawer-mode-btn ${st.mode === m.id ? "active" : ""}"
-            onclick="MaestriFab.setMode('${m.id}')">
-            ${m.icon} ${m.label}
-          </button>
-        `).join("")}
+        ${MODES.map((m) => {
+          const count = (st.messagesByMode[m.id] || []).length;
+          return `
+            <button type="button" class="m-drawer-mode-btn ${st.mode === m.id ? "active" : ""}"
+              onclick="MaestriFab.setMode('${m.id}')">
+              ${m.icon} ${m.label}${count ? `<span class="m-drawer-mode-badge">(${count})</span>` : ""}
+            </button>
+          `;
+        }).join("")}
       </div>
 
       ${st.focusLabel ? `
@@ -401,18 +535,20 @@
       ` : ""}
 
       <div class="m-drawer-messages" id="mDrawerMessages">
-        ${st.messages.length ? st.messages.map((m, idx) => renderMessage(m, idx)).join("") : `
+        ${!st.loadedByMode[st.mode] ? `
+          <div class="m-loading">Carregando conversa isolada (${esc(modeLabel)})...</div>
+        ` : (msgs.length ? msgs.map((m, idx) => renderMessage(m, idx, msgs.length)).join("") : `
           <div class="m-drawer-welcome">
             <div style="font-size:1.5rem;margin-bottom:6px">🏹</div>
-            <strong>Quíron AI</strong>
+            <strong>Quíron AI • Modo ${esc(modeLabel)}</strong>
             <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Acompanha seus treinos (P &amp; E), cria exercícios, altera templates, renomeia sessões, cadastra novas comidas, ajusta metas e sugere blends — tudo direto por aqui.
+              Conversa 100% isolada para <strong>${esc(modeLabel)}</strong>. Peça análises, crie/edite registros ou monte um treino ao vivo com bands para iniciar agora.
             </p>
           </div>
-        `}
+        `)}
         ${st.busy ? `
           <div class="m-chat-msg is-ai">
-            <div class="m-chat-bubble m-muted">⏳ Pensando e verificando seus dados...</div>
+            <div class="m-chat-bubble m-muted">⏳ Pensando e verificando seus dados de ${esc(modeLabel)}...</div>
           </div>
         ` : ""}
       </div>
@@ -427,7 +563,7 @@
       <form class="m-drawer-form" onsubmit="event.preventDefault(); MaestriFab.sendMessage();">
         <button type="button" class="small" title="Importar Cupom Fiscal (Foto)"
           onclick="MaestriFab.close(); if(window.MaestriCopilot) MaestriCopilot.openReceiptModal({ source: 'copilot' });">📸</button>
-        <input type="text" id="mDrawerInput" placeholder="Ex.: Cria Barra Australiana no template, ou cadastra Batata Doce..." ${st.busy ? "disabled" : ""} />
+        <input type="text" id="mDrawerInput" placeholder="Pergunte ou peça uma ação ao Quíron (${esc(modeLabel)})..." ${st.busy ? "disabled" : ""} />
         <button type="submit" class="primary small" ${st.busy ? "disabled" : ""}>Enviar</button>
       </form>
     `;
@@ -456,5 +592,6 @@
     clearChat,
     sendMessage,
     executePendingActions,
+    launchLiveWorkout,
   };
 })();

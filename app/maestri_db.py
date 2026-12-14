@@ -6,6 +6,12 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from app.workout_seeds import (
+    SEED_EQUIPMENT,
+    SEED_EXERCISES_V2,
+    SEED_WORKOUT_TEMPLATES_V2,
+)
+
 
 ACTIVITY_FACTORS: dict[str, dict[str, Any]] = {
     "sedentario": {"label": "Sedentário", "factor": 1.20},
@@ -295,6 +301,11 @@ class MaestriDB:
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, col_name: str, col_def: str) -> None:
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
     def _init_schema(self) -> None:
         now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         with self.connect() as conn:
@@ -533,8 +544,79 @@ class MaestriDB:
 
                 CREATE INDEX IF NOT EXISTS idx_copilot_messages_created
                     ON copilot_messages(id DESC);
+
+                CREATE TABLE IF NOT EXISTS equipment (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'peso_corporal',
+                    band_tension_min_kg REAL NOT NULL DEFAULT 0.0,
+                    band_tension_max_kg REAL NOT NULL DEFAULT 0.0,
+                    band_color TEXT NOT NULL DEFAULT '',
+                    available INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS template_exercises (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    template_id TEXT NOT NULL REFERENCES workout_templates(id) ON DELETE CASCADE,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    exercise_id TEXT NOT NULL,
+                    sets INTEGER NOT NULL DEFAULT 3,
+                    target_min INTEGER NOT NULL DEFAULT 8,
+                    target_max INTEGER NOT NULL DEFAULT 12,
+                    rest_sec INTEGER NOT NULL DEFAULT 90,
+                    target_p REAL NOT NULL DEFAULT 8.5,
+                    target_e REAL NOT NULL DEFAULT 8.0,
+                    suggested_band_mode TEXT NOT NULL DEFAULT 'nenhum',
+                    suggested_band_id TEXT,
+                    notes TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_template_exercises_tpl
+                    ON template_exercises(template_id, sort_order);
+
+                CREATE TABLE IF NOT EXISTS cardio_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
+                    distance_km REAL NOT NULL DEFAULT 0.0,
+                    duration_sec INTEGER NOT NULL DEFAULT 0,
+                    pace_min_km REAL,
+                    avg_p REAL,
+                    surface TEXT NOT NULL DEFAULT 'rua',
+                    notes TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
+
+            # Migrações idempotentes do Módulo de Treinos 2.0 (Calistenia + Bands + Skill Tree)
+            self._ensure_column(conn, "exercises", "pattern", "TEXT NOT NULL DEFAULT 'puxada_vertical'")
+            self._ensure_column(conn, "exercises", "primary_muscles_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "exercises", "secondary_muscles_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "exercises", "level", "INTEGER NOT NULL DEFAULT 2")
+            self._ensure_column(conn, "exercises", "metric_type", "TEXT NOT NULL DEFAULT 'reps'")
+            self._ensure_column(conn, "exercises", "equipment_required_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "exercises", "band_usage", "TEXT NOT NULL DEFAULT 'nenhum'")
+            self._ensure_column(conn, "exercises", "band_anchor", "TEXT NOT NULL DEFAULT 'nenhum'")
+            self._ensure_column(conn, "exercises", "progression_tree", "TEXT NOT NULL DEFAULT 'pullup'")
+            self._ensure_column(conn, "exercises", "prev_exercise_id", "TEXT")
+            self._ensure_column(conn, "exercises", "next_exercise_id", "TEXT")
+            self._ensure_column(conn, "exercises", "default_tempo", "TEXT NOT NULL DEFAULT '3-1-1-0'")
+            self._ensure_column(conn, "exercises", "mastery_criteria", "TEXT NOT NULL DEFAULT '3x10 E>=8'")
+            self._ensure_column(conn, "exercises", "maestri_cues", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "exercises", "status", "TEXT NOT NULL DEFAULT 'desbloqueado'")
+
+            self._ensure_column(conn, "workout_templates", "goal_tag", "TEXT NOT NULL DEFAULT 'hipertrofia'")
+            self._ensure_column(conn, "workout_templates", "estimated_duration_min", "INTEGER NOT NULL DEFAULT 45")
+            self._ensure_column(conn, "workout_templates", "recommended_modes_json", "TEXT NOT NULL DEFAULT '[\"qualquer\"]'")
+
+            self._ensure_column(conn, "workout_sessions", "bodyweight_kg", "REAL")
+            self._ensure_column(conn, "workout_sessions", "ai_debriefing", "TEXT NOT NULL DEFAULT ''")
+
+            self._ensure_column(conn, "workout_sets", "reps_or_sec", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "workout_sets", "band_id", "TEXT")
+            self._ensure_column(conn, "workout_sets", "band_mode", "TEXT NOT NULL DEFAULT 'nenhum'")
+            self._ensure_column(conn, "workout_sets", "extra_load_kg", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(conn, "workout_sets", "effective_load_kg", "REAL")
+            self._ensure_column(conn, "workout_sets", "technical_failure", "INTEGER NOT NULL DEFAULT 0")
 
             # Seed Maestri biometrics (row id=1)
             conn.execute(
@@ -677,23 +759,130 @@ class MaestriDB:
                     (pid, title, state_json, now),
                 )
 
-            for ex in SEED_EXERCISES:
+            for eq in SEED_EQUIPMENT:
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO exercises (id, name, modality, muscle_group, default_sets, default_reps, default_rest_sec, notes)
-                    VALUES (:id, :name, :modality, :muscle_group, :default_sets, :default_reps, :default_rest_sec, :notes)
+                    INSERT OR IGNORE INTO equipment (
+                        id, name, category, band_tension_min_kg, band_tension_max_kg, band_color, available
+                    ) VALUES (
+                        :id, :name, :category, :band_tension_min_kg, :band_tension_max_kg, :band_color, :available
+                    )
                     """,
-                    ex,
+                    eq,
                 )
 
-            for tpl in SEED_WORKOUT_TEMPLATES:
+            # Seed completo das 7 árvores (73 exercícios com bands, critérios e grafo prev/next)
+            for ex in SEED_EXERCISES_V2:
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO workout_templates (id, name, modality, exercise_ids_json)
-                    VALUES (?, ?, ?, ?)
+                    INSERT OR IGNORE INTO exercises (
+                        id, name, modality, muscle_group, pattern,
+                        primary_muscles_json, secondary_muscles_json, level, metric_type,
+                        equipment_required_json, band_usage, band_anchor, progression_tree,
+                        prev_exercise_id, next_exercise_id, default_tempo, mastery_criteria,
+                        maestri_cues, status, default_sets, default_reps, default_rest_sec, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (tpl["id"], tpl["name"], tpl["modality"], json.dumps(tpl["exercise_ids"])),
+                    (
+                        ex["id"],
+                        ex["name"],
+                        ex["modality"],
+                        ex["muscle_group"],
+                        ex["pattern"],
+                        json.dumps(ex["primary_muscles"], ensure_ascii=False),
+                        json.dumps(ex["secondary_muscles"], ensure_ascii=False),
+                        ex["level"],
+                        ex["metric_type"],
+                        json.dumps(ex["equipment_required"], ensure_ascii=False),
+                        ex["band_usage"],
+                        ex["band_anchor"],
+                        ex["progression_tree"],
+                        ex["prev_exercise_id"],
+                        ex["next_exercise_id"],
+                        ex["default_tempo"],
+                        ex["mastery_criteria"],
+                        ex["maestri_cues"],
+                        ex["status"],
+                        ex["default_sets"],
+                        ex["default_reps"],
+                        ex["default_rest_sec"],
+                        ex["notes"],
+                    ),
                 )
+
+            # Remove os 3 templates legados iniciais se ainda não foram referenciados em sessões
+            for legacy_tpl in ("superiores_core", "inferiores_core", "full_body"):
+                used = conn.execute(
+                    "SELECT COUNT(*) AS c FROM workout_sessions WHERE template_id = ?",
+                    (legacy_tpl,),
+                ).fetchone()["c"]
+                if used == 0:
+                    conn.execute("DELETE FROM workout_templates WHERE id = ?", (legacy_tpl,))
+
+            # Remove os 7 exercícios legados iniciais se não foram referenciados em séries
+            for legacy_ex in (
+                "barra_fixa",
+                "flexao_declinada",
+                "flexao_pike",
+                "flexao_tradicional",
+                "mergulho_dips",
+                "afundo_reverso",
+                "elevacao_perna",
+            ):
+                used = conn.execute(
+                    "SELECT COUNT(*) AS c FROM workout_sets WHERE exercise_id = ?",
+                    (legacy_ex,),
+                ).fetchone()["c"]
+                if used == 0:
+                    conn.execute("DELETE FROM exercises WHERE id = ?", (legacy_ex,))
+
+            # Seed dos 8 Templates Maestri + template_exercises
+            for tpl in SEED_WORKOUT_TEMPLATES_V2:
+                ex_ids = [te["exercise_id"] for te in tpl["exercises"]]
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO workout_templates (
+                        id, name, modality, exercise_ids_json, goal_tag, estimated_duration_min, recommended_modes_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        tpl["id"],
+                        tpl["name"],
+                        tpl["modality"],
+                        json.dumps(ex_ids, ensure_ascii=False),
+                        tpl["goal_tag"],
+                        tpl["estimated_duration_min"],
+                        json.dumps(tpl["recommended_modes"], ensure_ascii=False),
+                    ),
+                )
+                te_count = conn.execute(
+                    "SELECT COUNT(*) AS c FROM template_exercises WHERE template_id = ?",
+                    (tpl["id"],),
+                ).fetchone()["c"]
+                if te_count == 0:
+                    for order_idx, te in enumerate(tpl["exercises"], start=1):
+                        conn.execute(
+                            """
+                            INSERT INTO template_exercises (
+                                template_id, sort_order, exercise_id, sets, target_min, target_max,
+                                rest_sec, target_p, target_e, suggested_band_mode, suggested_band_id, notes
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                tpl["id"],
+                                order_idx,
+                                te["exercise_id"],
+                                te["sets"],
+                                te["target_min"],
+                                te["target_max"],
+                                te["rest_sec"],
+                                te["target_p"],
+                                te["target_e"],
+                                te["suggested_band_mode"],
+                                te["suggested_band_id"],
+                                te["notes"],
+                            ),
+                        )
 
             for jar in SEED_TEA_JARS:
                 conn.execute(
