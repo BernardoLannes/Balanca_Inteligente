@@ -338,7 +338,7 @@ async def lifespan(_app: FastAPI):
         await service.stop()
 
 
-app = FastAPI(title="Balança Inteligente • Ecossistema Maestri", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Quíron AI", version="2.1.0", lifespan=lifespan)
 
 
 def _client_ip(request: Request) -> str:

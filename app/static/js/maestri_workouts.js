@@ -170,7 +170,7 @@
     el.innerHTML = `
       <div class="m-coach-banner" style="margin-bottom:14px">
         <div>
-          <strong style="font-size:0.92rem">🏹 Quíron • Coach de Treino (Autônomo)</strong>
+          <strong style="font-size:0.92rem">🏹 Quíron AI • Treinos</strong>
           <div class="m-xs">Acompanha sua maestria P/E, cria novos exercícios, altera templates e renomeia sessões direto pelo chat.</div>
         </div>
         <div class="m-row" style="gap:6px">
@@ -537,7 +537,7 @@
         </div>
       </div>
 
-      ${st.aiCoachResult ? renderAiResultHtml("Análise Pós-Treino (Gemini Coach)", st.aiCoachResult) : ""}
+      ${st.aiCoachResult ? renderAiResultHtml("Análise Pós-Treino (Quíron AI)", st.aiCoachResult) : ""}
 
       <!-- Histórico de Sessões -->
       <div class="m-card">
@@ -589,7 +589,7 @@
                       <div class="m-row" style="gap:4px;flex-wrap:nowrap">
                         <button type="button" class="small" title="Editar título e notas" onclick="MaestriWorkouts.openEditSessionModal(${s.id})">✎</button>
                         <button type="button" class="small btn-ai" title="Análise técnica rápida" ${aiBtnAttrs("Analisar Sessão IA")} onclick="MaestriWorkouts.runAiCoach(${s.id})">✨ IA</button>
-                        <button type="button" class="small" title="Abrir no chat do Coach IA" onclick="MaestriWorkouts.discussSessionWithAi(${s.id})">💬</button>
+                        <button type="button" class="small" title="Abrir no chat do Quíron AI" onclick="MaestriWorkouts.discussSessionWithAi(${s.id})">💬</button>
                         <button type="button" class="small danger" title="Excluir sessão" onclick="MaestriWorkouts.deleteSession(${s.id})">🗑️</button>
                       </div>
                     </td>

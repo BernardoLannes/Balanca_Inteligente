@@ -68,10 +68,10 @@
     fab.id = "maestriFabBtn";
     fab.type = "button";
     fab.className = "m-fab";
-    fab.setAttribute("aria-label", "Abrir Quíron");
+    fab.setAttribute("aria-label", "Abrir Quíron AI");
     fab.innerHTML = `
       <span class="m-fab-ico">🏹</span>
-      <span class="m-fab-text">Quíron</span>
+      <span class="m-fab-text">Quíron AI</span>
       <span class="m-fab-dot" data-ai-status-dot></span>
     `;
     fab.addEventListener("click", () => toggle());
@@ -88,7 +88,7 @@
     drawer.id = "maestriDrawer";
     drawer.className = "m-drawer";
     drawer.setAttribute("role", "dialog");
-    drawer.setAttribute("aria-label", "Quíron");
+    drawer.setAttribute("aria-label", "Quíron AI");
     backdrop.appendChild(drawer);
     document.body.appendChild(backdrop);
 
@@ -188,7 +188,7 @@
   }
 
   async function clearChat() {
-    if (!confirm("Limpar o histórico da conversa com Quíron?")) return;
+    if (!confirm("Limpar o histórico da conversa com Quíron AI?")) return;
     try {
       await MaestriAPI.fetchJson("/api/maestri/ai/chat/history", { method: "DELETE" });
       st.messages = [];
@@ -260,7 +260,7 @@
         refreshActiveModule();
         const okCount = ((res.message && res.message.actions) || []).filter((a) => a.ok && a.executed).length;
         if (okCount > 0) {
-          MaestriAPI.showToast(`🏹 Quíron executou ${okCount} alteração(ões) no app!`, "ok");
+          MaestriAPI.showToast(`🏹 Quíron AI executou ${okCount} alteração(ões) no app!`, "ok");
         }
       }
     } catch (err) {
@@ -368,7 +368,7 @@
     drawer.innerHTML = `
       <div class="m-drawer-head">
         <div class="m-row" style="gap:8px">
-          <strong style="font-size:0.98rem">🏹 Quíron</strong>
+          <strong style="font-size:0.98rem">🏹 Quíron AI</strong>
           <span class="m-badge ${configured ? "ok" : "warn"}" style="font-size:0.68rem">
             ${configured ? "● Online" : "○ Sem Chave"}
           </span>
@@ -404,9 +404,9 @@
         ${st.messages.length ? st.messages.map((m, idx) => renderMessage(m, idx)).join("") : `
           <div class="m-drawer-welcome">
             <div style="font-size:1.5rem;margin-bottom:6px">🏹</div>
-            <strong>Quíron — Mentor &amp; Estrategista</strong>
+            <strong>Quíron AI</strong>
             <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Treinador de maestria P &amp; E, nutricionista analítico e sommelier de ervas. Posso criar exercícios, alterar templates, renomear sessões, cadastrar novas comidas, ajustar metas e sugerir blends — tudo direto por aqui.
+              Acompanha seus treinos (P &amp; E), cria exercícios, altera templates, renomeia sessões, cadastra novas comidas, ajusta metas e sugere blends — tudo direto por aqui.
             </p>
           </div>
         `}

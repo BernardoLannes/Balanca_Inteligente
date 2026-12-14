@@ -1257,3 +1257,27 @@ button.m-salad-head:hover {
   background: linear-gradient(90deg, rgba(88, 28, 135, 0.24), rgba(14, 165, 233, 0.16));
   border: 1px solid rgba(168, 85, 247, 0.38);
 }
+
+/* ---------- All Meal Items Availability Checkboxes ---------- */
+
+.m-meal-item-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-width: 0;
+}
+.m-meal-item-title {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.m-meal-item.is-missing {
+  opacity: 0.65;
+}
+.m-meal-item.is-missing .m-meal-item-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}

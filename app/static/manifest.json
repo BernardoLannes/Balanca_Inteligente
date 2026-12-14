@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Balança Inteligente",
-  "short_name": "Balança",
-  "description": "Monitor BLE local de peso, IMC, normalização e modo pet para CasaOS",
+  "name": "Quíron AI",
+  "short_name": "Quíron AI",
+  "description": "Quíron AI — Balança BLE, Biometria, Nutrição Auto-Escala, Treinos P/E e CháDex",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

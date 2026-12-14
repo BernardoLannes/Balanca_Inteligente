@@ -43,11 +43,11 @@ AGENT_MODES: dict[str, dict[str, Any]] = {
         "id": "geral",
         "label": "Geral",
         "icon": "🧠",
-        "description": "Quíron completo com autonomia sobre balança, dieta, treinos e CháDex.",
+        "description": "Quíron AI com autonomia sobre balança, dieta, treinos e CháDex.",
     },
     "treino": {
         "id": "treino",
-        "label": "Coach Treino",
+        "label": "Treinos",
         "icon": "🏋️",
         "description": "Acompanhamento P & E, cria/edita exercícios, templates e sessões de treino.",
     },
@@ -643,7 +643,7 @@ def _build_agent_context(
 def _build_system_prompt(mode: str, auto_execute: bool) -> str:
     mode_focus = {
         "treino": (
-            "FOCO ATUAL: COACH TÉCNICO DE TREINO MAESTRI (P e E). "
+            "FOCO ATUAL: TREINOS & MAESTRIA (P e E). "
             "Acompanhe progressão real (E >= 8), alerte sobrecarga técnica (P >= 9 e E <= 6), proponha e EXECUTE mudanças nos treinos, "
             "crie novos exercícios, atualize templates (add_exercise_ids/remove_exercise_ids), renomeie títulos/notas de sessões "
             "e registre sessões quando o usuário pedir ou relatar um treino."
@@ -703,7 +703,7 @@ REGRAS DE AUTONOMIA:
     )
 
     return (
-        "Você é Quíron, o mentor sábio e estrategista pessoal do usuário (inspirado no centauro Quíron da mitologia grega — mestre em força física, ervas/infusões e estratégia). "
+        "Você é Quíron AI, o estrategista e mentor pessoal do usuário (inspirado no centauro Quíron da mitologia grega — mestre em força física, ervas/infusões e estratégia). "
         f"{mode_focus}\n{exec_mode_note}\n{actions_doc}"
     )
 

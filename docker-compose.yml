@@ -39,12 +39,12 @@ services:
       scheme: http
       icon: /static/icon.png
       title:
-        en_us: Balança Inteligente
-        pt_br: Balança Inteligente
+        en_us: Quíron AI
+        pt_br: Quíron AI
       description:
-        en_us: Local BLE monitor and dashboard for OKOK / Chipsea (Yoda1) smart scale.
-        pt_br: Monitor BLE local e dashboard para balança inteligente OKOK / Chipsea (Yoda1).
+        en_us: Quíron AI — BLE scale, biometrics, auto-scale nutrition, P/E workouts & CháDex.
+        pt_br: Quíron AI — Balança BLE, biometria, nutrição auto-escala, treinos P/E e CháDex.
       tagline:
-        en_us: Local weight tracking via BLE
-        pt_br: Acompanhamento de peso local via Bluetooth
+        en_us: Personal performance & BLE scale ecosystem
+        pt_br: Ecossistema pessoal de performance e balança BLE
       category: Utilities

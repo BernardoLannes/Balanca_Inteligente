@@ -881,7 +881,7 @@ def _format_friendly_gemini_error(status_code: int, raw_text: str, api_key: str 
         )
     if status_code in (401, 403):
         return (
-            "Chave Gemini inválida ou sem permissão para este modelo (HTTP 403). Revise sua chave na aba Quíron.",
+            "Chave Gemini inválida ou sem permissão para este modelo (HTTP 403). Revise sua chave na aba Quíron AI.",
             api_status or "PERMISSION_DENIED",
         )
     if status_code == 404:
@@ -985,7 +985,7 @@ async def _execute_ai_feature(
             "model_used": None,
             "error": (
                 "Chave GEMINI_API_KEY não configurada. O Ecossistema Maestri continua 100% funcional offline; "
-                "configure sua chave na aba Quíron para habilitar respostas generativas."
+                "configure sua chave na aba Quíron AI para habilitar respostas generativas."
             ),
             "data": fallback_data or {},
         }
