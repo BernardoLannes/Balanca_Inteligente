@@ -2173,3 +2173,188 @@ async def ask_copilot(
         fallback_data=fallback,
         temperature=0.35,
     )
+
+
+# ---------- Feature 7: Smart Salad Mix Adjustment (Missing Items) ----------
+
+
+SALAD_ADJUST_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "micro_impact": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+        },
+        "portion_adjustments": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "food_id": {"type": "STRING"},
+                    "food_name": {"type": "STRING"},
+                    "current_qty_g": {"type": "NUMBER"},
+                    "suggested_qty_g": {"type": "NUMBER"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["food_id", "food_name", "current_qty_g", "suggested_qty_g", "reason"],
+            },
+        },
+        "substitutions": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "missing_item": {"type": "STRING"},
+                    "substitute": {"type": "STRING"},
+                    "portion_g": {"type": "NUMBER"},
+                    "estimated_cost_brl": {"type": "NUMBER"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["missing_item", "substitute", "portion_g", "estimated_cost_brl", "reason"],
+            },
+        },
+        "prep_tip": {"type": "STRING"},
+    },
+    "required": ["summary", "micro_impact", "portion_adjustments", "substitutions", "prep_tip"],
+}
+
+
+async def adjust_salad_mix(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    missing_food_ids: list[str] | None = None,
+    available_food_ids: list[str] | None = None,
+    meal_key: str = "almoco",
+) -> dict[str, Any]:
+    """
+    Analisa os ingredientes disponíveis e em falta na Salada Mix do usuário,
+    sugere redistribuição exata das gramas nos itens que ele JÁ TEM em casa
+    e trocas baratas de feira para preservar volume, fibras e micronutrientes.
+    """
+    cfg = get_ai_config(maestri_db)
+    ctx = build_maestri_context(base_db, maestri_db)
+    salad_ids = ["repolho", "cenoura", "chuchu", "abobrinha", "beterraba", "broto", "molho"]
+
+    with maestri_db.connect() as conn:
+        foods = {
+            r["id"]: dict(r)
+            for r in conn.execute("SELECT * FROM foods").fetchall()
+        }
+        plan_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM meal_plan_items WHERE meal_key = ? ORDER BY sort_order ASC",
+                (meal_key or "almoco",),
+            ).fetchall()
+        ]
+
+    salad_rows = [r for r in plan_rows if r["food_id"] in salad_ids]
+    if missing_food_ids is None:
+        missing_set = {r["food_id"] for r in salad_rows if not r["enabled"]}
+    else:
+        missing_set = {str(x).strip() for x in missing_food_ids if str(x).strip()}
+
+    if available_food_ids is None:
+        avail_rows = [r for r in salad_rows if r["food_id"] not in missing_set]
+    else:
+        avail_set = {str(x).strip() for x in available_food_ids if str(x).strip()}
+        avail_rows = [r for r in salad_rows if r["food_id"] in avail_set]
+
+    missing_rows = [r for r in salad_rows if r["food_id"] in missing_set]
+
+    # Fallback local inteligente: redistribui gramas faltantes proporcionalmente nos vegetais disponíveis (exceto molho)
+    missing_veg_g = sum(float(r["base_qty"]) for r in missing_rows if r["food_id"] != "molho")
+    avail_veg_rows = [r for r in avail_rows if r["food_id"] != "molho"]
+    avail_veg_total = sum(float(r["base_qty"]) for r in avail_veg_rows)
+
+    fb_adjustments: list[dict[str, Any]] = []
+    if missing_veg_g > 0 and avail_veg_rows and avail_veg_total > 0:
+        for r in avail_veg_rows:
+            cur_g = float(r["base_qty"])
+            extra = missing_veg_g * (cur_g / avail_veg_total)
+            sug_g = max(5.0, round((cur_g + extra) / 5.0) * 5.0)
+            if sug_g != cur_g:
+                fname = foods.get(r["food_id"], {}).get("name", r["food_id"])
+                fb_adjustments.append(
+                    {
+                        "food_id": r["food_id"],
+                        "food_name": fname,
+                        "current_qty_g": cur_g,
+                        "suggested_qty_g": sug_g,
+                        "reason": "Compensa proporcionalmente o volume e fibras dos vegetais em falta.",
+                    }
+                )
+
+    missing_names = [foods.get(r["food_id"], {}).get("name", r["food_id"]) for r in missing_rows]
+    fb_subs = [
+        {
+            "missing_item": nm,
+            "substitute": "Pepino, Tomate ou Couve picada fina",
+            "portion_g": 25.0,
+            "estimated_cost_brl": 0.35,
+            "reason": "Mantém crocância, potássio e fibras gastando pouco na feira.",
+        }
+        for nm in missing_names[:3]
+    ]
+
+    fallback = {
+        "summary": (
+            f"Faltam {len(missing_rows)} item(ns) na Salada Mix ({', '.join(missing_names)}). "
+            f"Você pode redistribuir +{int(missing_veg_g)}g nos vegetais disponíveis para manter o prato cheio e as fibras."
+            if missing_rows
+            else "Todos os itens da Salada Mix estão disponíveis! Lote equilibrado para fibras, Vitamina A, C e Folato."
+        ),
+        "micro_impact": [
+            f"Sem {', '.join(missing_names)}: verifique Folato (B9), Potássio e Vitamina C na aba Micronutrientes."
+        ] if missing_rows else ["Cobertura de micros da salada completa."],
+        "portion_adjustments": fb_adjustments,
+        "substitutions": fb_subs,
+        "prep_tip": "Mantenha o lote semanal seco com papel-toalha no fundo do pote para durar 5-6 dias crocante.",
+    }
+
+    system_prompt = (
+        "Você é o Co-Piloto Nutricional Maestri. O usuário faz uma Salada Mix em lote semanal único (usada no Almoço e Jantar) "
+        "e marcou quais ingredientes estão disponíveis e quais estão em falta em casa. "
+        "1) Proponha ajustes práticos de porção (em múltiplos de 5g) APENAS nos food_ids disponíveis na lista `available_items` "
+        "(use exatamente os `food_id` fornecidos!) para manter saciedade, fibras e micros sem estourar calorias. "
+        "2) Sugira substituições baratas de feira/mercado para os itens em falta. "
+        "Seja objetivo, técnico e econômico em português do Brasil."
+    )
+    user_prompt = json.dumps(
+        {
+            "task": "Ajustar Salada Mix considerando itens em falta vs disponíveis",
+            "available_items": [
+                {
+                    "food_id": r["food_id"],
+                    "name": foods.get(r["food_id"], {}).get("name", r["food_id"]),
+                    "current_qty_g": float(r["base_qty"]),
+                    "price_per_kg": foods.get(r["food_id"], {}).get("price", 0),
+                }
+                for r in avail_rows
+            ],
+            "missing_items": [
+                {
+                    "food_id": r["food_id"],
+                    "name": foods.get(r["food_id"], {}).get("name", r["food_id"]),
+                    "normal_qty_g": float(r["base_qty"]),
+                }
+                for r in missing_rows
+            ],
+            "diet_mode": ctx["nutrition"]["active_mode"],
+            "micros_in_attention": ctx["nutrition"]["micros_attention"][:6],
+        },
+        ensure_ascii=False,
+    )
+
+    return await _execute_ai_feature(
+        maestri_db=maestri_db,
+        feature="salad_adjust",
+        model=cfg["model_fast"],
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_schema=SALAD_ADJUST_SCHEMA,
+        use_cache=False,
+        fallback_data=fallback,
+        temperature=0.3,
+    )

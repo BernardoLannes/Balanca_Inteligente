@@ -952,3 +952,66 @@ textarea.m-textarea {
   border-top: 1px dashed rgba(34, 197, 94, 0.25);
   background: rgba(15, 23, 42, 0.45);
 }
+
+.m-salad-group.has-missing {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+button.m-salad-head {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+}
+button.m-salad-head:hover {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: transparent;
+}
+.m-salad-chevron {
+  font-size: 0.95rem;
+  color: var(--muted);
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.12);
+}
+.m-salad-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+.m-salad-check-row:last-of-type {
+  border-bottom: none;
+}
+.m-salad-check-row.is-missing {
+  opacity: 0.68;
+}
+.m-salad-check-row.is-missing .m-salad-item-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.m-salad-item-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.m-salad-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}

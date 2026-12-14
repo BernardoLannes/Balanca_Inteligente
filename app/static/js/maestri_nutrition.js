@@ -18,6 +18,8 @@
     aiMicroResult: null,
     aiNightResult: null,
     aiSwapResult: null,
+    aiSaladResult: null,
+    aiSaladBusy: false,
     expandedSalads: {},
     prepTimerId: null,
   };
@@ -212,6 +214,15 @@
       <div class="m-grid-2">
         ${meals.map((meal) => renderMealCard(meal, autoOn)).join("")}
       </div>
+
+      ${st.aiSaladResult ? `
+        <div id="saladAiResultBox" style="margin-top:4px">
+          ${MaestriAPI.renderAiResultHtml("Ajuste Inteligente da Salada Mix", st.aiSaladResult, {
+            retryOnClick: "MaestriNutrition.runAiSaladAdjust('almoco')",
+            applySaladOnClick: "MaestriNutrition.applyAiSaladAdjustments()",
+          })}
+        </div>
+      ` : ""}
     `;
   }
 
@@ -247,7 +258,9 @@
   function renderSaladMixGroup(mealKey, saladItems, autoOn) {
     const { esc, fmt } = MaestriAPI;
     const expanded = Boolean(st.expandedSalads[mealKey]);
-    const agg = saladItems.reduce(
+    const availableItems = saladItems.filter((it) => it.enabled !== false);
+    const missingItems = saladItems.filter((it) => it.enabled === false);
+    const agg = availableItems.reduce(
       (acc, it) => {
         const g = Number(it.grams ?? it.scaled_qty ?? it.qty ?? it.base_qty ?? 0);
         acc.grams += g;
@@ -265,15 +278,19 @@
     );
     const weightSub = agg.dressingG > 0
       ? `${fmt.int(agg.vegG)}g lote + ${fmt.int(agg.dressingG)}g molho`
-      : `Lote semanal pronto`;
+      : (availableItems.length ? `Lote semanal pronto` : `Todos em falta`);
+
+    const countBadge = missingItems.length > 0
+      ? `<span class="m-badge warn" style="font-size:0.66rem">${availableItems.length}/${saladItems.length} • ${missingItems.length} em falta</span>`
+      : `<span class="m-badge ok" style="font-size:0.66rem">${availableItems.length}/${saladItems.length} disponíveis</span>`;
 
     return `
-      <div class="m-salad-group ${expanded ? "open" : ""}">
-        <div class="m-salad-head" onclick="MaestriNutrition.toggleSaladGroup('${esc(mealKey)}')">
-          <div>
+      <div class="m-salad-group ${expanded ? "open" : ""} ${missingItems.length > 0 ? "has-missing" : ""}">
+        <button type="button" class="m-salad-head" aria-expanded="${expanded ? "true" : "false"}" onclick="MaestriNutrition.toggleSaladGroup('${esc(mealKey)}')">
+          <div style="text-align:left">
             <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span>🥗 Salada Mix (lote pronto)</span>
-              <span class="m-badge ok" style="font-size:0.66rem">${saladItems.length} itens juntos</span>
+              <span>🥗 Salada Mix</span>
+              ${countBadge}
             </div>
             <div class="m-xs">
               ${fmt.int(agg.kcal)} kcal • P ${fmt.num(agg.protein, 1)}g • C ${fmt.num(agg.carbs, 1)}g • G ${fmt.num(agg.fat, 1)}g • Fib ${fmt.num(agg.fiber, 1)}g • ${fmt.currency(agg.cost)}
@@ -283,13 +300,51 @@
             ${fmt.int(agg.grams)} g
             <div class="m-xs">${weightSub}</div>
           </div>
-          <button type="button" class="small" style="white-space:nowrap" onclick="event.stopPropagation(); MaestriNutrition.toggleSaladGroup('${esc(mealKey)}')">
-            ${expanded ? "▾ Ocultar" : "▸ Detalhar"}
-          </button>
-        </div>
+          <span class="m-salad-chevron" aria-hidden="true">${expanded ? "▴" : "▾"}</span>
+        </button>
         ${expanded ? `
           <div class="m-salad-children">
-            ${saladItems.map((it) => renderSingleMealItem(it, autoOn)).join("")}
+            <div class="m-xs" style="margin:2px 0 6px;color:var(--muted)">
+              Desmarque o que não tiver em casa — recalcula Almoço, Jantar e micronutrientes na hora:
+            </div>
+            ${saladItems.map((it) => {
+              const isOn = it.enabled !== false;
+              const effQty = it.scaled_qty ?? it.effective_qty ?? it.qty ?? it.base_qty;
+              return `
+                <div class="m-salad-check-row ${isOn ? "" : "is-missing"}">
+                  <label class="m-row" style="gap:8px;cursor:pointer;flex:1;min-width:0">
+                    <input type="checkbox" ${isOn ? "checked" : ""} style="width:16px;height:16px;accent-color:var(--green);flex-shrink:0"
+                      onchange="MaestriNutrition.toggleSaladItem('${esc(it.food_id)}', this.checked, '${esc(mealKey)}')" />
+                    <div style="min-width:0">
+                      <div class="m-salad-item-name">
+                        ${esc(it.food_name || it.food_id)}
+                        ${!isOn ? `<span class="m-badge warn" style="font-size:0.62rem;margin-left:4px">Em falta</span>` : ""}
+                      </div>
+                      <div class="m-xs">
+                        ${fmt.int(it.kcal)} kcal • Fib ${fmt.num(it.fiber, 1)}g • ${fmt.currency(it.cost)}
+                      </div>
+                    </div>
+                  </label>
+                  <div class="m-num" style="font-weight:700;font-size:0.84rem;white-space:nowrap">${fmt.int(effQty)} g</div>
+                  <div class="m-row" style="gap:3px">
+                    <button type="button" class="small" title="Editar porção" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">✎</button>
+                    <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">✕</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+            <div class="m-salad-actions">
+              <button type="button" class="small btn-ai" onclick="MaestriNutrition.runAiSaladAdjust('${esc(mealKey)}')">
+                ${st.aiSaladBusy
+                  ? "⏳ Analisando salada..."
+                  : (missingItems.length > 0
+                    ? `✨ IA Ajustar Salada (${missingItems.length} em falta)`
+                    : "✨ IA Sugerir / Otimizar Salada")}
+              </button>
+              ${missingItems.length > 0 ? `
+                <button type="button" class="small" onclick="MaestriNutrition.restoreAllSaladItems()">↺ Marcar todos</button>
+              ` : ""}
+            </div>
           </div>
         ` : ""}
       </div>
@@ -1324,6 +1379,85 @@
     render();
   }
 
+  async function toggleSaladItem(foodId, enabled, mealKey) {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/salad/availability", {
+        method: "POST",
+        body: { food_id: foodId, enabled: Boolean(enabled), meal_key: mealKey, sync_all_meals: true },
+      });
+      MaestriAPI.showToast(
+        enabled ? "Item marcado como disponível na salada." : "Item marcado como em falta — macros e micros recalculados.",
+        enabled ? "ok" : "warn"
+      );
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function restoreAllSaladItems() {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/salad/availability", {
+        method: "POST",
+        body: { food_ids: Array.from(SALAD_MIX_IDS), enabled: true, sync_all_meals: true },
+      });
+      st.aiSaladResult = null;
+      MaestriAPI.showToast("Todos os itens da Salada Mix marcados como disponíveis!", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function runAiSaladAdjust(mealKey = "almoco") {
+    const meals = (st.overview && st.overview.meals) || [];
+    const targetMeal = meals.find((m) => m.meal_key === mealKey) || meals.find((m) => m.meal_key === "almoco") || meals[0];
+    const saladItems = ((targetMeal && targetMeal.items) || []).filter((i) => SALAD_MIX_IDS.has(i.food_id));
+    const missingIds = saladItems.filter((i) => i.enabled === false).map((i) => i.food_id);
+    const availIds = saladItems.filter((i) => i.enabled !== false).map((i) => i.food_id);
+
+    st.aiSaladBusy = true;
+    render();
+    try {
+      MaestriAPI.showToast("Analisando Salada Mix com Co-Piloto Maestri...", "info");
+      st.aiSaladResult = await MaestriAPI.fetchJson("/api/maestri/ai/salad-adjust", {
+        method: "POST",
+        body: { missing_food_ids: missingIds, available_food_ids: availIds, meal_key: mealKey },
+      });
+      render();
+      setTimeout(() => {
+        const box = document.getElementById("saladAiResultBox");
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
+    } catch (err) {
+      MaestriAPI.showToast(`IA Salada: ${err.message}`, "err");
+    } finally {
+      st.aiSaladBusy = false;
+      render();
+    }
+  }
+
+  async function applyAiSaladAdjustments() {
+    const adjs = st.aiSaladResult && st.aiSaladResult.data && st.aiSaladResult.data.portion_adjustments;
+    if (!Array.isArray(adjs) || !adjs.length) {
+      MaestriAPI.showToast("Nenhum ajuste de porção para aplicar.", "warn");
+      return;
+    }
+    const payload = adjs
+      .filter((a) => a.food_id && Number(a.suggested_qty_g) > 0)
+      .map((a) => ({ food_id: a.food_id, new_base_qty: Number(a.suggested_qty_g) }));
+    try {
+      const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/salad/apply-adjustments", {
+        method: "POST",
+        body: { adjustments: payload },
+      });
+      MaestriAPI.showToast(`Porções atualizadas em Almoço e Jantar (${res.applied_count} itens)!`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao aplicar ajustes: ${err.message}`, "err");
+    }
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "nutrition" && st.overview) render();
   });
@@ -1336,6 +1470,10 @@
     toggleAutoScale,
     toggleMealLog,
     toggleSaladGroup,
+    toggleSaladItem,
+    restoreAllSaladItems,
+    runAiSaladAdjust,
+    applyAiSaladAdjustments,
     openModeModal,
     openMealItemModal,
     deleteMealItem,

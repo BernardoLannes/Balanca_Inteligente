@@ -390,6 +390,54 @@
         ? `<div class="m-ai-notice">${payload.warnings.map((w) => esc(w)).join(" • ")}</div>` : "";
       bodyHtml = `${verdict ? `<div class="m-ai-lead">${esc(verdict)}</div>` : ""}${warnings}${highlights}<div class="m-ai-cards-grid" style="margin-top:8px">${rows}</div>`;
     }
+    // 6b) Ajuste Inteligente da Salada Mix (portion_adjustments / substitutions)
+    else if (Array.isArray(payload.portion_adjustments) || Array.isArray(payload.substitutions)) {
+      const sumBox = payload.summary ? `<div class="m-ai-lead">${esc(payload.summary)}</div>` : "";
+      const impacts = Array.isArray(payload.micro_impact) && payload.micro_impact.length
+        ? `<ul class="m-ai-list" style="margin-bottom:8px">${payload.micro_impact.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>`
+        : "";
+      const adjs = Array.isArray(payload.portion_adjustments) && payload.portion_adjustments.length
+        ? `
+          <div class="m-row-between" style="margin:8px 0 6px">
+            <div class="m-ai-subhead" style="margin:0">⚖️ Ajustes nos itens que você tem</div>
+            ${opts.applySaladOnClick ? `<button type="button" class="small btn-ok" onclick="${esc(opts.applySaladOnClick)}">⚡ Aplicar porções (Almoço + Jantar)</button>` : ""}
+          </div>
+          <div class="m-ai-cards-grid">
+            ${payload.portion_adjustments.map((a) => `
+              <div class="m-ai-card-item">
+                <div class="m-row-between" style="margin-bottom:4px">
+                  <strong>${esc(a.food_name || a.food_id)}</strong>
+                  <span class="m-badge info">${fmt.int(a.current_qty_g)}g → <strong>${fmt.int(a.suggested_qty_g)}g</strong></span>
+                </div>
+                <div class="m-ai-line">${esc(a.reason || "")}</div>
+              </div>
+            `).join("")}
+          </div>
+        `
+        : "";
+      const subs = Array.isArray(payload.substitutions) && payload.substitutions.length
+        ? `
+          <div class="m-ai-subhead" style="margin-top:10px">🛒 Substituições baratas (se for à feira/mercado)</div>
+          <div class="m-ai-cards-grid">
+            ${payload.substitutions.map((s) => `
+              <div class="m-ai-card-item">
+                <div class="m-row-between" style="margin-bottom:4px">
+                  <strong>${esc(s.substitute || "Opção")}</strong>
+                  <div class="m-row" style="gap:4px">
+                    ${s.portion_g !== undefined ? `<span class="m-badge">${fmt.int(s.portion_g)} g</span>` : ""}
+                    ${s.estimated_cost_brl !== undefined ? `<span class="m-badge ok">${fmt.currency(s.estimated_cost_brl)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="m-xs" style="margin-bottom:3px">No lugar de: ${esc(s.missing_item || "")}</div>
+                <div class="m-ai-line">${esc(s.reason || "")}</div>
+              </div>
+            `).join("")}
+          </div>
+        `
+        : "";
+      const prepTip = payload.prep_tip ? `<div class="m-ai-tip">🥗 ${esc(payload.prep_tip)}</div>` : "";
+      bodyHtml = `${sumBox}${impacts}${adjs}${subs}${prepTip}`;
+    }
     // 7) Fallback estruturado limpo em PT-BR (nunca imprime chaves de envelope cruas)
     else {
       const skipKeys = new Set(["ok", "offline", "configured", "error", "model_used", "fallback_model_used", "cached", "cached_at", "cache_key", "feature", "created_at"]);

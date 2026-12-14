@@ -498,6 +498,32 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(ask_resp.status_code, 200)
         self.assertIn("answer", ask_resp.json()["data"])
 
+        # Salada Mix: desmarcar beterraba sincroniza Almoço+Jantar, IA sugere ajuste e aplica em 1 clique
+        before_ov = client.get("/api/maestri/nutrition/overview").json()
+        r_avail = client.post(
+            "/api/maestri/nutrition/salad/availability",
+            json={"food_id": "beterraba", "enabled": False, "sync_all_meals": True},
+        )
+        self.assertEqual(r_avail.status_code, 200)
+        self.assertEqual(r_avail.json()["updated_rows"], 2)
+        after_ov = client.get("/api/maestri/nutrition/overview").json()
+        self.assertLess(after_ov["totals"]["kcal"], before_ov["totals"]["kcal"])
+
+        r_sal = client.post(
+            "/api/maestri/ai/salad-adjust",
+            json={"missing_food_ids": ["beterraba"], "meal_key": "almoco"},
+        )
+        self.assertEqual(r_sal.status_code, 200)
+        adjs = r_sal.json()["data"]["portion_adjustments"]
+        self.assertTrue(len(adjs) >= 1)
+
+        r_apply = client.post(
+            "/api/maestri/nutrition/salad/apply-adjustments",
+            json={"adjustments": [{"food_id": adjs[0]["food_id"], "new_base_qty": adjs[0]["suggested_qty_g"]}]},
+        )
+        self.assertEqual(r_apply.status_code, 200)
+        self.assertEqual(r_apply.json()["applied_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

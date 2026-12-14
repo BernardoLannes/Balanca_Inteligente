@@ -13,6 +13,7 @@ from app.export_service import (
     import_maestri_json,
 )
 from app.gemini_service import (
+    adjust_salad_mix,
     analyze_receipt_image,
     analyze_workout_session,
     apply_receipt_updates,
@@ -70,6 +71,12 @@ class ForceRefreshPayload(BaseModel):
 
 class CopilotAskPayload(BaseModel):
     question: str = Field(..., min_length=2, max_length=1200)
+
+
+class SaladAdjustPayload(BaseModel):
+    missing_food_ids: list[str] | None = None
+    available_food_ids: list[str] | None = None
+    meal_key: str = "almoco"
 
 
 class NightHungerPayload(BaseModel):
@@ -248,6 +255,18 @@ async def api_copilot_ask(payload: CopilotAskPayload):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/ai/salad-adjust")
+async def api_salad_adjust(payload: SaladAdjustPayload | None = Body(default=None)):
+    p = payload or SaladAdjustPayload()
+    return await adjust_salad_mix(
+        get_base_db(),
+        get_maestri_db(),
+        missing_food_ids=p.missing_food_ids,
+        available_food_ids=p.available_food_ids,
+        meal_key=p.meal_key,
+    )
 
 
 # ---------- Export & Import Routes ----------

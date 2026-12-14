@@ -930,8 +930,7 @@ def _evaluate_plan(
     # Agrupar por refeição preservando ordem canônica
     meals_buckets: dict[str, dict[str, Any]] = {}
     for item in plan_items:
-        if not item["enabled"]:
-            continue
+        is_enabled = bool(item["enabled"])
         food = foods_map.get(item["food_id"])
         if not food:
             continue
@@ -999,6 +998,7 @@ def _evaluate_plan(
             "scale_rule": rule,
             "scale_factor_applied": round(factor, 3),
             "is_extra": bool(item["is_extra"]),
+            "enabled": is_enabled,
             "is_swapped_pts": is_swapped_pts,
             "sort_order": item["sort_order"],
             "kcal": round(nut["kcal"], 1),
@@ -1009,12 +1009,13 @@ def _evaluate_plan(
             "cost": round(cost, 2),
         }
         bucket["items"].append(item_out)
-        bucket["totals"]["kcal"] += nut["kcal"]
-        bucket["totals"]["protein"] += nut["protein"]
-        bucket["totals"]["carbs"] += nut["carbs"]
-        bucket["totals"]["fat"] += nut["fat"]
-        bucket["totals"]["fiber"] += nut["fiber"]
-        bucket["totals"]["cost"] += cost
+        if is_enabled:
+            bucket["totals"]["kcal"] += nut["kcal"]
+            bucket["totals"]["protein"] += nut["protein"]
+            bucket["totals"]["carbs"] += nut["carbs"]
+            bucket["totals"]["fat"] += nut["fat"]
+            bucket["totals"]["fiber"] += nut["fiber"]
+            bucket["totals"]["cost"] += cost
 
     # Ordenar refeições: canônicas primeiro, depois extras por ordem de aparição
     def _meal_sort_key(mk: str) -> tuple[int, str]:
@@ -1028,8 +1029,10 @@ def _evaluate_plan(
 
     for mkey in sorted(meals_buckets.keys(), key=_meal_sort_key):
         m = meals_buckets[mkey]
-        # Acumular micros precisos dos itens da refeição
+        # Acumular micros precisos apenas dos itens ativos (disponíveis) na refeição
         for it in m["items"]:
+            if not it.get("enabled", True):
+                continue
             ef = foods_map.get(it["food_id"])
             if ef:
                 nut = compute_item_nutrients(it["grams"], ef)
@@ -1193,6 +1196,78 @@ def get_micros_overview(
 
 
 # ---------- Dynamic Shopping Lists & Bulk Stock ----------
+
+
+def set_salad_item_availability(
+    maestri_db: MaestriDB,
+    food_id: str,
+    enabled: bool,
+    meal_key: str | None = None,
+    sync_all_meals: bool = True,
+) -> dict[str, Any]:
+    """
+    Marca/desmarca disponibilidade de um ingrediente (ex.: item da Salada Mix).
+    Quando sync_all_meals=True, sincroniza entre Almoço e Jantar (pois a salada é feita toda junta).
+    """
+    fid = str(food_id or "").strip()
+    if not fid:
+        raise ValueError("food_id é obrigatório.")
+    flag = 1 if enabled else 0
+    with maestri_db.connect() as conn:
+        if sync_all_meals or not meal_key:
+            cur = conn.execute(
+                "UPDATE meal_plan_items SET enabled = ? WHERE food_id = ?",
+                (flag, fid),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE meal_plan_items SET enabled = ? WHERE food_id = ? AND meal_key = ?",
+                (flag, fid, meal_key),
+            )
+        updated = cur.rowcount
+    return {"food_id": fid, "enabled": bool(flag), "updated_rows": updated}
+
+
+def set_all_salad_availability(
+    maestri_db: MaestriDB,
+    food_ids: list[str],
+    enabled: bool = True,
+) -> dict[str, Any]:
+    flag = 1 if enabled else 0
+    clean = [str(f).strip() for f in food_ids if str(f).strip()]
+    updated = 0
+    with maestri_db.connect() as conn:
+        for fid in clean:
+            cur = conn.execute(
+                "UPDATE meal_plan_items SET enabled = ? WHERE food_id = ?",
+                (flag, fid),
+            )
+            updated += cur.rowcount
+    return {"enabled": bool(flag), "updated_rows": updated}
+
+
+def apply_salad_portion_adjustments(
+    maestri_db: MaestriDB,
+    adjustments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Aplica ajustes de gramagem sugeridos pela IA nos itens da salada (Almoço e Jantar)."""
+    applied = 0
+    details: list[dict[str, Any]] = []
+    with maestri_db.connect() as conn:
+        for adj in adjustments:
+            fid = str(adj.get("food_id") or "").strip()
+            raw_qty = adj.get("new_base_qty", adj.get("suggested_qty_g"))
+            if not fid or raw_qty is None:
+                continue
+            qty = max(5.0, float(round_kitchen_qty(float(raw_qty), "g")))
+            cur = conn.execute(
+                "UPDATE meal_plan_items SET base_qty = ?, enabled = 1 WHERE food_id = ?",
+                (qty, fid),
+            )
+            if cur.rowcount > 0:
+                applied += 1
+                details.append({"food_id": fid, "new_base_qty": qty, "updated_rows": cur.rowcount})
+    return {"ok": True, "applied_count": applied, "details": details}
 
 
 def get_bulk_stock_map(maestri_db: MaestriDB) -> dict[str, dict[str, Any]]:

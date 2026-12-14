@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.nutrition import (
     activate_diet_mode,
+    apply_salad_portion_adjustments,
     create_diet_mode,
     create_food,
     create_meal_plan_item,
@@ -21,7 +22,9 @@ from app.nutrition import (
     list_foods,
     list_meal_plan_items,
     list_prep_protocols,
+    set_all_salad_availability,
     set_auto_scale,
+    set_salad_item_availability,
     update_bulk_stock,
     update_diet_mode,
     update_food,
@@ -166,6 +169,23 @@ class PrepProtocolUpdate(BaseModel):
     start_now: bool = False
     reset_timer: bool = False
     state: dict[str, Any] | None = None
+
+
+class SaladAvailabilityPayload(BaseModel):
+    food_id: str | None = None
+    food_ids: list[str] | None = None
+    enabled: bool = True
+    meal_key: str | None = None
+    sync_all_meals: bool = True
+
+
+class SaladAdjustmentItem(BaseModel):
+    food_id: str
+    new_base_qty: float = Field(..., gt=0, le=1000)
+
+
+class SaladApplyAdjustmentsPayload(BaseModel):
+    adjustments: list[SaladAdjustmentItem] = Field(default_factory=list)
 
 
 # ---------- Overview ----------
@@ -370,3 +390,29 @@ def api_update_prep(prep_id: str, payload: PrepProtocolUpdate):
 @router.get("/night-hunger")
 def api_night_hunger(date: str | None = Query(default=None)):
     return get_night_hunger_assistant(get_base_db(), get_maestri_db(), log_date=date)
+
+
+@router.post("/salad/availability")
+def api_salad_availability(payload: SaladAvailabilityPayload):
+    try:
+        if payload.food_ids:
+            return set_all_salad_availability(get_maestri_db(), payload.food_ids, enabled=payload.enabled)
+        if not payload.food_id:
+            raise ValueError("Informe food_id ou food_ids.")
+        return set_salad_item_availability(
+            get_maestri_db(),
+            food_id=payload.food_id,
+            enabled=payload.enabled,
+            meal_key=payload.meal_key,
+            sync_all_meals=payload.sync_all_meals,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/salad/apply-adjustments")
+def api_salad_apply_adjustments(payload: SaladApplyAdjustmentsPayload):
+    return apply_salad_portion_adjustments(
+        get_maestri_db(),
+        [a.model_dump() for a in payload.adjustments],
+    )
