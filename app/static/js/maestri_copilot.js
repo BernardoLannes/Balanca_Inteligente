@@ -13,6 +13,9 @@
     briefingResult: null,
     quickResultTitle: "",
     quickResult: null,
+    lastQuickCall: null,
+    askQuestion: "",
+    askResult: null,
     receiptPreviewUrl: "",
     receiptBase64: "",
     receiptMime: "image/jpeg",
@@ -54,17 +57,33 @@
     const { esc, aiBtnAttrs, renderAiResultHtml } = MaestriAPI;
     const cfg = st.config;
     const configured = Boolean(cfg.configured);
-    const models = Array.isArray(cfg.available_models) && cfg.available_models.length
+    const rawModels = Array.isArray(cfg.available_models) && cfg.available_models.length
       ? cfg.available_models
-      : ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"];
+      : [
+          { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Padrão rápido / OCR)" },
+          { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Rápido / Backup)" },
+          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Equilibrado)" },
+          { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Revisão semanal / Profundo)" },
+        ];
 
-    const ensureOption = (list, current) => {
-      const set = new Set(list);
-      if (current) set.add(current);
-      return Array.from(set);
+    const normalizeModels = (list, currentId) => {
+      const seen = new Set();
+      const out = [];
+      for (const item of list) {
+        const id = typeof item === "string" ? item : item.id;
+        const label = typeof item === "string" ? item : (item.label || item.id);
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          out.push({ id, label });
+        }
+      }
+      if (currentId && !seen.has(currentId)) {
+        out.push({ id: currentId, label: `${currentId} (Custom)` });
+      }
+      return out;
     };
-    const fastOpts = ensureOption(models, cfg.model_fast);
-    const deepOpts = ensureOption(models, cfg.model_deep);
+    const fastOpts = normalizeModels(rawModels, cfg.model_fast);
+    const deepOpts = normalizeModels(rawModels, cfg.model_deep);
 
     el.innerHTML = `
       <div class="m-stack">
@@ -98,13 +117,13 @@
               <div class="field">
                 <label>Modelo Rápido (OCR / Trocas / Sommelier)</label>
                 <select id="cpModelFast">
-                  ${fastOpts.map((m) => `<option value="${esc(m)}" ${cfg.model_fast === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+                  ${fastOpts.map((m) => `<option value="${esc(m.id)}" ${cfg.model_fast === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}
                 </select>
               </div>
               <div class="field">
                 <label>Modelo Profundo (Revisão Semanal)</label>
                 <select id="cpModelDeep">
-                  ${deepOpts.map((m) => `<option value="${esc(m)}" ${cfg.model_deep === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+                  ${deepOpts.map((m) => `<option value="${esc(m.id)}" ${cfg.model_deep === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}
                 </select>
               </div>
               <div class="field">
@@ -126,6 +145,28 @@
           </form>
         </div>
 
+        <!-- Pergunta Livre ao Co-Piloto Maestri -->
+        <div class="m-card">
+          <div class="m-card-head">
+            <div>
+              <h2>💬 Perguntar ao Co-Piloto Maestri</h2>
+              <div class="m-xs">Responde usando seu peso real (7d/EMA), dieta ativa, micros, treinos P/E e estoque de chás (com fallback automático entre modelos em caso de pico).</div>
+            </div>
+          </div>
+          <form onsubmit="MaestriCopilot.runAsk(event)" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <input type="text" id="cpAskInput" value="${esc(st.askQuestion)}" placeholder="Ex.: Como bater proteína hoje gastando menos? Ou qual chá zero cafeína fazer agora?" style="flex:1;min-width:240px" />
+            <button type="submit" class="btn-ai" ${aiBtnAttrs("Perguntar ao Co-Piloto")}>
+              ${st.busyAction === "ask" ? "⏳ Pensando..." : "✨ Perguntar"}
+            </button>
+          </form>
+          <div class="m-row" style="gap:6px;margin-bottom:${st.askResult ? "12px" : "0"}">
+            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Como ajustar minha dieta hoje para bater proteína gastando menos?')">💸 Bater proteína barato</button>
+            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Qual melhor chá do meu estoque para tomar agora respeitando o horário?')">🍵 Melhor chá agora</button>
+            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Analise minha tendência de peso atual e diga se devo manter o Cutting Padrão')">⚖️ Avaliar ritmo do cutting</button>
+          </div>
+          ${st.askResult ? renderAiResultHtml("Co-Piloto Maestri", st.askResult, { retryOnClick: "MaestriCopilot.retryAsk()" }) : ""}
+        </div>
+
         <!-- Briefing Executivo + Leitor de Cupom Fiscal -->
         <div class="m-grid-2">
           <!-- Revisão Semanal Maestri -->
@@ -145,7 +186,7 @@
               </button>
             </div>
             ${st.briefingResult
-              ? renderAiResultHtml("Briefing Executivo Semanal", st.briefingResult)
+              ? renderAiResultHtml("Briefing Executivo Semanal", st.briefingResult, { retryOnClick: "MaestriCopilot.runWeeklyBriefing(true)" })
               : `<div class="m-muted">Clique em "Gerar Briefing Executivo" para sintetizar sua semana completa.</div>`
             }
           </div>
@@ -221,7 +262,7 @@
             </div>
           </div>
 
-          ${st.quickResult ? renderAiResultHtml(st.quickResultTitle || "Resposta Co-Piloto", st.quickResult) : ""}
+          ${st.quickResult ? renderAiResultHtml(st.quickResultTitle || "Resposta Co-Piloto", st.quickResult, { retryOnClick: "MaestriCopilot.retryLastQuick()" }) : ""}
         </div>
       </div>
     `;
@@ -286,17 +327,64 @@
       "tea-boss-create": "/api/maestri/ai/tea-boss-create",
     };
     const url = endpointMap[actionKey] || `/api/maestri/ai/${actionKey}`;
+    st.lastQuickCall = { actionKey, payload, title };
+    st.busyAction = actionKey;
+    if (MaestriAPI.state.activeTab === "copilot") render();
     try {
       MaestriAPI.showToast(`Consultando ${title}...`, "info");
       const res = await MaestriAPI.fetchJson(url, { method: "POST", body: payload });
       st.quickResultTitle = title;
       st.quickResult = res;
-      if (MaestriAPI.state.activeTab === "copilot") render();
+      if (res && res.ok === false && res.offline) {
+        MaestriAPI.showToast("API Gemini oscilou — exibindo orientação local.", "warn");
+      }
       return res;
     } catch (err) {
       MaestriAPI.showToast(`Erro IA (${title}): ${err.message}`, "err");
       throw err;
+    } finally {
+      st.busyAction = "";
+      if (MaestriAPI.state.activeTab === "copilot") render();
     }
+  }
+
+  async function retryLastQuick() {
+    if (!st.lastQuickCall) return;
+    const { actionKey, payload, title } = st.lastQuickCall;
+    const nextPayload = { ...(payload || {}), force_refresh: true };
+    await runAction(actionKey, nextPayload, title);
+  }
+
+  async function runAsk(ev) {
+    if (ev) ev.preventDefault();
+    const input = document.getElementById("cpAskInput");
+    const q = (input ? input.value : st.askQuestion || "").trim();
+    if (!q) return;
+    st.askQuestion = q;
+    st.busyAction = "ask";
+    render();
+    try {
+      st.askResult = await MaestriAPI.fetchJson("/api/maestri/ai/ask", {
+        method: "POST",
+        body: { question: q },
+      });
+    } catch (err) {
+      MaestriAPI.showToast(`Co-Piloto: ${err.message}`, "err");
+    } finally {
+      st.busyAction = "";
+      render();
+    }
+  }
+
+  async function quickAsk(question) {
+    st.askQuestion = question;
+    const input = document.getElementById("cpAskInput");
+    if (input) input.value = question;
+    await runAsk(null);
+  }
+
+  async function retryAsk() {
+    if (st.askQuestion) await runAsk(null);
   }
 
   async function runWeeklyBriefing(forceRefresh = false) {
@@ -537,6 +625,10 @@
     runQuickSwap,
     runQuickNight,
     runQuickTea,
+    runAsk,
+    quickAsk,
+    retryAsk,
+    retryLastQuick,
     openReceiptModal,
   };
 })();

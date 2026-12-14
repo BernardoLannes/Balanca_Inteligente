@@ -36,6 +36,7 @@ from app.chadex import (
 from app.database import Database
 from app.export_service import export_maestri_csv, export_maestri_json, export_maestri_xlsx, import_maestri_json
 from app.gemini_service import (
+    _format_friendly_gemini_error,
     apply_receipt_updates,
     get_ai_config,
     match_receipt_items,
@@ -382,6 +383,15 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertNotIn("FAKE_TEST_GEMINI_KEY_987654", str(cfg))
         self.assertTrue(cfg["key_masked"].endswith("7654"))
 
+        # Friendly 503 error formatting (sem vazar JSON bruto)
+        friendly_503, status_503 = _format_friendly_gemini_error(
+            503,
+            '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}',
+        )
+        self.assertEqual(status_503, "UNAVAILABLE")
+        self.assertIn("503", friendly_503)
+        self.assertNotIn("{", friendly_503)
+
         # Parse Gemini REST envelope with markdown code fence
         raw_env = {
             "candidates": [
@@ -483,6 +493,10 @@ class MaestriEcosystemTests(unittest.TestCase):
         ):
             resp = client.get(url)
             self.assertEqual(resp.status_code, 200, f"GET {url} falhou: {resp.text[:200]}")
+
+        ask_resp = client.post("/api/maestri/ai/ask", json={"question": "Qual meu peso ativo?"})
+        self.assertEqual(ask_resp.status_code, 200)
+        self.assertIn("answer", ask_resp.json()["data"])
 
 
 if __name__ == "__main__":

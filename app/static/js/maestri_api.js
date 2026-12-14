@@ -196,54 +196,243 @@
     return `disabled title="${esc(featureLabel)} indisponível: configure a chave Gemini na aba Co-Piloto IA"`;
   }
 
-  function renderAiResultHtml(title, data) {
-    if (!data) return `<div class="m-ai-output"><h4>${esc(title)}</h4><p class="m-muted">Sem retorno.</p></div>`;
+  const AI_FIELD_LABELS = {
+    original_food: "Alimento original",
+    portion_g: "Porção (g)",
+    estimated_cost_brl: "Custo estimado",
+    kcal_diff: "Diferença kcal",
+    protein_diff: "Diferença proteína",
+    pros: "Por que funciona",
+    how_to_prepare: "Preparo rápido",
+    tip: "Dica Maestri",
+    summary: "Resumo",
+    executive_summary: "Resumo Executivo",
+    weight_analysis: "Tendência de Peso",
+    nutrition_analysis: "Nutrição & Custo",
+    training_analysis: "Treinos & Maestria (P/E)",
+    practical_adjustments: "Ajustes Práticos",
+    next_action: "Próximo Passo",
+    recommended_action: "Ação Recomendada",
+    verdict: "Veredito Técnico",
+    overall_assessment: "Avaliação Geral",
+    suggested_day: "Dia Sugerido",
+    recovery_note: "Recuperação",
+    notes: "Observações",
+  };
+
+  function _deltaBadge(val, suffix, invert = false) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) return "";
+    const n = Number(val);
+    const sign = n > 0 ? "+" : "";
+    const cls = n === 0 ? "" : ((n > 0) !== invert ? "ok" : "warn");
+    return `<span class="m-badge ${cls}">${sign}${fmt.num(n, suffix === " kcal" ? 0 : 1)}${suffix}</span>`;
+  }
+
+  function renderAiResultHtml(title, data, opts = {}) {
+    if (!data) return `<div class="m-ai-output"><h4>✨ ${esc(title)}</h4><p class="m-muted">Sem retorno.</p></div>`;
     if (typeof data === "string") {
       return `<div class="m-ai-output"><h4>✨ ${esc(title)}</h4><p style="white-space:pre-wrap;margin:0">${esc(data)}</p></div>`;
     }
-    const payload = data.result && typeof data.result === "object" ? data.result : data;
-    const meta = [];
-    if (data.model_used) meta.push(`Modelo: ${data.model_used}`);
-    if (data.cached) meta.push("Cache local");
-    const parts = [];
 
-    const renderVal = (val) => {
-      if (val === null || val === undefined || val === "") return "";
-      if (Array.isArray(val)) {
-        if (!val.length) return "";
-        return `<ul>${val.map((item) => {
-          if (typeof item === "object" && item !== null) {
-            const line = Object.entries(item)
-              .filter(([, v]) => v !== null && v !== undefined && v !== "")
-              .map(([k, v]) => `<strong>${esc(k)}:</strong> ${esc(typeof v === "object" ? JSON.stringify(v) : v)}`)
-              .join(" • ");
-            return `<li>${line}</li>`;
-          }
-          return `<li>${esc(item)}</li>`;
-        }).join("")}</ul>`;
-      }
-      if (typeof val === "object") {
-        return `<div class="m-stack" style="gap:6px;margin-top:4px">${Object.entries(val).map(([k, v]) =>
-          `<div><strong>${esc(k)}:</strong> ${renderVal(v)}</div>`
-        ).join("")}</div>`;
-      }
-      return `<span style="white-space:pre-wrap">${esc(val)}</span>`;
-    };
+    const isEnvelope = typeof data === "object" && (
+      "data" in data || "offline" in data || "ok" in data || "error" in data
+    );
+    const ok = isEnvelope ? data.ok !== false : true;
+    const offline = Boolean(isEnvelope && data.offline);
+    const cached = Boolean(data.cached);
+    const modelUsed = data.model_used || "";
+    const errText = isEnvelope && data.error ? String(data.error) : "";
+    const payload = (isEnvelope && data.data && typeof data.data === "object")
+      ? data.data
+      : (data.result && typeof data.result === "object" ? data.result : data);
 
-    const skipKeys = new Set(["model_used", "cached", "cache_key", "feature", "created_at"]);
-    for (const [k, v] of Object.entries(payload)) {
-      if (skipKeys.has(k) || v === null || v === undefined || v === "") continue;
-      const label = k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-      parts.push(`<div style="margin-top:8px"><div class="m-xs" style="text-transform:uppercase;color:#c4b5fd;font-weight:700">${esc(label)}</div><div>${renderVal(v)}</div></div>`);
+    // Status pills no cabeçalho
+    const pills = [];
+    if (ok && !offline) {
+      pills.push(`<span class="m-badge ok">● Gemini${modelUsed ? ` · ${esc(modelUsed)}` : ""}</span>`);
+      if (data.fallback_model_used) {
+        pills.push(`<span class="m-badge info">Auto-fallback</span>`);
+      }
+    } else if (offline) {
+      pills.push(`<span class="m-badge warn">⚡ Orientação Local</span>`);
+    }
+    if (cached) {
+      pills.push(`<span class="m-badge purple">Cache</span>`);
+    }
+
+    const retryBtn = opts.retryOnClick
+      ? `<button type="button" class="small" onclick="${esc(opts.retryOnClick)}">↻ Tentar novamente</button>`
+      : "";
+
+    const noticeBanner = (!ok || errText)
+      ? `<div class="m-ai-notice">${esc(errText || "Serviço Gemini temporariamente indisponível — exibindo orientação local.")}</div>`
+      : "";
+
+    let bodyHtml = "";
+
+    // 1) Substituições Econômicas (swaps)
+    if (Array.isArray(payload.swaps)) {
+      const orig = payload.original_food ? `<div class="m-ai-subhead">Alternativas para <strong>${esc(payload.original_food)}</strong></div>` : "";
+      const cards = payload.swaps.map((sw) => `
+        <div class="m-ai-card-item">
+          <div class="m-row-between" style="gap:8px;margin-bottom:6px">
+            <strong style="font-size:0.92rem;color:var(--text)">${esc(sw.name || sw.food_name || "Opção")}</strong>
+            <div class="m-row" style="gap:5px">
+              ${sw.portion_g !== undefined ? `<span class="m-badge info">${fmt.int(sw.portion_g)} g</span>` : ""}
+              ${sw.estimated_cost_brl !== undefined ? `<span class="m-badge ok">${fmt.currency(sw.estimated_cost_brl)}</span>` : ""}
+            </div>
+          </div>
+          <div class="m-row" style="gap:5px;margin-bottom:6px">
+            ${_deltaBadge(sw.kcal_diff, " kcal", true)}
+            ${_deltaBadge(sw.protein_diff, "g P", false)}
+          </div>
+          ${sw.pros ? `<div class="m-ai-line">✓ ${esc(sw.pros)}</div>` : ""}
+          ${sw.how_to_prepare ? `<div class="m-ai-prep">👨‍🍳 ${esc(sw.how_to_prepare)}</div>` : ""}
+        </div>
+      `).join("");
+      const tip = payload.tip ? `<div class="m-ai-tip">💡 ${esc(payload.tip)}</div>` : "";
+      bodyHtml = `${orig}<div class="m-ai-cards-grid">${cards || `<div class="m-muted">Nenhuma troca retornada.</div>`}</div>${tip}`;
+    }
+    // 2) Briefing Semanal Executivo (executive_summary + practical_adjustments)
+    else if (payload.executive_summary || Array.isArray(payload.practical_adjustments)) {
+      const period = payload.period_label ? `<div class="m-xs" style="margin-bottom:6px">${esc(payload.period_label)}</div>` : "";
+      const execBox = payload.executive_summary
+        ? `<div class="m-ai-lead">${esc(payload.executive_summary)}</div>`
+        : "";
+      const pillars = [
+        { k: "weight_analysis", ico: "⚖️", label: "Peso" },
+        { k: "nutrition_analysis", ico: "🥗", label: "Nutrição" },
+        { k: "training_analysis", ico: "🏋️", label: "Treinos (P/E)" },
+      ].filter((p) => payload[p.k]).map((p) => `
+        <div class="m-ai-card-item">
+          <div class="m-xs" style="font-weight:700;text-transform:uppercase;color:#c4b5fd;margin-bottom:4px">${p.ico} ${p.label}</div>
+          <div class="m-ai-line">${esc(payload[p.k])}</div>
+        </div>
+      `).join("");
+      const adjs = Array.isArray(payload.practical_adjustments) && payload.practical_adjustments.length
+        ? `<div class="m-ai-subhead" style="margin-top:10px">Ajustes práticos para a próxima semana</div>
+           <div class="m-stack" style="gap:7px">
+             ${payload.practical_adjustments.map((a, idx) => `
+               <div class="m-ai-card-item">
+                 <div class="m-row-between" style="margin-bottom:4px">
+                   <strong>${idx + 1}. ${esc(a.area || a.title || "Ajuste")}</strong>
+                   ${a.expected_impact ? `<span class="m-badge ok">${esc(a.expected_impact)}</span>` : ""}
+                 </div>
+                 <div class="m-ai-line">${esc(a.action || a.recommendation || "")}</div>
+               </div>
+             `).join("")}
+           </div>`
+        : "";
+      bodyHtml = `${period}${execBox}${pillars ? `<div class="m-ai-cards-grid" style="margin-top:8px">${pillars}</div>` : ""}${adjs}`;
+    }
+    // 3) Pergunta Livre Co-Piloto (answer)
+    else if (typeof payload.answer === "string") {
+      const hl = Array.isArray(payload.highlights) && payload.highlights.length
+        ? `<ul class="m-ai-list">${payload.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`
+        : "";
+      const nextAct = payload.next_action
+        ? `<div class="m-ai-tip">🎯 <strong>Próximo passo:</strong> ${esc(payload.next_action)}</div>`
+        : "";
+      bodyHtml = `<div class="m-ai-lead" style="white-space:pre-wrap">${esc(payload.answer)}</div>${hl}${nextAct}`;
+    }
+    // 4) Sommelier IA (suggestions)
+    else if (Array.isArray(payload.suggestions) && payload.suggestions.length && (payload.suggestions[0].blend_id || payload.suggestions[0].blend_name)) {
+      const intro = payload.note || payload.summary || "";
+      const cards = payload.suggestions.map((s) => `
+        <div class="m-ai-card-item">
+          <div class="m-row-between" style="margin-bottom:5px">
+            <strong>🍵 ${esc(s.blend_name || s.name || s.blend_id)}</strong>
+            <div class="m-row" style="gap:5px">
+              ${s.blend_id ? `<span class="m-badge purple">${esc(s.blend_id)}</span>` : ""}
+              ${s.caffeine ? `<span class="m-badge ${String(s.caffeine).toLowerCase() === "zero" ? "ok" : "warn"}">${esc(s.caffeine)}</span>` : ""}
+            </div>
+          </div>
+          ${s.reason || s.why ? `<div class="m-ai-line">${esc(s.reason || s.why)}</div>` : ""}
+          ${s.serve_mode || s.serving_tip ? `<div class="m-ai-prep">☕ ${esc(s.serve_mode || s.serving_tip)}</div>` : ""}
+        </div>
+      `).join("");
+      bodyHtml = `${intro ? `<div class="m-ai-lead">${esc(intro)}</div>` : ""}<div class="m-ai-cards-grid">${cards}</div>`;
+    }
+    // 5) Otimizar Micronutrientes (adjustments / recommendations)
+    else if (Array.isArray(payload.adjustments)) {
+      const intro = payload.summary ? `<div class="m-ai-lead">${esc(payload.summary)}</div>` : "";
+      const cards = payload.adjustments.map((a) => `
+        <div class="m-ai-card-item">
+          <div class="m-row-between" style="margin-bottom:5px">
+            <strong>${esc(a.nutrient || a.micro || "Micronutriente")}</strong>
+            <div class="m-row" style="gap:5px">
+              ${a.priority ? `<span class="m-badge ${String(a.priority).toLowerCase().includes("alt") ? "err" : "info"}">${esc(a.priority)}</span>` : ""}
+              ${a.estimated_daily_cost_brl !== undefined ? `<span class="m-badge ok">${fmt.currency(a.estimated_daily_cost_brl)}/dia</span>` : ""}
+            </div>
+          </div>
+          ${a.suggestion || a.food_suggestion ? `<div class="m-ai-line"><strong>Ajuste:</strong> ${esc(a.suggestion || a.food_suggestion)}${a.portion ? ` (${esc(a.portion)})` : ""}</div>` : ""}
+          ${a.rationale || a.reason ? `<div class="m-ai-prep">${esc(a.rationale || a.reason)}</div>` : ""}
+        </div>
+      `).join("");
+      const tip = payload.tip ? `<div class="m-ai-tip">💡 ${esc(payload.tip)}</div>` : "";
+      bodyHtml = `${intro}<div class="m-ai-cards-grid">${cards}</div>${tip}`;
+    }
+    // 6) Coach Técnico de Treino (next_session_targets)
+    else if (Array.isArray(payload.next_session_targets)) {
+      const verdict = payload.summary || payload.overall_assessment || payload.verdict || "";
+      const rows = payload.next_session_targets.map((t) => `
+        <div class="m-ai-card-item">
+          <div class="m-row-between" style="margin-bottom:4px">
+            <strong>${esc(t.exercise || t.exercise_name || "Exercício")}</strong>
+            ${t.target_reps || t.goal ? `<span class="m-badge info">${esc(t.target_reps || t.goal)}</span>` : ""}
+          </div>
+          ${t.technical_focus || t.focus ? `<div class="m-ai-line">🎯 ${esc(t.technical_focus || t.focus)}</div>` : ""}
+        </div>
+      `).join("");
+      const highlights = Array.isArray(payload.highlights) && payload.highlights.length
+        ? `<ul class="m-ai-list">${payload.highlights.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+      const warnings = Array.isArray(payload.warnings) && payload.warnings.length
+        ? `<div class="m-ai-notice">${payload.warnings.map((w) => esc(w)).join(" • ")}</div>` : "";
+      bodyHtml = `${verdict ? `<div class="m-ai-lead">${esc(verdict)}</div>` : ""}${warnings}${highlights}<div class="m-ai-cards-grid" style="margin-top:8px">${rows}</div>`;
+    }
+    // 7) Fallback estruturado limpo em PT-BR (nunca imprime chaves de envelope cruas)
+    else {
+      const skipKeys = new Set(["ok", "offline", "configured", "error", "model_used", "fallback_model_used", "cached", "cached_at", "cache_key", "feature", "created_at"]);
+      const renderVal = (val) => {
+        if (val === null || val === undefined || val === "") return "";
+        if (Array.isArray(val)) {
+          if (!val.length) return "";
+          return `<ul class="m-ai-list">${val.map((item) => {
+            if (typeof item === "object" && item !== null) {
+              const line = Object.entries(item)
+                .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                .map(([k, v]) => `<strong>${esc(AI_FIELD_LABELS[k] || k.replace(/_/g, " "))}:</strong> ${esc(typeof v === "object" ? JSON.stringify(v) : v)}`)
+                .join(" • ");
+              return `<li>${line}</li>`;
+            }
+            return `<li>${esc(item)}</li>`;
+          }).join("")}</ul>`;
+        }
+        if (typeof val === "object") {
+          return `<div class="m-ai-card-item">${Object.entries(val)
+            .filter(([, v]) => v !== null && v !== undefined && v !== "")
+            .map(([k, v]) => `<div class="m-ai-line"><strong>${esc(AI_FIELD_LABELS[k] || k.replace(/_/g, " "))}:</strong> ${renderVal(v)}</div>`)
+            .join("")}</div>`;
+        }
+        return `<span style="white-space:pre-wrap">${esc(val)}</span>`;
+      };
+      const blocks = [];
+      for (const [k, v] of Object.entries(payload)) {
+        if (skipKeys.has(k) || v === null || v === undefined || v === "") continue;
+        const label = AI_FIELD_LABELS[k] || k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        blocks.push(`<div class="m-ai-block"><div class="m-xs" style="text-transform:uppercase;color:#c4b5fd;font-weight:700;margin-bottom:3px">${esc(label)}</div><div>${renderVal(v)}</div></div>`);
+      }
+      bodyHtml = blocks.join("") || `<p class="m-muted">Resposta vazia.</p>`;
     }
 
     return `
-      <div class="m-ai-output">
-        <div class="m-row-between">
-          <h4>✨ ${esc(title)}</h4>
-          ${meta.length ? `<span class="m-badge purple">${esc(meta.join(" • "))}</span>` : ""}
+      <div class="m-ai-output ${offline ? "is-offline" : ""}">
+        <div class="m-row-between" style="gap:8px;margin-bottom:8px">
+          <h4 style="margin:0">✨ ${esc(title)}</h4>
+          <div class="m-row" style="gap:6px">${pills.join("")}${retryBtn}</div>
         </div>
-        ${parts.join("") || `<p class="m-muted">Resposta vazia.</p>`}
+        ${noticeBanner}
+        ${bodyHtml}
       </div>
     `;
   }

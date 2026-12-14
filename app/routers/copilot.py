@@ -16,6 +16,7 @@ from app.gemini_service import (
     analyze_receipt_image,
     analyze_workout_session,
     apply_receipt_updates,
+    ask_copilot,
     create_custom_boss_blend,
     generate_weekly_briefing,
     get_ai_config,
@@ -65,6 +66,10 @@ class NutritionSwapPayload(BaseModel):
 
 class ForceRefreshPayload(BaseModel):
     force_refresh: bool = False
+
+
+class CopilotAskPayload(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1200)
 
 
 class NightHungerPayload(BaseModel):
@@ -231,6 +236,18 @@ async def api_weekly_briefing(
         get_maestri_db(),
         force_refresh=p.force_refresh,
     )
+
+
+@router.post("/ai/ask")
+async def api_copilot_ask(payload: CopilotAskPayload):
+    try:
+        return await ask_copilot(
+            get_base_db(),
+            get_maestri_db(),
+            question=payload.question,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------- Export & Import Routes ----------

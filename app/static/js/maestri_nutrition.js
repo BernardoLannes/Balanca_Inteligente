@@ -18,8 +18,19 @@
     aiMicroResult: null,
     aiNightResult: null,
     aiSwapResult: null,
+    expandedSalads: {},
     prepTimerId: null,
   };
+
+  const SALAD_MIX_IDS = new Set([
+    "repolho",
+    "cenoura",
+    "chuchu",
+    "abobrinha",
+    "beterraba",
+    "broto",
+    "molho",
+  ]);
 
   function container() {
     return document.getElementById("view-nutrition");
@@ -204,11 +215,108 @@
     `;
   }
 
+  function renderSingleMealItem(it, autoOn) {
+    const { esc, fmt } = MaestriAPI;
+    const effQty = it.scaled_qty ?? it.effective_qty ?? it.qty ?? it.base_qty;
+    const unit = it.qty_unit || "g";
+    const changed = autoOn && it.scale_rule !== "fixo" && Math.abs(Number(effQty) - Number(it.base_qty)) > 0.05;
+    return `
+      <div class="m-meal-item">
+        <div>
+          <div style="font-weight:600">
+            ${esc(it.food_name || it.name || it.food_id)}
+            ${it.is_extra ? `<span class="m-badge purple">Extra</span>` : ""}
+          </div>
+          <div class="m-xs">
+            ${fmt.int(it.kcal)} kcal • P ${fmt.num(it.protein, 1)}g • C ${fmt.num(it.carbs, 1)}g • G ${fmt.num(it.fat, 1)}g
+          </div>
+        </div>
+        <div class="m-num" style="text-align:right;font-weight:700">
+          ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
+          ${changed ? `<div class="m-xs">base ${fmt.num(it.base_qty, unit === "un" ? 1 : 0)}${esc(unit)}</div>` : ""}
+        </div>
+        <span class="m-badge" style="font-size:0.66rem">${esc(it.scale_rule || "fixo")}</span>
+        <div class="m-row" style="gap:4px">
+          <button type="button" class="small" title="Editar" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">✎</button>
+          <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSaladMixGroup(mealKey, saladItems, autoOn) {
+    const { esc, fmt } = MaestriAPI;
+    const expanded = Boolean(st.expandedSalads[mealKey]);
+    const agg = saladItems.reduce(
+      (acc, it) => {
+        const g = Number(it.grams ?? it.scaled_qty ?? it.qty ?? it.base_qty ?? 0);
+        acc.grams += g;
+        if (it.food_id === "molho") acc.dressingG += g;
+        else acc.vegG += g;
+        acc.kcal += Number(it.kcal || 0);
+        acc.protein += Number(it.protein || 0);
+        acc.carbs += Number(it.carbs || 0);
+        acc.fat += Number(it.fat || 0);
+        acc.fiber += Number(it.fiber || 0);
+        acc.cost += Number(it.cost || 0);
+        return acc;
+      },
+      { grams: 0, vegG: 0, dressingG: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, cost: 0 }
+    );
+    const weightSub = agg.dressingG > 0
+      ? `${fmt.int(agg.vegG)}g lote + ${fmt.int(agg.dressingG)}g molho`
+      : `Lote semanal pronto`;
+
+    return `
+      <div class="m-salad-group ${expanded ? "open" : ""}">
+        <div class="m-salad-head" onclick="MaestriNutrition.toggleSaladGroup('${esc(mealKey)}')">
+          <div>
+            <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span>🥗 Salada Mix (lote pronto)</span>
+              <span class="m-badge ok" style="font-size:0.66rem">${saladItems.length} itens juntos</span>
+            </div>
+            <div class="m-xs">
+              ${fmt.int(agg.kcal)} kcal • P ${fmt.num(agg.protein, 1)}g • C ${fmt.num(agg.carbs, 1)}g • G ${fmt.num(agg.fat, 1)}g • Fib ${fmt.num(agg.fiber, 1)}g • ${fmt.currency(agg.cost)}
+            </div>
+          </div>
+          <div class="m-num" style="text-align:right;font-weight:700">
+            ${fmt.int(agg.grams)} g
+            <div class="m-xs">${weightSub}</div>
+          </div>
+          <button type="button" class="small" style="white-space:nowrap" onclick="event.stopPropagation(); MaestriNutrition.toggleSaladGroup('${esc(mealKey)}')">
+            ${expanded ? "▾ Ocultar" : "▸ Detalhar"}
+          </button>
+        </div>
+        ${expanded ? `
+          <div class="m-salad-children">
+            ${saladItems.map((it) => renderSingleMealItem(it, autoOn)).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
   function renderMealCard(meal, autoOn) {
     const { esc, fmt } = MaestriAPI;
     const mt = meal.totals || {};
     const items = meal.items || [];
     const hasChickenOrPts = items.some((i) => i.food_id === "frango" || i.food_id === "pts") || meal.meal_key === "almoco" || meal.meal_key === "jantar";
+
+    // Agrupa os itens da salada pronta num único bloco expansível quando houver >= 2 ingredientes da salada
+    const saladItems = items.filter((i) => SALAD_MIX_IDS.has(i.food_id));
+    const shouldGroupSalad = saladItems.length >= 2;
+    let saladRendered = false;
+    const renderedRows = [];
+    for (const it of items) {
+      if (shouldGroupSalad && SALAD_MIX_IDS.has(it.food_id)) {
+        if (!saladRendered) {
+          renderedRows.push(renderSaladMixGroup(meal.meal_key, saladItems, autoOn));
+          saladRendered = true;
+        }
+        continue;
+      }
+      renderedRows.push(renderSingleMealItem(it, autoOn));
+    }
 
     return `
       <div class="m-meal-card ${meal.completed ? "completed" : ""}">
@@ -238,33 +346,7 @@
         </div>
 
         <div>
-          ${items.length ? items.map((it) => {
-            const effQty = it.scaled_qty ?? it.effective_qty ?? it.qty ?? it.base_qty;
-            const unit = it.qty_unit || "g";
-            const changed = autoOn && it.scale_rule !== "fixo" && Math.abs(Number(effQty) - Number(it.base_qty)) > 0.05;
-            return `
-              <div class="m-meal-item">
-                <div>
-                  <div style="font-weight:600">
-                    ${esc(it.food_name || it.name || it.food_id)}
-                    ${it.is_extra ? `<span class="m-badge purple">Extra</span>` : ""}
-                  </div>
-                  <div class="m-xs">
-                    ${fmt.int(it.kcal)} kcal • P ${fmt.num(it.protein, 1)}g • C ${fmt.num(it.carbs, 1)}g • G ${fmt.num(it.fat, 1)}g
-                  </div>
-                </div>
-                <div class="m-num" style="text-align:right;font-weight:700">
-                  ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
-                  ${changed ? `<div class="m-xs">base ${fmt.num(it.base_qty, unit === "un" ? 1 : 0)}${esc(unit)}</div>` : ""}
-                </div>
-                <span class="m-badge" style="font-size:0.66rem">${esc(it.scale_rule || "fixo")}</span>
-                <div class="m-row" style="gap:4px">
-                  <button type="button" class="small" title="Editar" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">✎</button>
-                  <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">✕</button>
-                </div>
-              </div>
-            `;
-          }).join("") : `<div class="m-muted" style="padding:8px 0">Nenhum item nesta refeição.</div>`}
+          ${renderedRows.length ? renderedRows.join("") : `<div class="m-muted" style="padding:8px 0">Nenhum item nesta refeição.</div>`}
         </div>
       </div>
     `;
@@ -1237,6 +1319,11 @@
     }
   }
 
+  function toggleSaladGroup(mealKey) {
+    st.expandedSalads[mealKey] = !st.expandedSalads[mealKey];
+    render();
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "nutrition" && st.overview) render();
   });
@@ -1248,6 +1335,7 @@
     activateMode,
     toggleAutoScale,
     toggleMealLog,
+    toggleSaladGroup,
     openModeModal,
     openMealItemModal,
     deleteMealItem,

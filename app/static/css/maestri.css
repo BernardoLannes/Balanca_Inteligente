@@ -854,3 +854,101 @@ textarea.m-textarea {
   color: var(--muted);
   font-size: 0.86rem;
 }
+
+
+/* ---------- Enhanced AI Result Cards & Expandable Salad Mix Group ---------- */
+
+.m-ai-output.is-offline {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.m-ai-notice {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+.m-ai-subhead {
+  font-size: 0.83rem;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+.m-ai-lead {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--text);
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.m-ai-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.m-ai-card-item {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.m-ai-line {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+.m-ai-prep {
+  margin-top: 5px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.m-ai-tip {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #bae6fd;
+}
+.m-ai-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+.m-ai-block {
+  margin-top: 8px;
+}
+
+.m-salad-group {
+  margin: 4px 0;
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.08);
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  overflow: hidden;
+}
+.m-salad-head {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  cursor: pointer;
+}
+.m-salad-head:hover {
+  background: rgba(34, 197, 94, 0.12);
+}
+.m-salad-children {
+  padding: 4px 10px 8px 14px;
+  border-top: 1px dashed rgba(34, 197, 94, 0.25);
+  background: rgba(15, 23, 42, 0.45);
+}

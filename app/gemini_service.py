@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import difflib
 import hashlib
@@ -30,6 +31,11 @@ AVAILABLE_MODELS: list[dict[str, str]] = [
         "tier": "fast",
     },
     {
+        "id": "gemini-2.5-flash-lite",
+        "label": "Gemini 2.5 Flash-Lite (Rápido / Backup)",
+        "tier": "fast",
+    },
+    {
         "id": "gemini-2.5-flash",
         "label": "Gemini 2.5 Flash (Equilibrado)",
         "tier": "balanced",
@@ -39,6 +45,13 @@ AVAILABLE_MODELS: list[dict[str, str]] = [
         "label": "Gemini 2.5 Pro (Revisão semanal / Profundo)",
         "tier": "deep",
     },
+]
+
+FALLBACK_MODEL_CHAIN: list[str] = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
 ]
 
 # Palavras-chave para ajudar o match de cupons fiscais abreviados (PT-BR)
@@ -836,6 +849,65 @@ def build_maestri_context(base_db: Database, maestri_db: MaestriDB) -> dict[str,
 # ---------- Gemini Async REST Transport ----------
 
 
+class _GeminiHTTPError(RuntimeError):
+    def __init__(self, status_code: int, message: str, raw_status: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.raw_status = raw_status
+
+
+def _format_friendly_gemini_error(status_code: int, raw_text: str, api_key: str = "") -> tuple[str, str]:
+    api_status = ""
+    api_msg = ""
+    try:
+        parsed = json.loads(raw_text)
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err, dict):
+            api_status = str(err.get("status") or "")
+            api_msg = str(err.get("message") or "")
+    except Exception:
+        api_msg = raw_text[:220]
+
+    api_msg = _sanitize_error_message(api_msg, api_key)
+
+    if status_code == 503 or api_status == "UNAVAILABLE":
+        return (
+            "Pico temporário de demanda nos servidores do Gemini (HTTP 503). Tente novamente em alguns segundos.",
+            api_status or "UNAVAILABLE",
+        )
+    if status_code == 429 or api_status == "RESOURCE_EXHAUSTED":
+        return (
+            "Limite temporário de requisições da chave Gemini atingido (HTTP 429). Aguarde um instante e tente novamente.",
+            api_status or "RESOURCE_EXHAUSTED",
+        )
+    if status_code in (401, 403):
+        return (
+            "Chave Gemini inválida ou sem permissão para este modelo (HTTP 403). Revise sua chave em Co-Piloto IA.",
+            api_status or "PERMISSION_DENIED",
+        )
+    if status_code == 404:
+        return (
+            f"Modelo não disponível para esta conta (HTTP 404). {api_msg[:140]}",
+            api_status or "NOT_FOUND",
+        )
+    return (f"Erro HTTP {status_code} na API Gemini: {api_msg[:160]}", api_status)
+
+
+def _rewrite_fallback_for_configured_outage(data: Any) -> Any:
+    """Ajusta dicas genéricas de 'configure a chave' quando a chave já está configurada mas a API oscilou."""
+    if isinstance(data, dict):
+        out: dict[str, Any] = {}
+        for k, v in data.items():
+            if isinstance(v, str) and "configure a chave gemini" in v.lower():
+                out[k] = "Chave Gemini ativa, mas houve oscilação temporária na API — clique em 'Tentar novamente' em alguns segundos."
+            else:
+                out[k] = _rewrite_fallback_for_configured_outage(v)
+        return out
+    if isinstance(data, list):
+        return [_rewrite_fallback_for_configured_outage(x) for x in data]
+    return data
+
+
 async def _call_gemini_structured(
     *,
     api_key: str,
@@ -844,7 +916,7 @@ async def _call_gemini_structured(
     response_schema: dict[str, Any],
     system_prompt: str,
     temperature: float = 0.25,
-    timeout_sec: float = 45.0,
+    timeout_sec: float = 35.0,
 ) -> Any:
     url = f"{GEMINI_API_BASE}/{model}:generateContent"
     headers = {
@@ -865,8 +937,8 @@ async def _call_gemini_structured(
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
         resp = await client.post(url, headers=headers, json=body)
         if resp.status_code >= 400:
-            err_text = _sanitize_error_message(resp.text[:500], api_key)
-            raise RuntimeError(f"Gemini HTTP {resp.status_code}: {err_text}")
+            friendly, raw_status = _format_friendly_gemini_error(resp.status_code, resp.text, api_key)
+            raise _GeminiHTTPError(resp.status_code, friendly, raw_status)
         raw_json = resp.json()
     return parse_gemini_json_response(raw_json)
 
@@ -914,7 +986,7 @@ async def _execute_ai_feature(
             "model_used": None,
             "error": (
                 "Chave GEMINI_API_KEY não configurada. O Ecossistema Maestri continua 100% funcional offline; "
-                "configure sua chave em Co-Piloto IA para habilitar respostas generativas."
+                "configure sua chave na aba Co-Piloto IA para habilitar respostas generativas."
             ),
             "data": fallback_data or {},
         }
@@ -925,36 +997,68 @@ async def _execute_ai_feature(
     parts.append({"text": user_prompt})
     contents = [{"role": "user", "parts": parts}]
 
-    try:
-        parsed = await _call_gemini_structured(
-            api_key=api_key,
-            model=model,
-            contents=contents,
-            response_schema=response_schema,
-            system_prompt=system_prompt,
-            temperature=temperature,
-        )
-        if use_cache and cache_key:
-            save_cached_ai_response(maestri_db, cache_key, feature, cache_date, parsed, model)
-        return {
-            "ok": True,
-            "offline": False,
-            "configured": True,
-            "cached": False,
-            "model_used": model,
-            "data": parsed,
-        }
-    except Exception as exc:
-        err_msg = _sanitize_error_message(str(exc), api_key)
-        return {
-            "ok": False,
-            "offline": True,
-            "configured": True,
-            "cached": False,
-            "model_used": model,
-            "error": f"Falha ao contatar Gemini ({err_msg}). Exibindo orientação local offline-first.",
-            "data": fallback_data or {},
-        }
+    # Monta fila de tentativa: modelo selecionado (+ 1 retry em 503/429) e modelos alternativos em caso de 503/429/404
+    candidates: list[str] = [model]
+    for fb_m in FALLBACK_MODEL_CHAIN:
+        if fb_m not in candidates:
+            candidates.append(fb_m)
+    # Limita a no máximo 3 modelos distintos para manter resposta rápida
+    candidates = candidates[:3]
+
+    last_err = "Falha temporária de conexão com o Gemini."
+    for idx, cand_model in enumerate(candidates):
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(attempts):
+            try:
+                parsed = await _call_gemini_structured(
+                    api_key=api_key,
+                    model=cand_model,
+                    contents=contents,
+                    response_schema=response_schema,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                )
+                if use_cache and cache_key:
+                    save_cached_ai_response(maestri_db, cache_key, feature, cache_date, parsed, cand_model)
+                return {
+                    "ok": True,
+                    "offline": False,
+                    "configured": True,
+                    "cached": False,
+                    "model_used": cand_model,
+                    "fallback_model_used": cand_model != model,
+                    "data": parsed,
+                }
+            except _GeminiHTTPError as exc:
+                last_err = str(exc)
+                # Erro de autenticação não melhora tentando outro modelo
+                if exc.status_code in (401, 403):
+                    break
+                if exc.status_code in (503, 429) and attempt + 1 < attempts:
+                    await asyncio.sleep(1.2)
+                    continue
+                if exc.status_code in (503, 429, 404):
+                    break
+                break
+            except Exception as exc:
+                last_err = _sanitize_error_message(str(exc), api_key)
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(0.8)
+                    continue
+                break
+        if "HTTP 403" in last_err or "HTTP 401" in last_err:
+            break
+
+    clean_fallback = _rewrite_fallback_for_configured_outage(fallback_data or {})
+    return {
+        "ok": False,
+        "offline": True,
+        "configured": True,
+        "cached": False,
+        "model_used": model,
+        "error": f"{last_err} Exibindo orientação local enquanto o serviço estabiliza.",
+        "data": clean_fallback,
+    }
 
 
 # ---------- Feature 1: Receipt OCR & 1-Click Apply ----------
@@ -1997,3 +2101,75 @@ async def generate_weekly_briefing(
         adjs = res["data"].get("practical_adjustments") or []
         res["data"]["practical_adjustments"] = adjs[:3]
     return res
+
+
+# ---------- Feature 6: Interactive Free-Form Co-Piloto Ask ----------
+
+
+COPILOT_ASK_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "answer": {"type": "STRING"},
+        "highlights": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+        },
+        "next_action": {"type": "STRING"},
+    },
+    "required": ["answer", "highlights", "next_action"],
+}
+
+
+async def ask_copilot(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    question: str,
+) -> dict[str, Any]:
+    """Pergunta livre ao Co-Piloto Maestri com contexto real de balança, dieta, treinos e CháDex."""
+    q = (question or "").strip()
+    if not q:
+        raise ValueError("Digite uma pergunta para o Co-Piloto Maestri.")
+
+    cfg = get_ai_config(maestri_db)
+    ctx = build_maestri_context(base_db, maestri_db)
+    bio = ctx["biometrics"]
+    nut = ctx["nutrition"]
+    wk = ctx["workouts"]["weekly"]
+
+    fallback = {
+        "answer": (
+            f"Resumo local atual — Peso ativo: {bio['active_weight_kg']} kg (meta {bio['target_weight_kg']} kg), "
+            f"dieta em {nut['active_mode']['name']} ({nut['targets']['kcal']} kcal / {nut['targets']['protein']}g P), "
+            f"treinos 7d: {wk['workouts_7d']}."
+        ),
+        "highlights": [
+            f"Micros em atenção: {len(nut['micros_attention'])}",
+            f"Corte de cafeína após {ctx['caffeine_cutoff_hour']}h ({'ativo agora' if ctx['caffeine_cutoff_active'] else 'liberado'})",
+        ],
+        "next_action": "Tente novamente em alguns segundos para resposta completa com IA.",
+    }
+
+    system_prompt = (
+        "Você é o Co-Piloto Maestri pessoal do usuário. Tom direto, técnico, econômico e orientado a constância e execução. "
+        "Responda em português do Brasil usando os números reais do contexto (balança, dieta, micros, treinos P/E e CháDex). "
+        "Nunca invente dados que não estejam no contexto."
+    )
+    user_prompt = json.dumps(
+        {
+            "question": q,
+            "context": ctx,
+        },
+        ensure_ascii=False,
+    )
+
+    return await _execute_ai_feature(
+        maestri_db=maestri_db,
+        feature="copilot_ask",
+        model=cfg["model_fast"],
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_schema=COPILOT_ASK_SCHEMA,
+        use_cache=False,
+        fallback_data=fallback,
+        temperature=0.35,
+    )
