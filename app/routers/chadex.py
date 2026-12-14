@@ -19,7 +19,7 @@ from app.chadex import (
 )
 from app.routers import get_maestri_db
 
-router = APIRouter(prefix="/api/maestri/chadex", tags=["Maestri ChaDex"])
+router = APIRouter(prefix="/api/maestri/chadex", tags=["CháDex"])
 
 
 # ---------- Schemas ----------

@@ -169,16 +169,16 @@
 
         <!-- Briefing Executivo + Leitor de Cupom Fiscal -->
         <div class="m-grid-2">
-          <!-- Revisão Semanal Maestri -->
+          <!-- Revisão Semanal -->
           <div class="m-card">
             <div class="m-card-head">
               <div>
-                <h2>📋 Revisão Semanal Maestri</h2>
+                <h2>📋 Revisão Semanal</h2>
                 <div class="m-xs">Cruza peso 7d/EMA, adesão dieta, custo real, treinos e P/E → 1–3 ajustes práticos</div>
               </div>
             </div>
             <div class="m-row" style="margin-bottom:12px">
-              <button type="button" class="btn-ai" ${aiBtnAttrs("Revisão Semanal Maestri")} onclick="MaestriCopilot.runWeeklyBriefing(false)">
+              <button type="button" class="btn-ai" ${aiBtnAttrs("Revisão Semanal")} onclick="MaestriCopilot.runWeeklyBriefing(false)">
                 ${st.busyAction === "weekly" ? "⏳ Gerando..." : "✨ Gerar Briefing Executivo"}
               </button>
               <button type="button" class="small" ${aiBtnAttrs("Atualizar Briefing")} onclick="MaestriCopilot.runWeeklyBriefing(true)">

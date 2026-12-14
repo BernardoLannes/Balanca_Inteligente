@@ -35,7 +35,7 @@ from app.nutrition import (
 )
 from app.routers import get_base_db, get_maestri_db
 
-router = APIRouter(prefix="/api/maestri/nutrition", tags=["Maestri Nutrição"])
+router = APIRouter(prefix="/api/maestri/nutrition", tags=["Nutrição"])
 
 
 # ---------- Schemas ----------

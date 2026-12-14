@@ -26,7 +26,7 @@
   };
 
   const ZONE_META = {
-    zona_maestri: { label: "★ Maestri", cls: "zona_maestri" },
+    zona_maestri: { label: "★ Zona Ótima", cls: "zona_maestri" },
     pronto_evoluir: { label: "⬆ Evoluir", cls: "pronto_evoluir" },
     alerta_tecnico: { label: "⚠️ Alerta", cls: "alerta_tecnico" },
     controle: { label: "Controle", cls: "controle" },
@@ -43,7 +43,8 @@
     sessions: [],
 
     // Skill Trees filters
-    activeTreeId: "all",
+    activeTreeId: "pullup",
+    treeViewMode: "visual", // visual | list
     treeStatusFilter: "",
     treeSearch: "",
     roadmapResult: null,
@@ -405,6 +406,8 @@
 
     if (st.subtab === "history") {
       renderExerciseChart();
+    } else if (st.subtab === "trees" && st.treeViewMode === "visual") {
+      requestAnimationFrame(() => drawAllSkillTreeConnectors());
     }
   }
 
@@ -524,7 +527,7 @@
           </div>
           <div class="field">
             <label>Título da Sessão</label>
-            <input type="text" id="wkCalTitle" value="${esc(st.sessionTitle)}" placeholder="Ex.: Superiores Maestri c/ Bands"
+            <input type="text" id="wkCalTitle" value="${esc(st.sessionTitle)}" placeholder="Ex.: Superiores Completo c/ Bands"
               oninput="MaestriWorkouts.setSessionField('sessionTitle', this.value)" />
           </div>
           <div class="field">
@@ -777,21 +780,353 @@
 
   /* ---------- SUB-ABA 2: SKILL TREES (7 ÁRVORES • 73 EXERCÍCIOS) ---------- */
 
+  function buildTreeLayers(exercises) {
+    const byId = new Map(exercises.map((e) => [e.id, e]));
+    const inTreeEdges = [];
+    const connectedIds = new Set();
+
+    for (const e of exercises) {
+      if (e.prev_exercise_id && byId.has(e.prev_exercise_id)) {
+        inTreeEdges.push({ from: e.prev_exercise_id, to: e.id });
+        connectedIds.add(e.prev_exercise_id);
+        connectedIds.add(e.id);
+      } else if (e.next_exercise_id && byId.has(e.next_exercise_id)) {
+        const dup = inTreeEdges.some((ed) => ed.from === e.id && ed.to === e.next_exercise_id);
+        if (!dup) {
+          inTreeEdges.push({ from: e.id, to: e.next_exercise_id });
+          connectedIds.add(e.id);
+          connectedIds.add(e.next_exercise_id);
+        }
+      }
+    }
+    // Também inclui arestas next_exercise_id que apontam para nós cujo prev aponta para outro pai (ramificações múltiplas)
+    for (const e of exercises) {
+      if (e.next_exercise_id && byId.has(e.next_exercise_id)) {
+        const exists = inTreeEdges.some((ed) => ed.from === e.id && ed.to === e.next_exercise_id);
+        if (!exists) {
+          inTreeEdges.push({ from: e.id, to: e.next_exercise_id });
+          connectedIds.add(e.id);
+          connectedIds.add(e.next_exercise_id);
+        }
+      }
+    }
+
+    const mainNodes = exercises.filter((e) => connectedIds.has(e.id));
+    const accessories = exercises.filter((e) => !connectedIds.has(e.id));
+
+    // Calcula profundidade topológica (ou nível se não houver pai) para organizar camadas sem colisão
+    const parentsOf = new Map();
+    const childrenOf = new Map();
+    for (const ed of inTreeEdges) {
+      if (!parentsOf.has(ed.to)) parentsOf.set(ed.to, []);
+      parentsOf.get(ed.to).push(ed.from);
+      if (!childrenOf.has(ed.from)) childrenOf.set(ed.from, []);
+      childrenOf.get(ed.from).push(ed.to);
+    }
+
+    const depthMap = new Map();
+    const roots = mainNodes.filter((n) => !(parentsOf.get(n.id) || []).length);
+    const queue = roots.map((r) => ({ id: r.id, depth: 0 }));
+    for (const r of roots) depthMap.set(r.id, 0);
+
+    let guard = 0;
+    while (queue.length && guard < 400) {
+      guard += 1;
+      const cur = queue.shift();
+      for (const ch of (childrenOf.get(cur.id) || [])) {
+        const nextD = cur.depth + 1;
+        if (!depthMap.has(ch) || nextD > depthMap.get(ch)) {
+          depthMap.set(ch, nextD);
+          queue.push({ id: ch, depth: nextD });
+        }
+      }
+    }
+
+    // Fallback para nós desconectados em ciclos
+    for (const n of mainNodes) {
+      if (!depthMap.has(n.id)) depthMap.set(n.id, Math.max(0, (n.level || 1) - 1));
+    }
+
+    const maxDepth = mainNodes.reduce((m, n) => Math.max(m, depthMap.get(n.id) || 0), 0);
+    const layers = [];
+    for (let d = 0; d <= maxDepth; d++) {
+      const row = mainNodes.filter((n) => depthMap.get(n.id) === d);
+      if (row.length) {
+        row.sort((a, b) => (a.level || 1) - (b.level || 1) || String(a.name).localeCompare(String(b.name)));
+        layers.push({ depth: d, nodes: row });
+      }
+    }
+
+    return { layers, edges: inTreeEdges, accessories, byId };
+  }
+
+  function renderVisualSkillNode(e, treeId) {
+    const { esc, fmt } = MaestriAPI;
+    const status = e.status || "desbloqueado";
+    const statusIcon = status === "dominado" ? "🏆" : (status === "em_progresso" ? "⚡" : (status === "bloqueado_meta_futura" ? "🔒" : "🔓"));
+    const best = e.best_set;
+    const unit = e.metric_type === "tempo_seg" ? "s" : "r";
+    const hasBand = e.band_usage && e.band_usage !== "nenhum";
+
+    return `
+      <div class="m-st-node st-${esc(status)}" data-st-tree="${esc(treeId)}" data-st-node="${esc(e.id)}"
+        onclick="MaestriWorkouts.openSkillNodeModal('${esc(e.id)}')">
+        <div class="m-st-node-top">
+          <span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span>
+          <span class="m-st-status-ico" title="${esc((STATUS_META[status] || STATUS_META.desbloqueado).label)}">${statusIcon}</span>
+        </div>
+        <div class="m-st-node-name">${esc(e.name)}</div>
+        <div class="m-st-node-meta">
+          ${e.mastery_criteria ? `<span>🎯 ${esc(e.mastery_criteria)}</span>` : ""}
+          ${hasBand ? `<span class="m-st-band-tag">🎗️ ${esc(e.band_usage)}</span>` : ""}
+        </div>
+        ${best ? `
+          <div class="m-st-node-pr">
+            PR <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>${e.avg_e ? ` • E ${fmt.num(e.avg_e, 1)}` : ""}
+          </div>
+        ` : ""}
+        <div class="m-st-node-actions">
+          <button type="button" class="small primary" title="Iniciar exercício agora"
+            onclick="event.stopPropagation(); MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">▶ Treinar</button>
+          <button type="button" class="small btn-ai" title="Gerar Roadmap 4 Semanas com Quíron AI"
+            onclick="event.stopPropagation(); MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">🗺️</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderVisualTreeBlock(t, filteredIds) {
+    const { esc } = MaestriAPI;
+    const allEx = t.exercises || [];
+    const { layers, edges, accessories } = buildTreeLayers(allEx);
+    const hasFilter = filteredIds !== null;
+
+    // Se todos os nós da árvore foram filtrados fora, oculta a árvore
+    if (hasFilter && !allEx.some((e) => filteredIds.has(e.id))) return "";
+
+    const edgesAttr = esc(JSON.stringify(edges));
+    const treeId = t.tree_id;
+
+    return `
+      <div class="m-card m-st-card">
+        <div class="m-card-head">
+          <div>
+            <h3>🌳 ${esc(t.label || TREE_LABELS[treeId] || treeId)}</h3>
+            <div class="m-xs">Clique em qualquer nó para ver dicas técnicas, mudar status ou gerar Roadmap 4 semanas</div>
+          </div>
+          <div class="m-row" style="gap:6px">
+            <span class="m-badge ok">🏆 ${t.mastered || 0} / ${t.total || 0} dominados</span>
+            <span class="m-badge info">🔓 ${t.unlocked || 0} liberados</span>
+          </div>
+        </div>
+
+        ${layers.length ? `
+          <div class="m-st-scroll">
+            <div class="m-st-canvas" data-st-canvas="${esc(treeId)}" data-st-edges="${edgesAttr}">
+              <svg class="m-st-svg" aria-hidden="true"></svg>
+              ${layers.map((layer) => `
+                <div class="m-st-tier">
+                  <div class="m-st-tier-tag">Etapa ${layer.depth + 1}</div>
+                  <div class="m-st-tier-nodes">
+                    ${layer.nodes.map((e) => {
+                      const dimmed = hasFilter && !filteredIds.has(e.id);
+                      return `<div class="${dimmed ? "m-st-dimmed" : ""}">${renderVisualSkillNode(e, treeId)}</div>`;
+                    }).join("")}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        ${accessories.length ? `
+          <div class="m-st-accessories">
+            <div class="m-xs" style="font-weight:700;text-transform:uppercase;margin-bottom:8px;color:var(--muted)">
+              ⚡ Complementos &amp; Acessórios desta Árvore (${accessories.length})
+            </div>
+            <div class="m-st-acc-grid">
+              ${accessories.filter((e) => !hasFilter || filteredIds.has(e.id)).map((e) => renderVisualSkillNode(e, treeId)).join("")}
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function drawAllSkillTreeConnectors() {
+    const canvases = document.querySelectorAll(".m-st-canvas[data-st-canvas]");
+    canvases.forEach((canvas) => {
+      const svg = canvas.querySelector(".m-st-svg");
+      if (!svg) return;
+      let edges = [];
+      try { edges = JSON.parse(canvas.getAttribute("data-st-edges") || "[]"); } catch (_) { edges = []; }
+      const cRect = canvas.getBoundingClientRect();
+      const w = Math.max(canvas.scrollWidth, cRect.width);
+      const h = Math.max(canvas.scrollHeight, cRect.height);
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("height", String(h));
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+      const paths = [];
+      for (const ed of edges) {
+        const fromEl = canvas.querySelector(`[data-st-node="${CSS.escape(ed.from)}"]`);
+        const toEl = canvas.querySelector(`[data-st-node="${CSS.escape(ed.to)}"]`);
+        if (!fromEl || !toEl) continue;
+
+        const r1 = fromEl.getBoundingClientRect();
+        const r2 = toEl.getBoundingClientRect();
+        const x1 = (r1.left - cRect.left) + r1.width / 2;
+        const y1 = (r1.bottom - cRect.top);
+        const x2 = (r2.left - cRect.left) + r2.width / 2;
+        const y2 = (r2.top - cRect.top);
+
+        const dy = Math.max(24, Math.abs(y2 - y1) * 0.55);
+        const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${(y1 + dy).toFixed(1)}, ${x2.toFixed(1)} ${(y2 - dy).toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+
+        const fromMastered = fromEl.classList.contains("st-dominado");
+        const toLocked = toEl.classList.contains("st-bloqueado_meta_futura");
+        let stroke = "rgba(56, 189, 248, 0.55)";
+        let dash = "";
+        let width = "2.2";
+        if (fromMastered && !toLocked) {
+          stroke = "#22c55e";
+          width = "2.8";
+        } else if (toLocked) {
+          stroke = "rgba(148, 163, 184, 0.35)";
+          dash = 'stroke-dasharray="5 5"';
+          width = "1.8";
+        }
+
+        paths.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" ${dash} stroke-linecap="round" />`);
+        paths.push(`<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.5" fill="${stroke}" />`);
+        paths.push(`<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="4" fill="${stroke}" />`);
+      }
+      svg.innerHTML = paths.join("");
+    });
+  }
+
+  function openSkillNodeModal(exId) {
+    const { esc, fmt, openModal } = MaestriAPI;
+    let node = null;
+    for (const t of (st.skillTrees || [])) {
+      const found = (t.exercises || []).find((e) => e.id === exId);
+      if (found) { node = found; break; }
+    }
+    if (!node) node = st.exercises.find((e) => e.id === exId);
+    if (!node) return;
+
+    const status = node.status || "desbloqueado";
+    const best = node.best_set;
+    const unit = node.metric_type === "tempo_seg" ? "s" : " reps";
+    const prevEx = node.prev_exercise_id ? st.exercises.find((e) => e.id === node.prev_exercise_id) : null;
+    const nextEx = node.next_exercise_id ? st.exercises.find((e) => e.id === node.next_exercise_id) : null;
+
+    openModal({
+      title: `${node.name} (Nível ${node.level || 1})`,
+      html: `
+        <div class="m-stack">
+          <div class="m-row-between">
+            <div class="m-row" style="gap:6px">
+              <span class="m-lvl-pill l${node.level || 1}">Nv ${node.level || 1}</span>
+              <span class="m-badge info">${esc(node.metric_type === "tempo_seg" ? "Isometria (seg)" : "Repetições")}</span>
+              ${node.default_tempo ? `<span class="m-badge">Cadência ${esc(node.default_tempo)}</span>` : ""}
+            </div>
+            <select id="stNodeStatusSel" class="inline-select">
+              ${Object.entries(STATUS_META).map(([k, v]) =>
+                `<option value="${k}" ${status === k ? "selected" : ""}>${v.label}</option>`
+              ).join("")}
+            </select>
+          </div>
+
+          ${node.mastery_criteria ? `
+            <div class="m-card-tight">
+              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:#7dd3fc">🎯 Critério para Dominar (2 sessões consecutivas)</div>
+              <div style="font-size:0.95rem;font-weight:700;margin-top:3px">${esc(node.mastery_criteria)}</div>
+            </div>
+          ` : ""}
+
+          ${node.maestri_cues ? `
+            <div class="m-card-tight">
+              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:#86efac">✓ Dicas Técnicas</div>
+              <div style="font-size:0.86rem;margin-top:4px;line-height:1.45">${esc(node.maestri_cues)}</div>
+            </div>
+          ` : ""}
+
+          <div class="m-grid-2">
+            <div class="m-card-tight">
+              <div class="m-xs">Band &amp; Ancoragem</div>
+              <div style="font-weight:600;margin-top:2px">${esc(node.band_usage || "nenhum")} • ${esc(node.band_anchor || "nenhum")}</div>
+            </div>
+            <div class="m-card-tight">
+              <div class="m-xs">Melhor Registro (PR)</div>
+              <div style="font-weight:600;margin-top:2px">
+                ${best ? `${best.reps_or_sec ?? best.reps ?? 0}${unit} • Média E ${fmt.num(node.avg_e, 1)} / P ${fmt.num(node.avg_p, 1)}` : "Ainda sem registro"}
+              </div>
+            </div>
+          </div>
+
+          <div class="m-row-between m-xs" style="padding:4px 2px">
+            <span>⬅ Regressão: <strong>${prevEx ? esc(prevEx.name) : "Base da árvore"}</strong></span>
+            <span>Próximo: <strong>${nextEx ? esc(nextEx.name) : "Topo Elite 🏆"}</strong> ➡</span>
+          </div>
+
+          <div class="m-row" style="gap:8px;margin-top:4px">
+            <button type="button" class="primary" style="flex:1;justify-content:center" id="stNodeTrainBtn">▶ Treinar Agora</button>
+            <button type="button" class="btn-ai" style="flex:1;justify-content:center" id="stNodeRoadBtn">🗺️ Roadmap 4 Semanas (Quíron AI)</button>
+          </div>
+        </div>
+      `,
+      onMount(body, close) {
+        body.querySelector("#stNodeStatusSel").addEventListener("change", async (ev) => {
+          await changeExerciseStatus(node.id, ev.target.value);
+        });
+        body.querySelector("#stNodeTrainBtn").addEventListener("click", () => {
+          close();
+          trainExerciseNow(node.id);
+        });
+        body.querySelector("#stNodeRoadBtn").addEventListener("click", () => {
+          close();
+          runSkillRoadmap(node.id, node.name);
+        });
+      },
+    });
+  }
+
+  function setTreeViewMode(mode) {
+    st.treeViewMode = mode === "list" ? "list" : "visual";
+    render();
+  }
+
   function renderSkillTreesTab() {
     const { esc, fmt, renderAiResultHtml } = MaestriAPI;
     const trees = st.skillTrees || [];
     const activeTrees = st.activeTreeId === "all" ? trees : trees.filter((t) => t.tree_id === st.activeTreeId);
     const q = st.treeSearch.trim().toLowerCase();
+    const hasFilter = Boolean(q || st.treeStatusFilter);
+    const filteredIds = hasFilter ? new Set() : null;
+    if (hasFilter) {
+      for (const t of activeTrees) {
+        for (const e of (t.exercises || [])) {
+          if (st.treeStatusFilter && e.status !== st.treeStatusFilter) continue;
+          if (q && !String(e.name || "").toLowerCase().includes(q) && !String(e.id || "").toLowerCase().includes(q)) continue;
+          filteredIds.add(e.id);
+        }
+      }
+    }
 
     return `
-      <!-- Resumo das Árvores -->
+      <!-- Resumo & Seletor de Árvores -->
       <div class="m-card">
         <div class="m-card-head">
           <div>
             <h2>🌳 Árvores de Progressão Calistênica (${trees.length} Árvores)</h2>
-            <div class="m-muted">Mastery Gate automático: 2 sessões consecutivas atingindo o critério com E ≥ 8 desbloqueiam o próximo nível.</div>
+            <div class="m-muted">Desbloqueio automático: 2 sessões consecutivas atingindo o critério com E ≥ 8 liberam o próximo nó da árvore.</div>
           </div>
-          <button type="button" class="small ${st.activeTreeId === "all" ? "primary" : ""}" onclick="MaestriWorkouts.selectTree('all')">Ver Todas</button>
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="small ${st.treeViewMode === "visual" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('visual')">🌳 Árvore Visual</button>
+            <button type="button" class="small ${st.treeViewMode === "list" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('list')">📋 Lista</button>
+            <button type="button" class="small ${st.activeTreeId === "all" ? "primary" : ""}" onclick="MaestriWorkouts.selectTree('all')">Ver Todas</button>
+          </div>
         </div>
 
         <div class="m-tree-summary-grid">
@@ -801,7 +1136,7 @@
               <button type="button" class="m-tree-tab-card ${st.activeTreeId === t.tree_id ? "active" : ""}" onclick="MaestriWorkouts.selectTree('${esc(t.tree_id)}')">
                 <strong style="font-size:0.84rem;color:var(--text)">${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)}</strong>
                 <div class="m-row-between m-xs" style="width:100%">
-                  <span>★ ${t.mastered || 0}/${t.total || 0} dom.</span>
+                  <span>🏆 ${t.mastered || 0}/${t.total || 0} dom.</span>
                   <span>🔓 ${t.unlocked || 0} lib.</span>
                 </div>
                 <div class="m-progress slim" style="width:100%">
@@ -817,7 +1152,7 @@
             oninput="MaestriWorkouts.setTreeFilter('treeSearch', this.value)" />
           <select onchange="MaestriWorkouts.setTreeFilter('treeStatusFilter', this.value)">
             <option value="">Todos os Status</option>
-            <option value="dominado" ${st.treeStatusFilter === "dominado" ? "selected" : ""}>★ Dominados</option>
+            <option value="dominado" ${st.treeStatusFilter === "dominado" ? "selected" : ""}>🏆 Dominados</option>
             <option value="desbloqueado" ${st.treeStatusFilter === "desbloqueado" ? "selected" : ""}>🔓 Desbloqueados</option>
             <option value="em_progresso" ${st.treeStatusFilter === "em_progresso" ? "selected" : ""}>⚡ Em Progresso</option>
             <option value="bloqueado_meta_futura" ${st.treeStatusFilter === "bloqueado_meta_futura" ? "selected" : ""}>🔒 Metas Futuras (Nv 4–5)</option>
@@ -827,62 +1162,69 @@
 
       ${st.roadmapResult ? renderAiResultHtml(`Roadmap 4 Semanas — ${st.roadmapSkillName} (Quíron AI)`, st.roadmapResult) : ""}
 
-      <!-- Nós por Árvore -->
-      ${activeTrees.map((t) => {
-        const list = (t.exercises || []).filter((e) => {
-          if (st.treeStatusFilter && e.status !== st.treeStatusFilter) return false;
-          if (q && !String(e.name || "").toLowerCase().includes(q) && !String(e.id || "").toLowerCase().includes(q)) return false;
-          return true;
-        });
-        if (!list.length) return "";
-        return `
-          <div class="m-card">
-            <div class="m-card-head">
-              <h3>${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)} <span class="m-xs">(${list.length})</span></h3>
-              <span class="m-badge ok">★ ${t.mastered || 0} / ${t.total || 0} dominados</span>
-            </div>
-            <div class="m-tree-nodes">
-              ${list.map((e) => {
-                const status = e.status || "desbloqueado";
-                const sm = STATUS_META[status] || STATUS_META.desbloqueado;
-                const best = e.best_set;
-                const unit = e.metric_type === "tempo_seg" ? "s" : "r";
-                return `
-                  <div class="m-tree-node st-${esc(status)}">
-                    <div>
-                      <div class="m-row-between" style="margin-bottom:5px">
-                        <span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span>
-                        <select class="inline-select" style="font-size:0.71rem;padding:2px 6px" title="Alterar status manualmente"
-                          onchange="MaestriWorkouts.changeExerciseStatus('${esc(e.id)}', this.value)">
-                          ${Object.entries(STATUS_META).map(([k, v]) =>
-                            `<option value="${k}" ${status === k ? "selected" : ""}>${v.label}</option>`
-                          ).join("")}
-                        </select>
-                      </div>
-                      <div style="font-weight:700;font-size:0.88rem">${esc(e.name)}</div>
-                      <div class="m-xs" style="margin-top:3px">
-                        ${e.mastery_criteria ? `🎯 Gate: <strong>${esc(e.mastery_criteria)}</strong>` : ""}
-                        ${e.band_usage && e.band_usage !== "nenhum" ? ` • Band: ${esc(e.band_usage)}` : ""}
-                      </div>
-                      ${e.maestri_cues ? `<div class="m-xs" style="margin-top:3px;color:#cbd5e1">${esc(e.maestri_cues)}</div>` : ""}
-                      ${best ? `
-                        <div class="m-xs" style="margin-top:5px;color:#7dd3fc">
-                          PR: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>
-                          ${e.avg_e ? ` • Média E ${fmt.num(e.avg_e, 1)} / P ${fmt.num(e.avg_p, 1)}` : ""}
+      <!-- Legenda da Árvore -->
+      ${st.treeViewMode === "visual" ? `
+        <div class="m-row m-xs" style="gap:12px;padding:0 4px">
+          <span><strong style="color:#22c55e">━━</strong> Caminho Dominado</span>
+          <span><strong style="color:#38bdf8">━━</strong> Liberado / Em Progresso</span>
+          <span><strong style="color:#94a3b8">╌╌</strong> Meta Futura (Bloqueada)</span>
+        </div>
+      ` : ""}
+
+      <!-- Árvores Visuais ou Lista -->
+      ${st.treeViewMode === "visual"
+        ? activeTrees.map((t) => renderVisualTreeBlock(t, filteredIds)).join("")
+        : activeTrees.map((t) => {
+            const list = (t.exercises || []).filter((e) => !hasFilter || filteredIds.has(e.id));
+            if (!list.length) return "";
+            return `
+              <div class="m-card">
+                <div class="m-card-head">
+                  <h3>${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)} <span class="m-xs">(${list.length})</span></h3>
+                  <span class="m-badge ok">🏆 ${t.mastered || 0} / ${t.total || 0} dominados</span>
+                </div>
+                <div class="m-tree-nodes">
+                  ${list.map((e) => {
+                    const status = e.status || "desbloqueado";
+                    const best = e.best_set;
+                    const unit = e.metric_type === "tempo_seg" ? "s" : "r";
+                    return `
+                      <div class="m-tree-node st-${esc(status)}">
+                        <div>
+                          <div class="m-row-between" style="margin-bottom:5px">
+                            <span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span>
+                            <select class="inline-select" style="font-size:0.71rem;padding:2px 6px" title="Alterar status manualmente"
+                              onchange="MaestriWorkouts.changeExerciseStatus('${esc(e.id)}', this.value)">
+                              ${Object.entries(STATUS_META).map(([k, v]) =>
+                                `<option value="${k}" ${status === k ? "selected" : ""}>${v.label}</option>`
+                              ).join("")}
+                            </select>
+                          </div>
+                          <div style="font-weight:700;font-size:0.88rem">${esc(e.name)}</div>
+                          <div class="m-xs" style="margin-top:3px">
+                            ${e.mastery_criteria ? `🎯 Critério: <strong>${esc(e.mastery_criteria)}</strong>` : ""}
+                            ${e.band_usage && e.band_usage !== "nenhum" ? ` • Band: ${esc(e.band_usage)}` : ""}
+                          </div>
+                          ${e.maestri_cues ? `<div class="m-xs" style="margin-top:3px;color:#cbd5e1">${esc(e.maestri_cues)}</div>` : ""}
+                          ${best ? `
+                            <div class="m-xs" style="margin-top:5px;color:#7dd3fc">
+                              PR: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>
+                              ${e.avg_e ? ` • Média E ${fmt.num(e.avg_e, 1)} / P ${fmt.num(e.avg_p, 1)}` : ""}
+                            </div>
+                          ` : ""}
                         </div>
-                      ` : ""}
-                    </div>
-                    <div class="m-row" style="gap:5px;margin-top:4px">
-                      <button type="button" class="small primary" style="flex:1;justify-content:center" onclick="MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">▶ Treinar</button>
-                      <button type="button" class="small btn-ai" style="flex:1;justify-content:center" onclick="MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">🗺️ Roadmap 4s</button>
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            </div>
-          </div>
-        `;
-      }).join("")}
+                        <div class="m-row" style="gap:5px;margin-top:4px">
+                          <button type="button" class="small primary" style="flex:1;justify-content:center" onclick="MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">▶ Treinar</button>
+                          <button type="button" class="small btn-ai" style="flex:1;justify-content:center" onclick="MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">🗺️ Roadmap 4s</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            `;
+          }).join("")
+      }
     `;
   }
 
@@ -2095,6 +2437,11 @@
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "workouts") render();
   });
+  window.addEventListener("resize", () => {
+    if (MaestriAPI.state.activeTab === "workouts" && st.subtab === "trees" && st.treeViewMode === "visual") {
+      drawAllSkillTreeConnectors();
+    }
+  });
 
   window.MaestriWorkouts = {
     load,
@@ -2121,6 +2468,8 @@
     saveRunningSession,
     saveFootballSession,
     selectTree,
+    setTreeViewMode,
+    openSkillNodeModal,
     setTreeFilter,
     setCrudFilter,
     changeExerciseStatus,

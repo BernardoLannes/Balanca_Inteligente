@@ -561,7 +561,7 @@ def _offline_adapt_workout(
         reason = "Selecionado Full Body Express otimizado para tempo reduzido em pares antagonistas."
     else:
         tpl_id = "tpl_upper_maestri"
-        reason = "Selecionado Superiores Completo + Core (Maestri c/ Bands) equilibrando puxada, empurrada e pré-hab."
+        reason = "Selecionado Superiores Completo + Core (c/ Bands) equilibrando puxada, empurrada e pré-hab."
 
     tpl, items = _load_template_exercises(maestri_db, tpl_id, ex_map, avail_bands)
     if not tpl or not items:
@@ -586,7 +586,7 @@ def _offline_adapt_workout(
         reason += f" Volume compactado para caber em ~{est_dur} min mantendo qualidade E >= 8."
 
     return {
-        "name": tpl["name"] if tpl else "Treino Maestri Adaptado",
+        "name": tpl["name"] if tpl else "Treino Adaptado",
         "rationale": reason,
         "modality": (tpl["modality"] if tpl else "calistenia"),
         "estimated_duration_min": est_dur,
@@ -811,10 +811,10 @@ def _build_offline_debrief(sess: dict[str, Any], perfil: dict[str, Any]) -> dict
                 )
                 next_plan.append(f"Subir +1–2 reps ou aumentar tensão de band em {name} mantendo E >= 8.0.")
             else:
-                highlights.append(f"{name} na Zona Maestri (P={avg_p}, E={avg_e}).")
+                highlights.append(f"{name} na Zona Ótima (P={avg_p}, E={avg_e}).")
                 next_plan.append(f"Repetir {name} buscando +1 rep limpa na primeira série.")
         else:
-            alerts.append(f"{name}: execução abaixo do padrão Maestri (E={avg_e}). Priorize controle excêntrico.")
+            alerts.append(f"{name}: execução abaixo do padrão técnico (E={avg_e}). Priorize controle excêntrico.")
             next_plan.append(f"Refinar cadência em {name} para elevar E acima de 8.0.")
 
     if not sets:
@@ -844,7 +844,7 @@ def _build_offline_debrief(sess: dict[str, Any], perfil: dict[str, Any]) -> dict
         headline = "Sessão concluída com ponto de atenção técnica (P/E)"
         verdict = f"Houve {len(alerts)} alerta(s) de execução/sobrecarga. Priorize qualidade mecânica na próxima sessão."
     else:
-        headline = f"Sessão na Zona Maestri (E={avg_e_sess or '8.0+'} / P={avg_p_sess or '-'})"
+        headline = f"Sessão na Zona Ótima (E={avg_e_sess or '8.0+'} / P={avg_p_sess or '-'})"
         verdict = "Excelente controle técnico e estímulo consistente alinhado ao seu plano atual."
 
     return {
@@ -1396,7 +1396,7 @@ def _select_offline_substitutes(
                 delta_lbl = "mais_dificil"
             elif lvl > orig_level:
                 score += 25.0 - abs(lvl - orig_level) * 4.0
-                rat = "Progressão mais exigente no mesmo padrão mantendo foco Maestri."
+                rat = "Progressão mais exigente no mesmo padrão mantendo controle técnico."
                 delta_lbl = "mais_dificil"
             elif ex.get("band_usage") in ("resistencia", "ambos", "obrigatorio") and band_med:
                 score += 18.0

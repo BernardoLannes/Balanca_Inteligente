@@ -433,7 +433,7 @@ def _validate_import_payload(payload: Any) -> dict[str, list[dict[str, Any]]]:
         recognized[tbl] = rows
 
     if not recognized:
-        raise ValueError("Nenhuma tabela Maestri reconhecida encontrada no JSON de importação.")
+        raise ValueError("Nenhuma tabela reconhecida encontrada no JSON de importação.")
     return recognized
 
 
@@ -570,7 +570,7 @@ def export_maestri_csv(
         with maestri_db.connect() as conn:
             rows = [dict(r) for r in conn.execute("SELECT * FROM foods ORDER BY store ASC, name ASC").fetchall()]
         headers = list(TABLE_COLUMNS["foods"])
-        return "maestri_alimentos.csv", _dicts_to_csv(rows, headers)
+        return "quiron_alimentos.csv", _dicts_to_csv(rows, headers)
 
     if tbl == "shopping":
         rows = _compute_shopping_rows(maestri_db, days=days)
@@ -578,7 +578,7 @@ def export_maestri_csv(
             "food_id", "name", "store", "days", "ready_period_g", "yield_factor",
             "buy_qty", "buy_unit", "unit_price", "estimated_cost_brl", "stock_g", "stock_days_remaining",
         ]
-        return f"maestri_compras_{days}d.csv", _dicts_to_csv(rows, headers)
+        return f"quiron_compras_{days}d.csv", _dicts_to_csv(rows, headers)
 
     if tbl == "workouts":
         rows = _fetch_flattened_workouts(maestri_db)
@@ -587,7 +587,7 @@ def export_maestri_csv(
             "pace_min_km", "avg_rpe_p", "avg_exec_e", "weather_rescheduled", "reschedule_note",
             "exercise_id", "exercise_name", "set_number", "reps", "load_kg", "rpe_p", "exec_e", "notes",
         ]
-        return "maestri_treinos.csv", _dicts_to_csv(rows, headers)
+        return "quiron_treinos.csv", _dicts_to_csv(rows, headers)
 
     if tbl == "tea_jars":
         rows = _fetch_tea_jars_rows(maestri_db)
@@ -596,7 +596,7 @@ def export_maestri_csv(
             "bought_g", "consumed_g", "remaining_g", "remaining_pct", "price_per_kg",
             "dose_g", "base_dose_g", "estimated_cups_left",
         ]
-        return "maestri_estoque_chas.csv", _dicts_to_csv(rows, headers)
+        return "quiron_estoque_chas.csv", _dicts_to_csv(rows, headers)
 
     # chadex
     rows = _fetch_chadex_rows(maestri_db)
@@ -604,7 +604,7 @@ def export_maestri_csv(
         "blend_id", "name", "rarity", "is_boss", "status", "rating",
         "aroma", "flavor", "satiety", "mode", "times_drunk", "unlocked_at", "notes",
     ]
-    return "maestri_chadex.csv", _dicts_to_csv(rows, headers)
+    return "quiron_chadex.csv", _dicts_to_csv(rows, headers)
 
 
 # ---------- 3. Excel (.xlsx) Export via openpyxl ----------

@@ -28,7 +28,7 @@ from app.workouts import (
     update_template,
 )
 
-router = APIRouter(prefix="/api/maestri", tags=["Maestri Treinos"])
+router = APIRouter(prefix="/api/maestri", tags=["Treinos"])
 
 
 # ---------- Schemas: Equipment ----------

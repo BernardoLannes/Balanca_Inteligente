@@ -44,7 +44,7 @@ from app.workout_ai import (
     substituir_exercicio_em_tempo_real,
 )
 
-router = APIRouter(prefix="/api/maestri", tags=["Maestri Co-Piloto IA & Export"])
+router = APIRouter(prefix="/api/maestri", tags=["Quíron AI & Export"])
 
 
 # ---------- Schemas ----------
@@ -433,7 +433,7 @@ def api_export_json():
     data = export_maestri_json(get_base_db(), get_maestri_db())
     return JSONResponse(
         content=data,
-        headers={"Content-Disposition": 'attachment; filename="maestri_backup.json"'},
+        headers={"Content-Disposition": 'attachment; filename="quiron_backup.json"'},
     )
 
 
@@ -472,5 +472,5 @@ def api_export_xlsx():
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="ecossistema_maestri.xlsx"'},
+        headers={"Content-Disposition": 'attachment; filename="quiron_dados.xlsx"'},
     )

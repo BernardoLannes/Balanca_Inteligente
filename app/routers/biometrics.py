@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from app.biometrics import get_biometrics_summary, log_hydration, update_biometrics
 from app.routers import get_base_db, get_maestri_db
 
-router = APIRouter(prefix="/api/maestri", tags=["Maestri Biometria"])
+router = APIRouter(prefix="/api/maestri", tags=["Biometria"])
 
 
 class BiometricsUpdate(BaseModel):

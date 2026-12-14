@@ -984,7 +984,7 @@ async def _execute_ai_feature(
             "cached": False,
             "model_used": None,
             "error": (
-                "Chave GEMINI_API_KEY não configurada. O Ecossistema Maestri continua 100% funcional offline; "
+                "Chave GEMINI_API_KEY não configurada. O Quíron AI continua 100% funcional offline; "
                 "configure sua chave na aba Quíron AI para habilitar respostas generativas."
             ),
             "data": fallback_data or {},
@@ -1599,7 +1599,7 @@ async def analyze_workout_session(
     }
 
     system_prompt = (
-        "Você é treinador técnico de calistenia, corrida 5km e preparação física (método Maestri P/E). "
+        "Você é treinador técnico de calistenia, corrida 5km e preparação física (método P/E). "
         "P = RPE/esforço (1-10), E = qualidade técnica de execução (1-10). "
         "Progressão Real só ocorre quando reps/volume sobem com E >= 8.0. Se P >= 9 e E <= 6, priorize consolidação técnica."
     )
@@ -1877,7 +1877,7 @@ async def create_custom_boss_blend(
     fb_steeps = [int(jar_map[i]["steep_min"]) for i in fb_ings if i in jar_map] or [5]
 
     fallback = {
-        "name": f"Boss Maestri: {theme.strip().title()}" if theme.strip() else "Boss Maestri Alquimia Noturna",
+        "name": f"Boss Quíron: {theme.strip().title()}" if theme.strip() else "Boss Quíron Alquimia Noturna",
         "theme": theme or "Equilíbrio aromático",
         "base_id": fb_base["id"] if fb_base else "",
         "ingredient_ids": fb_ings,
@@ -2064,7 +2064,7 @@ async def generate_weekly_briefing(
     )
     user_prompt = json.dumps(
         {
-            "task": "Gerar Briefing Executivo Semanal Maestri com 1 a 3 ajustes práticos.",
+            "task": "Gerar Briefing Executivo Semanal com 1 a 3 ajustes práticos.",
             "context": {
                 "biometrics": bio,
                 "nutrition": nut,

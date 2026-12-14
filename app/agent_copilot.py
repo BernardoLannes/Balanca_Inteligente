@@ -984,7 +984,7 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
             "Respeite estritamente `available_equipment` e NUNCA invente IDs de exercícios."
         ),
         "nutricao": (
-            "FOCO ATUAL: NUTRICIONISTA MAESTRI (TACO/TBCA, AUTO-ESCALA E CUSTO-BENEFÍCIO). "
+            "FOCO ATUAL: NUTRIÇÃO (TACO/TBCA, AUTO-ESCALA E CUSTO-BENEFÍCIO). "
             "Cadastre novos alimentos com tabela TACO/TBCA realista (kcal, protein, carbs, fat, fiber e micros principais + preço médio BR), "
             "adicione/ajuste itens nas refeições, troque modos de dieta e ajuste a disponibilidade da salada."
         ),
@@ -994,7 +994,7 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
             "e registre xícaras tomadas."
         ),
         "executivo": (
-            "FOCO ATUAL: REVISÃO EXECUTIVA & METAS MAESTRI. "
+            "FOCO ATUAL: REVISÃO EXECUTIVA & METAS. "
             "Cruze peso normalizado 7d/EMA, dieta, treinos P/E e ajuste metas biométricas, prazo ou modo de dieta quando solicitado."
         ),
     }.get(

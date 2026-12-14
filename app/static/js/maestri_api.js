@@ -204,7 +204,7 @@
     protein_diff: "Diferença proteína",
     pros: "Por que funciona",
     how_to_prepare: "Preparo rápido",
-    tip: "Dica Maestri",
+    tip: "Dica Quíron AI",
     summary: "Resumo",
     executive_summary: "Resumo Executivo",
     weight_analysis: "Tendência de Peso",

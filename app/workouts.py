@@ -180,7 +180,7 @@ def classify_set_pe(rpe_p: float, exec_e: float) -> dict[str, str]:
     p = float(rpe_p)
     e = float(exec_e)
     if e >= 8.0 and 7.0 <= p <= 9.0:
-        return {"zone": "zona_maestri", "label": "Zona Maestri", "badge": "ok"}
+        return {"zone": "zona_maestri", "label": "Zona Ótima", "badge": "ok"}
     if e >= 9.0 and p <= 6.0:
         return {"zone": "pronto_evoluir", "label": "Pronto para Evoluir", "badge": "info"}
     if p >= 9.0 and e <= 6.0:

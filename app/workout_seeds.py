@@ -203,7 +203,7 @@ def _te(
 SEED_WORKOUT_TEMPLATES_V2: list[dict[str, Any]] = [
     {
         "id": "tpl_upper_maestri",
-        "name": "Superiores Completo + Core (Maestri c/ Bands)",
+        "name": "Superiores Completo + Core (c/ Bands)",
         "modality": "calistenia",
         "goal_tag": "hipertrofia",
         "estimated_duration_min": 60,

@@ -259,12 +259,12 @@
         <!-- Barra de Exportação & Importação -->
         <div class="m-card">
           <div class="m-card-head">
-            <h2>📦 Backup, Exportação &amp; Importação (Ecossistema Maestri)</h2>
+            <h2>📦 Backup, Exportação &amp; Importação (Quíron AI)</h2>
             <span class="m-xs">100% portável — JSON completo, Excel (.xlsx) com 7 abas e CSVs individuais</span>
           </div>
           <div class="m-row" style="gap:8px">
-            <a class="btn primary" href="/api/maestri/export/json" download="maestri_backup.json">⬇️ Baixar JSON</a>
-            <a class="btn btn-ok" href="/api/maestri/export/xlsx" download="maestri_ecossistema.xlsx">📊 Baixar Excel (.xlsx)</a>
+            <a class="btn primary" href="/api/maestri/export/json" download="quiron_backup.json">⬇️ Baixar JSON</a>
+            <a class="btn btn-ok" href="/api/maestri/export/xlsx" download="quiron_dados.xlsx">📊 Baixar Excel (.xlsx)</a>
             <select id="bioCsvSelect" class="inline-select" style="height:36px">
               <option value="foods">CSV: Alimentos</option>
               <option value="shopping">CSV: Compras (7d)</option>

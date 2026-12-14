@@ -192,7 +192,7 @@ SEED_WORKOUT_TEMPLATES: list[dict[str, Any]] = [
     },
     {
         "id": "full_body",
-        "name": "Full Body Maestri",
+        "name": "Full Body",
         "modality": "calistenia",
         "exercise_ids": ["barra_fixa", "flexao_tradicional", "afundo_reverso", "flexao_pike", "elevacao_perna"],
     },
@@ -836,7 +836,10 @@ class MaestriDB:
                 if used == 0:
                     conn.execute("DELETE FROM exercises WHERE id = ?", (legacy_ex,))
 
-            # Seed dos 8 Templates Maestri + template_exercises
+            # Seed dos 8 Templates + template_exercises
+            conn.execute(
+                "UPDATE workout_templates SET name = 'Superiores Completo + Core (c/ Bands)' WHERE id = 'tpl_upper_maestri' AND name LIKE '%Maestri%'"
+            )
             for tpl in SEED_WORKOUT_TEMPLATES_V2:
                 ex_ids = [te["exercise_id"] for te in tpl["exercises"]]
                 conn.execute(
