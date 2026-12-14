@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.export_service import (
+    export_maestri_csv,
+    export_maestri_json,
+    export_maestri_xlsx,
+    import_maestri_json,
+)
+from app.gemini_service import (
+    analyze_receipt_image,
+    analyze_workout_session,
+    apply_receipt_updates,
+    create_custom_boss_blend,
+    generate_weekly_briefing,
+    get_ai_config,
+    night_hunger_assistant,
+    optimize_micronutrients,
+    suggest_nutrition_swap,
+    suggest_rain_reschedule,
+    suggest_tea_blends_now,
+    update_ai_config,
+)
+from app.routers import get_base_db, get_maestri_db
+
+router = APIRouter(prefix="/api/maestri", tags=["Maestri Co-Piloto IA & Export"])
+
+
+# ---------- Schemas ----------
+
+
+class AIConfigUpdate(BaseModel):
+    api_key: str | None = None
+    model_fast: str | None = None
+    model_deep: str | None = None
+    caffeine_cutoff_hour: int | None = Field(default=None, ge=0, le=23)
+
+
+class ReceiptOCRPayload(BaseModel):
+    image_base64: str = Field(..., min_length=1)
+    mime_type: str = Field(default="image/jpeg", max_length=60)
+    model: str | None = None
+
+
+class ReceiptUpdateItem(BaseModel):
+    match_type: str = Field(..., pattern="^(food|tea_jar)$")
+    match_id: str = Field(..., min_length=1, max_length=80)
+    price: float | None = Field(default=None, ge=0.0, le=100000.0)
+    add_stock_g: float | None = Field(default=None, ge=0.0, le=100000.0)
+
+
+class ReceiptApplyPayload(BaseModel):
+    updates: list[ReceiptUpdateItem] = Field(default_factory=list)
+
+
+class NutritionSwapPayload(BaseModel):
+    food_id: str = Field(..., min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=300)
+
+
+class ForceRefreshPayload(BaseModel):
+    force_refresh: bool = False
+
+
+class NightHungerPayload(BaseModel):
+    context_note: str = Field(default="", max_length=400)
+
+
+class WorkoutCoachPayload(BaseModel):
+    session_id: int = Field(..., ge=1)
+    force_refresh: bool = False
+
+
+class RainReschedulePayload(BaseModel):
+    date: str | None = None
+    note: str = Field(default="", max_length=400)
+
+
+class TeaSuggestPayload(BaseModel):
+    goal: str = Field(default="", max_length=300)
+
+
+class TeaBossCreatePayload(BaseModel):
+    theme: str = Field(default="", max_length=300)
+    zero_caffeine: bool | None = None
+
+
+# ---------- Co-Piloto IA Routes ----------
+
+
+@router.get("/ai/config")
+def api_get_ai_config():
+    return get_ai_config(get_maestri_db())
+
+
+@router.get("/ai/status")
+def api_get_ai_status():
+    return get_ai_config(get_maestri_db())
+
+
+@router.put("/ai/config")
+def api_update_ai_config(payload: AIConfigUpdate):
+    try:
+        return update_ai_config(get_maestri_db(), payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/ai/receipt-ocr")
+async def api_receipt_ocr(payload: ReceiptOCRPayload):
+    try:
+        return await analyze_receipt_image(
+            get_base_db(),
+            get_maestri_db(),
+            image_base64=payload.image_base64,
+            mime_type=payload.mime_type,
+            model=payload.model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/ai/receipt-apply")
+def api_receipt_apply(payload: ReceiptApplyPayload):
+    return apply_receipt_updates(
+        get_maestri_db(),
+        [u.model_dump() for u in payload.updates],
+    )
+
+
+@router.post("/ai/nutrition-swap")
+async def api_nutrition_swap(payload: NutritionSwapPayload):
+    try:
+        return await suggest_nutrition_swap(
+            get_base_db(),
+            get_maestri_db(),
+            food_id=payload.food_id,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/micro-optimize")
+async def api_micro_optimize(
+    payload: ForceRefreshPayload | None = Body(default=None),
+):
+    p = payload or ForceRefreshPayload()
+    return await optimize_micronutrients(
+        get_base_db(),
+        get_maestri_db(),
+        force_refresh=p.force_refresh,
+    )
+
+
+@router.post("/ai/night-hunger")
+async def api_night_hunger(
+    payload: NightHungerPayload | None = Body(default=None),
+):
+    p = payload or NightHungerPayload()
+    return await night_hunger_assistant(
+        get_base_db(),
+        get_maestri_db(),
+        context_note=p.context_note,
+    )
+
+
+@router.post("/ai/workout-coach")
+async def api_workout_coach(payload: WorkoutCoachPayload):
+    try:
+        return await analyze_workout_session(
+            get_base_db(),
+            get_maestri_db(),
+            session_id=payload.session_id,
+            force_refresh=payload.force_refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/rain-reschedule")
+async def api_rain_reschedule(
+    payload: RainReschedulePayload | None = Body(default=None),
+):
+    p = payload or RainReschedulePayload()
+    return await suggest_rain_reschedule(
+        get_base_db(),
+        get_maestri_db(),
+        date_str=p.date,
+        note=p.note,
+    )
+
+
+@router.post("/ai/tea-suggest")
+async def api_tea_suggest(
+    payload: TeaSuggestPayload | None = Body(default=None),
+):
+    p = payload or TeaSuggestPayload()
+    return await suggest_tea_blends_now(
+        get_base_db(),
+        get_maestri_db(),
+        goal=p.goal,
+    )
+
+
+@router.post("/ai/tea-boss-create")
+async def api_tea_boss_create(
+    payload: TeaBossCreatePayload | None = Body(default=None),
+):
+    p = payload or TeaBossCreatePayload()
+    return await create_custom_boss_blend(
+        get_base_db(),
+        get_maestri_db(),
+        theme=p.theme,
+        zero_caffeine=p.zero_caffeine,
+    )
+
+
+@router.post("/ai/weekly-briefing")
+async def api_weekly_briefing(
+    payload: ForceRefreshPayload | None = Body(default=None),
+):
+    p = payload or ForceRefreshPayload()
+    return await generate_weekly_briefing(
+        get_base_db(),
+        get_maestri_db(),
+        force_refresh=p.force_refresh,
+    )
+
+
+# ---------- Export & Import Routes ----------
+
+
+@router.get("/export/json")
+def api_export_json():
+    data = export_maestri_json(get_base_db(), get_maestri_db())
+    return JSONResponse(
+        content=data,
+        headers={"Content-Disposition": 'attachment; filename="maestri_backup.json"'},
+    )
+
+
+@router.post("/import/json")
+def api_import_json(payload: dict[str, Any]):
+    try:
+        return import_maestri_json(get_maestri_db(), payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/export/csv")
+def api_export_csv(
+    table: str = Query(default="foods"),
+    days: int = Query(default=7, ge=1, le=90),
+):
+    try:
+        filename, csv_content = export_maestri_csv(
+            get_base_db(),
+            get_maestri_db(),
+            table=table,
+            days=days,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return StreamingResponse(
+        iter([csv_content]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export/xlsx")
+def api_export_xlsx():
+    xlsx_bytes = export_maestri_xlsx(get_base_db(), get_maestri_db())
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="ecossistema_maestri.xlsx"'},
+    )

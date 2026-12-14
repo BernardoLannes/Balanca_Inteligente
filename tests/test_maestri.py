@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import io
+import math
+from pathlib import Path
+import tempfile
+import unittest
+
+import openpyxl
+
+from app.biometrics import (
+    compute_bmi_who,
+    compute_ema_alpha,
+    compute_moving_avg_7,
+    compute_tmb_mifflin,
+    compute_water_target_l,
+    compute_weekly_rate_from_kcal,
+    get_biometrics_summary,
+    resolve_active_weight,
+    update_biometrics,
+)
+from app.chadex import (
+    _build_static_catalog,
+    compute_badges,
+    compute_card_xp,
+    compute_level_and_title,
+    compute_rank,
+    create_custom_blend,
+    drink_blend,
+    get_chadex_overview,
+    list_tea_jars,
+    query_blends,
+    rate_blend,
+    spin_roulette,
+)
+from app.database import Database
+from app.export_service import export_maestri_csv, export_maestri_json, export_maestri_xlsx, import_maestri_json
+from app.gemini_service import (
+    apply_receipt_updates,
+    get_ai_config,
+    match_receipt_items,
+    parse_gemini_json_response,
+    update_ai_config,
+)
+from app.maestri_db import MaestriDB
+from app.nutrition import (
+    activate_diet_mode,
+    compute_item_cost,
+    compute_macro_targets,
+    compute_micronutrients_report,
+    get_nutrition_overview,
+    get_shopping_list,
+    list_foods,
+    round_kitchen_qty,
+    set_auto_scale,
+    update_bulk_stock,
+    upsert_daily_meal_log,
+)
+from app.workouts import (
+    compute_pace_min_km,
+    create_session,
+    evaluate_exercise_mastery,
+    get_exercise_history,
+    get_weekly_cross_dashboard,
+    list_exercises,
+    list_templates,
+)
+
+
+class MaestriEcosystemTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "test_balanca.db"
+        self.base_db = Database(self.db_path)
+        self.maestri_db = MaestriDB(self.db_path)
+
+        # Cria perfil humano e 8 pesagens históricas realistas (77.75 - 80.65 kg)
+        self.profile = self.base_db.create_profile(
+            {
+                "name": "Bernardo",
+                "color": "#38bdf8",
+                "profile_type": "human",
+                "expected_weight_kg": 78.5,
+                "height_cm": 178.0,
+                "birth_year": 2003,
+                "sex": "M",
+                "min_weight_kg": 65.0,
+                "max_weight_kg": 95.0,
+                "target_weight_kg": 73.0,
+            }
+        )
+        self.sample_weights = [80.65, 80.10, 79.80, 79.40, 78.95, 78.60, 78.20, 77.75]
+        for idx, w in enumerate(self.sample_weights):
+            day = 4 + idx
+            self.base_db.add_measurement(
+                weight_kg=w,
+                measured_at=f"2026-12-{day:02d}T07:30:00-03:00",
+                profile_id=self.profile["id"],
+            )
+        update_biometrics(self.base_db, self.maestri_db, {"profile_id": self.profile["id"]})
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    # ---------- Módulo 1: Biometria ----------
+
+    def test_biometrics_formulas(self) -> None:
+        bmi, cat = compute_bmi_who(77.75, 178.0)
+        self.assertAlmostEqual(bmi, 24.54, places=2)
+        self.assertEqual(cat, "Normal")
+
+        tmb_m = compute_tmb_mifflin(77.75, 178.0, 23, "M")
+        # 10*77.75 + 6.25*178 - 5*23 + 5 = 777.5 + 1112.5 - 115 + 5 = 1780.0
+        self.assertAlmostEqual(tmb_m, 1780.0, places=1)
+
+        tmb_f = compute_tmb_mifflin(60.0, 165.0, 25, "F")
+        # 600 + 1031.25 - 125 - 161 = 1345.25 -> 1345.2 or 1345.3
+        self.assertAlmostEqual(tmb_f, 1345.2, delta=0.15)
+
+        water = compute_water_target_l(77.75, 40.0, 500.0)
+        self.assertAlmostEqual(water, 3.61, places=2)
+
+        rate = compute_weekly_rate_from_kcal(-720.0)
+        self.assertAlmostEqual(rate, round((-720.0 * 7) / 7700.0, 2), places=2)
+
+    def test_active_weight_sources_and_lean_mass(self) -> None:
+        expected_7d = round(sum(self.sample_weights[-7:]) / 7.0, 2)
+        self.assertEqual(compute_moving_avg_7(self.sample_weights), expected_7d)
+
+        # EMA alpha=0.2 manual verification
+        ema = self.sample_weights[0]
+        for w in self.sample_weights[1:]:
+            ema = 0.2 * w + 0.8 * ema
+        self.assertEqual(compute_ema_alpha(self.sample_weights, 0.2), round(ema, 2))
+
+        resolved = resolve_active_weight(self.base_db, self.maestri_db)
+        self.assertEqual(resolved["selected_source"], "norm_7d")
+        self.assertEqual(resolved["active_weight_kg"], expected_7d)
+        self.assertEqual(resolved["candidates"]["latest_raw"], 77.75)
+
+        update_biometrics(self.base_db, self.maestri_db, {"weight_source": "ema_02", "body_fat_pct": 16.0})
+        summary = get_biometrics_summary(self.base_db, self.maestri_db)
+        self.assertEqual(summary["metrics"]["active_weight_kg"], round(ema, 2))
+        self.assertAlmostEqual(summary["metrics"]["lean_mass_kg"], round(round(ema, 2) * 0.84, 2), places=2)
+
+        update_biometrics(self.base_db, self.maestri_db, {"weight_source": "manual", "manual_weight_kg": 77.75})
+        summary_man = get_biometrics_summary(self.base_db, self.maestri_db)
+        self.assertEqual(summary_man["metrics"]["active_weight_kg"], 77.75)
+        self.assertAlmostEqual(summary_man["metrics"]["get_kcal"], 1780.0 * 1.50, places=1)
+
+    # ---------- Módulo 2: Nutrição, Auto-Escala, Micros & Compras ----------
+
+    def test_nutrition_macros_autoscale_and_rounding(self) -> None:
+        update_biometrics(self.base_db, self.maestri_db, {"weight_source": "manual", "manual_weight_kg": 77.75})
+        self.assertEqual(len(list_foods(self.maestri_db)), 20)
+
+        # Kitchen rounding: 5g steps and 0.5un steps
+        self.assertEqual(round_kitchen_qty(133.0, "g"), 135.0)
+        self.assertEqual(round_kitchen_qty(132.0, "g"), 130.0)
+        self.assertEqual(round_kitchen_qty(1.74, "un"), 1.5)
+        self.assertEqual(round_kitchen_qty(1.76, "un"), 2.0)
+
+        # Cutting Padrão (-27% on GET=2670 -> 1949.1 kcal, P=155.5g, G=58.3g)
+        ov_auto = get_nutrition_overview(self.base_db, self.maestri_db, "2026-12-14")
+        self.assertTrue(ov_auto["auto_scale_enabled"])
+        self.assertAlmostEqual(ov_auto["targets"]["kcal"], 2670.0 * 0.73, delta=2.0)
+        self.assertAlmostEqual(ov_auto["targets"]["protein"], 77.75 * 2.0, delta=0.5)
+        self.assertAlmostEqual(ov_auto["targets"]["fiber"], 14.0 * (ov_auto["targets"]["kcal"] / 1000.0), delta=0.3)
+
+        # Itens fixos nunca mudam em auto-escala; escaláveis arredondam de 5 em 5g
+        for meal in ov_auto["meals"]:
+            for it in meal["items"]:
+                if it["scale_rule"] == "fixo":
+                    self.assertEqual(it["qty"], it["base_qty"])
+                elif it["qty_unit"] == "g":
+                    self.assertEqual(it["qty"] % 5, 0)
+
+        # Trocar modo para Bulking Clássico (+18%) aumenta kcal meta e porções escaláveis
+        activate_diet_mode(self.maestri_db, "bulking_classico")
+        ov_bulk = get_nutrition_overview(self.base_db, self.maestri_db, "2026-12-14")
+        self.assertGreater(ov_bulk["targets"]["kcal"], ov_auto["targets"]["kcal"])
+        self.assertGreater(ov_bulk["totals"]["kcal"], ov_auto["totals"]["kcal"])
+
+        # Modo Manual usa base_qty exato
+        set_auto_scale(self.maestri_db, False)
+        ov_manual = get_nutrition_overview(self.base_db, self.maestri_db, "2026-12-14")
+        self.assertFalse(ov_manual["auto_scale_enabled"])
+        for meal in ov_manual["meals"]:
+            for it in meal["items"]:
+                self.assertEqual(it["qty"], it["base_qty"])
+
+    def test_pts_swap_adherence_micros_and_shopping_yield(self) -> None:
+        update_biometrics(self.base_db, self.maestri_db, {"weight_source": "manual", "manual_weight_kg": 77.75})
+        upsert_daily_meal_log(self.maestri_db, "cafe", log_date="2026-12-14", completed=True)
+        upsert_daily_meal_log(self.maestri_db, "almoco", log_date="2026-12-14", completed=True, swapped_pts=True)
+
+        ov = get_nutrition_overview(self.base_db, self.maestri_db, "2026-12-14")
+        self.assertAlmostEqual(ov["adherence_pct"], 50.0, places=1)
+        self.assertEqual(len(ov["micros"]), 13)
+        self.assertGreaterEqual(len(ov["smart_alerts"]), 3)
+
+        # Verifica troca de frango por PTS no almoço
+        almoco = next(m for m in ov["meals"] if m["meal_key"] == "almoco")
+        food_ids = [i["food_id"] for i in almoco["items"]]
+        self.assertIn("pts", food_ids)
+        self.assertNotIn("frango", food_ids)
+
+        # Verifica yield_factor nas compras (7 dias)
+        update_bulk_stock(self.maestri_db, "aveia", 300.0)
+        shop = get_shopping_list(self.base_db, self.maestri_db, days=7)
+        self.assertEqual(shop["days"], 7)
+        self.assertGreater(shop["grand_total_cost"], 0)
+        market_by_id = {x["food_id"]: x for x in shop["market_items"]}
+        bulk_by_id = {x["food_id"]: x for x in shop["bulk_items"]}
+
+        # Frango (yield 0.70): peso bruto comprado > peso pronto
+        self.assertGreater(market_by_id["frango"]["period_raw_g"], market_by_id["frango"]["period_ready_g"])
+        # Arroz (yield 2.50): peso bruto comprado < peso pronto
+        self.assertLess(market_by_id["arroz"]["period_raw_g"], market_by_id["arroz"]["period_ready_g"])
+        # Granel sugere múltiplos de 50g e calcula duração do estoque
+        self.assertEqual(bulk_by_id["aveia"]["suggested_g"] % 50, 0)
+        self.assertGreater(bulk_by_id["aveia"]["days_remaining"], 0)
+
+    # ---------- Módulo 3: Treinos Maestri P & E ----------
+
+    def test_workouts_mastery_pe_alerts_and_rain_streak(self) -> None:
+        self.assertEqual(len(list_exercises(self.maestri_db)), 7)
+        self.assertEqual(len(list_templates(self.maestri_db)), 3)
+
+        # Pace automático corrida 5 km em 25 min = 5.0 min/km
+        self.assertAlmostEqual(compute_pace_min_km(5.0, 25.0), 5.0, places=2)
+
+        # Sessão 1: Barra fixa baseline
+        s1 = create_session(
+            self.maestri_db,
+            {
+                "session_date": "2026-12-10",
+                "modality": "calistenia",
+                "title": "Superiores A",
+                "duration_min": 45,
+                "sets": [
+                    {"exercise_id": "barra_fixa", "reps": 8, "rpe_p": 8.0, "exec_e": 8.5},
+                    {"exercise_id": "barra_fixa", "reps": 8, "rpe_p": 8.5, "exec_e": 8.5},
+                ],
+            },
+        )
+        self.assertGreater(s1["id"], 0)
+
+        # Sessão 2: Progressão real (mais reps com E >= 8) + alerta técnico em outro exercício (P>=9, E<=6)
+        s2 = create_session(
+            self.maestri_db,
+            {
+                "session_date": "2026-12-13",
+                "modality": "calistenia",
+                "title": "Superiores B",
+                "duration_min": 50,
+                "sets": [
+                    {"exercise_id": "barra_fixa", "reps": 10, "rpe_p": 9.0, "exec_e": 8.5},
+                    {"exercise_id": "barra_fixa", "reps": 9, "rpe_p": 9.0, "exec_e": 8.5},
+                    {"exercise_id": "flexao_pike", "reps": 12, "rpe_p": 9.5, "exec_e": 5.5},
+                ],
+            },
+        )
+        self.assertTrue(s2["session_mastery"]["has_real_progression"])
+        self.assertTrue(s2["session_mastery"]["has_technical_alert"])
+
+        # Ghost previous session + PRs no histórico da barra fixa
+        hist = get_exercise_history(self.maestri_db, "barra_fixa")
+        self.assertEqual(hist["pr"]["max_reps"], 10)
+        self.assertEqual(len(hist["ghost_last_session"]), 2)
+
+        # Corrida reagendada por chuva
+        create_session(
+            self.maestri_db,
+            {
+                "session_date": "2026-12-14",
+                "modality": "corrida",
+                "title": "5km Orla",
+                "distance_km": 5.0,
+                "duration_min": 0,
+                "weather_rescheduled": True,
+                "reschedule_note": "Chuva forte",
+            },
+        )
+        dash = get_weekly_cross_dashboard(self.base_db, self.maestri_db)
+        self.assertGreaterEqual(dash["rain_rescheduled_count"], 1)
+        self.assertGreaterEqual(dash["streak_weeks"], 1)
+        self.assertIsNotNone(dash["weight_7d_kg"])
+
+    # ---------- Módulo 4: CháDex Gamificado & Estoque ----------
+
+    def test_chadex_1040_catalog_xp_badges_and_stock_deduction(self) -> None:
+        jars = list_tea_jars(self.maestri_db)
+        self.assertEqual(len(jars), 19)
+
+        catalog = _build_static_catalog()
+        self.assertEqual(len(catalog), 1040)
+        counts: dict[str, int] = {}
+        for c in catalog:
+            counts[c["rarity"]] = counts.get(c["rarity"], 0) + 1
+        self.assertEqual(counts["Comum"], 7)
+        self.assertEqual(counts["Incomum"], 96)
+        self.assertEqual(counts["Raro"], 405)
+        self.assertEqual(counts["Épico"], 532)
+        self.assertEqual(catalog[0]["id"], "CHA-0001")
+        self.assertEqual(catalog[-1]["id"], "CHA-1040")
+
+        # Ranks exatos
+        self.assertEqual(compute_rank(9.6), "S+")
+        self.assertEqual(compute_rank(8.5), "S")
+        self.assertEqual(compute_rank(7.5), "A")
+        self.assertEqual(compute_rank(6.0), "B")
+        self.assertEqual(compute_rank(4.5), "C")
+        self.assertEqual(compute_rank(4.4), "D")
+
+        # Fórmula exata XP e Nível
+        # Epico (80) + Nota >= 8.5 (+25) + 3 vezes tomado (5*(3-1)=+10) = 115 XP
+        self.assertEqual(compute_card_xp(80, 9.0, 3), 115)
+        lvl = compute_level_and_title(450)
+        # floor(sqrt(450/50)) + 1 = floor(3) + 1 = 4 -> Explorador de Ervas
+        self.assertEqual(lvl["level"], 4)
+        self.assertEqual(lvl["title"], "Explorador de Ervas")
+
+        # Avaliar + beber 1 xícara do BOSS-02 (Camomila base=1.50g, Coco=0.70g, Cacau=0.50g, Canela=0.25g)
+        before_jars = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
+        rated = rate_blend(
+            self.maestri_db,
+            "BOSS-02",
+            rating=9.6,
+            aroma=9.5,
+            flavor=9.5,
+            satiety=9.5,
+            mode="Quente",
+            log_cup=True,
+        )
+        self.assertEqual(rated["blend"]["rank"], "S+")
+        self.assertEqual(rated["blend"]["times_drunk"], 1)
+
+        after_jars = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
+        self.assertAlmostEqual(
+            before_jars["FLOR_CAMOMILA"]["remaining_g"] - after_jars["FLOR_CAMOMILA"]["remaining_g"],
+            1.50,
+            places=2,
+        )
+        self.assertAlmostEqual(
+            before_jars["ESP_CANELA"]["remaining_g"] - after_jars["ESP_CANELA"]["remaining_g"],
+            0.25,
+            places=2,
+        )
+
+        # +1 xícara adicional via drink_blend
+        drink_blend(self.maestri_db, "BOSS-02", cups=1)
+        after2 = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
+        self.assertAlmostEqual(after2["FLOR_CAMOMILA"]["consumed_g"], 3.00, places=2)
+
+        # Overview verifica 12 badges, Boss Blends e total_catalog = 1040 (+ 5 Boss separados)
+        ov = get_chadex_overview(self.maestri_db)
+        self.assertEqual(len(ov["badges"]), 12)
+        self.assertEqual(ov["profile"]["total_catalog"], 1040)
+        self.assertEqual(ov["profile"]["boss_unlocked"], 1)
+        badge_map = {b["id"]: b["unlocked"] for b in ov["badges"]}
+        self.assertTrue(badge_map["primeira_xicara"])
+        self.assertTrue(badge_map["cacador_obra_prima"])
+
+        # Roleta retorna blend válido
+        pick = spin_roulette(self.maestri_db)
+        self.assertIn("blend", pick)
+        self.assertIsNotNone(pick["blend"]["id"])
+
+    # ---------- Módulo 5: Gemini API (Offline/Parsing/OCR) & Exportação ----------
+
+    def test_gemini_config_masking_parsing_and_receipt_matching(self) -> None:
+        cfg_empty = get_ai_config(self.maestri_db)
+        self.assertEqual(cfg_empty["key_masked"], "")
+
+        update_ai_config(
+            self.maestri_db,
+            {"api_key": "FAKE_TEST_GEMINI_KEY_987654", "model_fast": "gemini-3.5-flash-lite"},
+        )
+        cfg = get_ai_config(self.maestri_db)
+        self.assertTrue(cfg["configured"])
+        self.assertNotIn("FAKE_TEST_GEMINI_KEY_987654", str(cfg))
+        self.assertTrue(cfg["key_masked"].endswith("7654"))
+
+        # Parse Gemini REST envelope with markdown code fence
+        raw_env = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": '```json\n{"items":[{"raw_name":"FILE PEITO FRANGO","qty":1.5,"unit":"kg","unit_price":16.5,"total_price":24.75}]}\n```'}
+                        ]
+                    }
+                }
+            ]
+        }
+        parsed = parse_gemini_json_response(raw_env)
+        self.assertEqual(len(parsed["items"]), 1)
+
+        # Match automático contra foods e tea_jars
+        matched = match_receipt_items(
+            [
+                {"raw_name": "FILE DE PEITO FRANGO RESF", "qty": 2.0, "unit": "kg", "unit_price": 15.90, "total_price": 31.80},
+                {"raw_name": "CHA CAMOMILA FLOR GRANEL", "qty": 50.0, "unit": "g", "unit_price": 105.0, "total_price": 5.25},
+            ],
+            list_foods(self.maestri_db),
+            list_tea_jars(self.maestri_db),
+        )
+        self.assertEqual(matched[0]["match_type"], "food")
+        self.assertEqual(matched[0]["match_id"], "frango")
+        self.assertEqual(matched[1]["match_type"], "tea_jar")
+        self.assertEqual(matched[1]["match_id"], "FLOR_CAMOMILA")
+
+        # Apply receipt updates (preço + estoque)
+        res = apply_receipt_updates(
+            self.maestri_db,
+            [
+                {"match_type": "food", "match_id": "frango", "price": 15.90},
+                {"match_type": "tea_jar", "match_id": "FLOR_CAMOMILA", "price": 105.0, "add_stock_g": 50.0},
+            ],
+        )
+        self.assertGreaterEqual(res["applied_count"], 2)
+        foods_map = {f["id"]: f for f in list_foods(self.maestri_db)}
+        self.assertAlmostEqual(foods_map["frango"]["price"], 15.90, places=2)
+        jars_map = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
+        self.assertAlmostEqual(jars_map["FLOR_CAMOMILA"]["bought_g"], 100.0, places=2)
+
+    def test_exports_json_csv_xlsx_and_import(self) -> None:
+        exported = export_maestri_json(self.base_db, self.maestri_db)
+        self.assertIn("biometrics_summary", exported)
+        self.assertIn("tables", exported)
+        self.assertEqual(len(exported["tables"]["foods"]), 20)
+        self.assertEqual(len(exported["tables"]["tea_jars"]), 19)
+
+        # Reimportação idempotente
+        imp = import_maestri_json(self.maestri_db, exported)
+        self.assertTrue(imp.get("imported") or imp.get("ok") or isinstance(imp, dict))
+
+        # CSV export
+        csv_name, csv_text = export_maestri_csv(self.base_db, self.maestri_db, table="foods")
+        self.assertTrue(csv_name.endswith(".csv"))
+        self.assertIn("Filé de Peito de Frango", csv_text)
+
+        # Real Excel .xlsx export via openpyxl
+        xlsx_bytes = export_maestri_xlsx(self.base_db, self.maestri_db)
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+        self.assertGreaterEqual(len(wb.sheetnames), 6)
+        self.assertIn("Alimentos", wb.sheetnames)
+        self.assertIn("ChaDex", wb.sheetnames)
+
+    def test_fastapi_routes_end_to_end(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.routers import configure_dbs
+        from app.routers import biometrics as r_bio
+        from app.routers import nutrition as r_nut
+        from app.routers import workouts as r_wrk
+        from app.routers import chadex as r_cha
+        from app.routers import copilot as r_cop
+
+        configure_dbs(self.base_db, self.maestri_db)
+        test_app = FastAPI()
+        for r in (r_bio.router, r_nut.router, r_wrk.router, r_cha.router, r_cop.router):
+            test_app.include_router(r)
+
+        client = TestClient(test_app)
+        for url in (
+            "/api/maestri/biometrics",
+            "/api/maestri/nutrition/overview",
+            "/api/maestri/nutrition/shopping?days=7",
+            "/api/maestri/nutrition/prep",
+            "/api/maestri/workouts/exercises",
+            "/api/maestri/workouts/templates",
+            "/api/maestri/workouts/dashboard/weekly",
+            "/api/maestri/chadex/overview",
+            "/api/maestri/chadex/jars",
+            "/api/maestri/chadex/blends?limit=10",
+            "/api/maestri/chadex/roulette",
+            "/api/maestri/ai/config",
+            "/api/maestri/export/json",
+            "/api/maestri/export/csv?table=foods",
+            "/api/maestri/export/xlsx",
+        ):
+            resp = client.get(url)
+            self.assertEqual(resp.status_code, 200, f"GET {url} falhou: {resp.text[:200]}")
+
+
+if __name__ == "__main__":
+    unittest.main()

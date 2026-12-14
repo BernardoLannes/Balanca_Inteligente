@@ -23,12 +23,19 @@ from pydantic import BaseModel, Field
 
 from app.auth import AuthManager, COOKIE_NAME
 from app.database import Database
+from app.maestri_db import MaestriDB
 from app.protocol import (
     BlueZManufacturerTracker,
     DecodedPacket,
     WeighInDeduplicator,
     decode_chipsea_c0,
 )
+from app.routers import configure_dbs
+from app.routers import biometrics as biometrics_router
+from app.routers import chadex as chadex_router
+from app.routers import copilot as copilot_router
+from app.routers import nutrition as nutrition_router
+from app.routers import workouts as workouts_router
 from app.sound import ensure_chime_files, play_weigh_in_chime
 
 logging.basicConfig(
@@ -43,6 +50,8 @@ BLE_ENABLED = os.getenv("BLE_ENABLED", "true").lower() not in ("0", "false", "no
 STATIC_DIR = Path(__file__).parent / "static"
 
 db = Database(DB_PATH)
+maestri_db = MaestriDB(DB_PATH)
+configure_dbs(db, maestri_db)
 auth = AuthManager(
     data_dir=DATA_DIR,
     session_days=int(os.getenv("AUTH_SESSION_DAYS", "90")),
@@ -329,7 +338,7 @@ async def lifespan(_app: FastAPI):
         await service.stop()
 
 
-app = FastAPI(title="Balança Inteligente", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="Balança Inteligente • Ecossistema Maestri", version="2.0.0", lifespan=lifespan)
 
 
 def _client_ip(request: Request) -> str:
@@ -361,6 +370,13 @@ async def auth_middleware(request: Request, call_next):
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Routers dos 5 módulos do Ecossistema Maestri
+app.include_router(biometrics_router.router)
+app.include_router(nutrition_router.router)
+app.include_router(workouts_router.router)
+app.include_router(chadex_router.router)
+app.include_router(copilot_router.router)
 
 
 # ---------- Pydantic Schemas ----------
@@ -871,6 +887,7 @@ async def restore_backup(filename: str) -> dict[str, Any]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     service.refresh_settings()
+    maestri_db._init_schema()
     return res
 
 

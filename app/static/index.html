@@ -7,11 +7,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Balança" />
-  <title>Balança Inteligente • CasaOS</title>
+  <title>Balança Inteligente • Ecossistema Maestri</title>
   <link rel="icon" type="image/png" href="/static/favicon.png" />
   <link rel="apple-touch-icon" href="/static/icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/css/maestri.css" />
   <style>
     :root {
       --bg: #0b1120;
@@ -291,8 +292,8 @@
       <div class="brand">
         <div class="brand-icon"><img src="/static/icon.png" alt="Balança Inteligente" /></div>
         <div>
-          <h1>Balança Inteligente</h1>
-          <p>Yoda1 BLE • Auto-ID Probabilístico, Normalização &amp; Modo Pet</p>
+          <h1>Balança Inteligente • Maestri</h1>
+          <p>Yoda1 BLE • Biometria, Nutrição Auto-Escala, Treinos P/E, CháDex &amp; Co-Piloto IA</p>
         </div>
       </div>
 
@@ -311,6 +312,16 @@
       </div>
     </header>
 
+    <nav class="maestri-top-nav" aria-label="Navegação Maestri">
+      <button type="button" class="maestri-tab-btn active" data-tab="scale"><span class="tab-ico">⚖️</span> Balança</button>
+      <button type="button" class="maestri-tab-btn" data-tab="biometrics"><span class="tab-ico">🧬</span> Biometria</button>
+      <button type="button" class="maestri-tab-btn" data-tab="nutrition"><span class="tab-ico">🥗</span> Nutrição</button>
+      <button type="button" class="maestri-tab-btn" data-tab="workouts"><span class="tab-ico">🏋️</span> Treinos</button>
+      <button type="button" class="maestri-tab-btn" data-tab="chadex"><span class="tab-ico">🍵</span> CháDex</button>
+      <button type="button" class="maestri-tab-btn" data-tab="copilot"><span class="tab-ico">✨</span> Co-Piloto IA <span class="tab-dot offline" data-ai-status-dot></span></button>
+    </nav>
+
+    <section id="view-scale" class="maestri-view active">
     <div class="alert-stack" id="petAlertsBox" style="display:none"></div>
 
     <div class="live-banner" id="liveBanner">
@@ -453,7 +464,23 @@
         </div>
       </div>
     </div>
+    </section>
+
+    <section id="view-biometrics" class="maestri-view" style="display:none"></section>
+    <section id="view-nutrition" class="maestri-view" style="display:none"></section>
+    <section id="view-workouts" class="maestri-view" style="display:none"></section>
+    <section id="view-chadex" class="maestri-view" style="display:none"></section>
+    <section id="view-copilot" class="maestri-view" style="display:none"></section>
   </div>
+
+  <nav class="maestri-bottom-nav" aria-label="Navegação Mobile Maestri">
+    <button type="button" class="maestri-bnav-btn active" data-tab="scale"><span class="bnav-ico">⚖️</span><span>Balança</span></button>
+    <button type="button" class="maestri-bnav-btn" data-tab="biometrics"><span class="bnav-ico">🧬</span><span>Biometria</span></button>
+    <button type="button" class="maestri-bnav-btn" data-tab="nutrition"><span class="bnav-ico">🥗</span><span>Dieta</span></button>
+    <button type="button" class="maestri-bnav-btn" data-tab="workouts"><span class="bnav-ico">🏋️</span><span>Treinos</span></button>
+    <button type="button" class="maestri-bnav-btn" data-tab="chadex"><span class="bnav-ico">🍵</span><span>CháDex</span></button>
+    <button type="button" class="maestri-bnav-btn" data-tab="copilot"><span class="bnav-ico">✨</span><span>IA</span></button>
+  </nav>
 
   <!-- Modal Perfis -->
   <div class="modal-backdrop" id="profilesModal">
@@ -1697,6 +1724,7 @@
           : `Nova pesagem: ${saved.weight_kg.toFixed(2)} kg (${saved.profile_name || "Sem perfil"})`;
         showToast(label);
         refreshAll();
+        if (window.MaestriAPI) window.MaestriAPI.markAllStale("scale");
       });
       es.addEventListener("purged", () => {
         refreshAll();
@@ -1718,5 +1746,11 @@
     connectSSE();
     setInterval(() => api("/api/status").then(renderStatus).catch(() => {}), 15000);
   </script>
+  <script src="/static/js/maestri_api.js"></script>
+  <script src="/static/js/maestri_biometrics.js"></script>
+  <script src="/static/js/maestri_nutrition.js"></script>
+  <script src="/static/js/maestri_workouts.js"></script>
+  <script src="/static/js/maestri_chadex.js"></script>
+  <script src="/static/js/maestri_copilot.js"></script>
 </body>
 </html>

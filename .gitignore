@@ -22,8 +22,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# OS / Editor
+# OS / Editor / Maestri workspace metadata
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.maestri/
