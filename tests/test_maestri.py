@@ -858,6 +858,43 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(client.post("/api/maestri/ai/chadex/palate-profile").status_code, 200)
         self.assertEqual(client.post("/api/maestri/ai/chadex/restock-suggest").status_code, 200)
 
+        # Ações autônomas de potinhos no chat do Quíron AI (criar, repor, deletar)
+        r_jar_ops = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {
+                        "type": "create_tea_jar",
+                        "params": {
+                            "id": "FRUT_MACA",
+                            "name": "Maçã Desidratada",
+                            "group_type": "Fruta",
+                            "caffeine": "Zero",
+                            "bought_g": 50.0,
+                            "price_per_kg": 89.9,
+                            "dose_g": 0.7,
+                            "dose_base_free_g": 1.5,
+                            "decoction_mode": "sim",
+                            "decoction_min": 3,
+                        },
+                    },
+                    {
+                        "type": "update_tea_jar",
+                        "params": {"jar_id": "FRUT_MACA", "add_bought_g": 30.0},
+                    },
+                    {
+                        "type": "delete_tea_jar",
+                        "params": {"jar_id": "FRUT_MACA"},
+                    },
+                ]
+            },
+        )
+        self.assertEqual(r_jar_ops.status_code, 200)
+        jar_res = r_jar_ops.json()["results"]
+        self.assertEqual(len(jar_res), 3)
+        self.assertTrue(all(x["ok"] for x in jar_res))
+        self.assertIn("80.0g", jar_res[1]["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

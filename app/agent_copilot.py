@@ -5,7 +5,14 @@ import json
 from typing import Any
 
 from app.biometrics import log_hydration, update_biometrics
-from app.chadex import create_custom_blend, drink_blend, list_tea_jars
+from app.chadex import (
+    create_custom_blend,
+    create_tea_jar,
+    delete_tea_jar,
+    drink_blend,
+    list_tea_jars,
+    update_tea_jar,
+)
 from app.database import Database
 from app.gemini_service import (
     _execute_ai_feature,
@@ -68,7 +75,7 @@ AGENT_MODES: dict[str, dict[str, Any]] = {
         "id": "chadex",
         "label": "Sommelier",
         "icon": "🍵",
-        "description": "Sugere blends respeitando corte de cafeína, cria Boss Blends e registra xícaras.",
+        "description": "Cria blends (com ou sem base), cadastra/repõe potinhos no estoque do bar e registra xícaras.",
     },
     "executivo": {
         "id": "executivo",
@@ -832,6 +839,46 @@ def execute_single_action(
                 "params": params,
             }
 
+        if atype == "create_tea_jar":
+            created = create_tea_jar(maestri_db, params)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": created["id"],
+                "summary": f"Novo potinho adicionado ao bar: {created['name']} ({created['id']}, {created['bought_g']}g)",
+                "params": params,
+            }
+
+        if atype == "update_tea_jar":
+            jid = str(params.get("jar_id") or params.get("id") or "").strip().upper()
+            if not jid:
+                raise ValueError("Informe 'jar_id' para atualizar o potinho.")
+            upd_payload = {k: v for k, v in params.items() if k not in ("jar_id", "id")}
+            updated = update_tea_jar(maestri_db, jid, upd_payload)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": updated["id"],
+                "summary": f"Potinho atualizado: {updated['name']} (restante: {updated['remaining_g']}g, R$ {updated['price_per_kg']}/kg)",
+                "params": params,
+            }
+
+        if atype == "delete_tea_jar":
+            jid = str(params.get("jar_id") or params.get("id") or "").strip().upper()
+            if not jid:
+                raise ValueError("Informe 'jar_id' para remover o potinho.")
+            delete_tea_jar(maestri_db, jid)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": jid,
+                "summary": f"Potinho removido do estoque do bar: {jid}",
+                "params": params,
+            }
+
         raise ValueError(f"Tipo de ação não suportado: '{atype}'")
     except Exception as exc:
         return {
@@ -992,8 +1039,9 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
             "FOCO ATUAL: ALQUIMISTA & SOMMELIER DO CHÁDEX 2.0. "
             "Você NÃO é obrigado a usar folha/erva base — sinta-se livre para criar tisanas SEM BASE (frutas, especiarias, cacau, coco, flores) "
             "com gramas exatas (2,5g a 4,5g/250ml) e método decoccao_leve ou infusao_dupla quando houver itens duros. "
+            "Você também pode cadastrar novos potinhos no estoque do bar (`create_tea_jar`), repor gramas/preço (`update_tea_jar` com `add_bought_g`) ou remover potinhos (`delete_tea_jar`). "
             "Respeite rigorosamente o corte de cafeína após o horário configurado e o Guardião de Ferro após refeições, "
-            "use apenas tea_jar_ids existentes e registre xícaras tomadas."
+            "use apenas tea_jar_ids existentes (ou o `id` recém-criado em `create_tea_jar` na mesma resposta) e registre xícaras tomadas."
         ),
         "executivo": (
             "FOCO ATUAL: REVISÃO EXECUTIVA & METAS. "
@@ -1027,6 +1075,9 @@ AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary
 19. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
 20. create_custom_tea_blend: {"name","has_base":false|true,"base_id?":null|"BASE_...","architecture":"alquimia_ia|tisana_sem_base|boss_blend|custom_usuario","ingredients":[{"ingredient_id","grams":1.2,"role":"...","prep_step":"ferver|abafar"}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","temp_c":95,"decoction_sec":240,"steep_sec":180,"description","is_boss":false}
 21. log_tea_cup: {"blend_id","cups":1}
+22. create_tea_jar: {"id?":"FRUT_MACA","name","group_type":"Base|Flor/Base|Flor|Fruta|Especiaria","caffeine":"Zero|Baixa|Média|Alta","bought_g":50,"price_per_kg":89.9,"dose_g":0.7,"dose_base_free_g?":1.5,"base_dose_g?":1.5,"can_act_as_base?":false,"decoction_mode?":"nao|opcional|sim","decoction_min?":3,"temp_c":95,"steep_min":5,"low_stock_alert_g?":10,"flavor_tags?":["doce_natural"],"notes?":""}
+23. update_tea_jar: {"jar_id":"ESP_CANELA","add_bought_g?":50,"bought_g?":80,"consumed_g?":0,"price_per_kg?":129.9,"dose_g?":0.3,"dose_base_free_g?":0.8,"decoction_mode?":"sim","low_stock_alert_g?":10,"notes?":""}
+24. delete_tea_jar: {"jar_id":"FRUT_MACA"}
 
 REGRAS DE AUTONOMIA:
 - Se o usuário pedir para montar um treino agora, SEMPRE use `start_live_workout` com `exercise_id` reais do catálogo `catalog_ids.exercises` (e adicione `create_workout_template` se pedir para salvar como template).
