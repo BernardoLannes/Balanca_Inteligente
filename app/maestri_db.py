@@ -683,6 +683,7 @@ class MaestriDB:
             self._ensure_column(conn, "tea_custom_blends", "version", "INTEGER NOT NULL DEFAULT 1")
             self._ensure_column(conn, "tea_custom_blends", "parent_blend_id", "TEXT")
             self._ensure_column(conn, "tea_custom_blends", "is_favorite", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_custom_blends", "prep_tips", "TEXT NOT NULL DEFAULT ''")
 
             self._ensure_column(conn, "tea_blend_logs", "balance", "REAL")
             self._ensure_column(conn, "tea_blend_logs", "best_score", "REAL")
@@ -690,6 +691,7 @@ class MaestriDB:
             self._ensure_column(conn, "tea_blend_logs", "is_favorite", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "tea_blend_logs", "refinement_xp_bonus", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "tea_blend_logs", "version_tested", "INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "tea_blend_logs", "prep_tips", "TEXT NOT NULL DEFAULT ''")
 
             # Seed Maestri biometrics (row id=1)
             conn.execute(

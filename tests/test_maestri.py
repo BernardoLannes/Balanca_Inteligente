@@ -935,6 +935,80 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(r_nut_ops.status_code, 200)
         self.assertTrue(all(x["ok"] for x in r_nut_ops.json()["results"]))
 
+        # CháDex: deduplicação automática, revisão técnica IA, dicas e edição de chás no álbum
+        r_dup = client.post(
+            "/api/maestri/chadex/check-duplicate",
+            json={"ingredient_ids": ["FRUT_LARANJA", "ESP_CANELA"]},
+        )
+        self.assertEqual(r_dup.status_code, 200)
+        self.assertTrue(r_dup.json()["exists"])
+
+        r_rev = client.post("/api/maestri/ai/chadex/review-blend", json={"blend_id": "CHA-L007"})
+        self.assertEqual(r_rev.status_code, 200)
+        self.assertGreaterEqual(len(r_rev.json()["data"]["prep_steps"]), 2)
+        self.assertGreaterEqual(len(r_rev.json()["data"]["practical_tips"]), 1)
+
+        # Editar dicas de preparo em card fixo do catálogo (CHA-0001) e em Boss Blend (CHA-L007)
+        r_upd_cat = client.put(
+            "/api/maestri/chadex/blends/CHA-0001",
+            json={"prep_tips": "Água a 80°C exatos por 3 min sem ferver."},
+        )
+        self.assertEqual(r_upd_cat.status_code, 200)
+        self.assertIn("80°C", r_upd_cat.json()["prep_tips"])
+
+        # Chat Quíron AI: tentar criar chá já existente no álbum enriquece sem duplicar + editar + criar inédito + deletar
+        r_chat_tea = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {
+                        "type": "create_custom_tea_blend",
+                        "params": {
+                            "name": "Laranja com Canela Repetido",
+                            "has_base": False,
+                            "ingredients": [
+                                {"ingredient_id": "FRUT_LARANJA", "grams": 1.5, "prep_step": "ferver"},
+                                {"ingredient_id": "ESP_CANELA", "grams": 0.8, "prep_step": "ferver"},
+                            ],
+                            "prep_tips": "Ferva tampado por 4 min para extrair óleos essenciais da laranja.",
+                        },
+                    },
+                    {
+                        "type": "update_tea_blend",
+                        "params": {
+                            "blend_id": "CHA-L007",
+                            "prep_tips": "Esmague o cardamomo antes da decocção de 5 min.",
+                        },
+                    },
+                    {
+                        "type": "create_custom_tea_blend",
+                        "params": {
+                            "id": "CHA-AI-TEST1",
+                            "name": "Quentão Tropical Inédito",
+                            "has_base": False,
+                            "architecture": "alquimia_ia",
+                            "ingredients": [
+                                {"ingredient_id": "FRUT_MORANGO", "grams": 1.2, "prep_step": "abafar"},
+                                {"ingredient_id": "FRUT_LARANJA", "grams": 1.2, "prep_step": "ferver"},
+                                {"ingredient_id": "ESP_CARDAMOMO", "grams": 0.3, "prep_step": "ferver"},
+                                {"ingredient_id": "ESP_GENGIBRE", "grams": 0.7, "prep_step": "ferver"},
+                            ],
+                            "prep_method": "infusao_dupla",
+                            "prep_tips": "Ferva laranja, cardamomo e gengibre 4 min; desligue e abafe o morango.",
+                        },
+                    },
+                    {
+                        "type": "delete_tea_blend",
+                        "params": {"blend_id": "CHA-AI-TEST1"},
+                    },
+                ]
+            },
+        )
+        self.assertEqual(r_chat_tea.status_code, 200)
+        tea_res = r_chat_tea.json()["results"]
+        self.assertTrue(all(x["ok"] for x in tea_res))
+        self.assertIn("já existia no álbum", tea_res[0]["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

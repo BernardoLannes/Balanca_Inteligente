@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.chadex import (
+    check_blend_in_album,
     create_custom_blend,
     create_tea_jar,
     delete_custom_blend,
@@ -22,6 +23,7 @@ from app.chadex import (
     spin_roulette,
     sync_quests_progress,
     toggle_favorite_blend,
+    update_tea_blend,
     update_tea_jar,
 )
 from app.routers import get_maestri_db
@@ -131,9 +133,36 @@ class CustomBlendCreate(BaseModel):
     rarity: str | None = Field(default=None, max_length=40)
     xp_rarity: int | None = Field(default=None, ge=10, le=500)
     description: str = Field(default="", max_length=600)
+    prep_tips: str = Field(default="", max_length=800)
     is_boss: bool = False
     version: int = Field(default=1, ge=1, le=20)
     parent_blend_id: str | None = Field(default=None, max_length=40)
+    allow_duplicate: bool = False
+    upsert_if_exists: bool = False
+
+
+class BlendUpdatePayload(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    subtitle_description: str | None = Field(default=None, max_length=300)
+    description: str | None = Field(default=None, max_length=600)
+    prep_tips: str | None = Field(default=None, max_length=800)
+    notes: str | None = Field(default=None, max_length=1000)
+    has_base: bool | None = None
+    base_id: str | None = Field(default=None, max_length=40)
+    ingredient_ids: list[str] | None = None
+    ingredients: list[BlendIngredientSpec] | None = None
+    prep_method: str | None = Field(default=None, max_length=30)
+    water_ml: int | None = Field(default=None, ge=100, le=1000)
+    temp_c: int | None = Field(default=None, ge=50, le=100)
+    decoction_sec: int | None = Field(default=None, ge=0, le=1200)
+    steep_sec: int | None = Field(default=None, ge=30, le=36000)
+    ideal_shift: str | None = Field(default=None, max_length=60)
+    rarity: str | None = Field(default=None, max_length=40)
+
+
+class CheckDuplicatePayload(BaseModel):
+    ingredient_ids: list[str] = Field(default_factory=list, max_length=8)
+    name: str | None = Field(default=None, max_length=120)
 
 
 # ---------- Overview, Profile, Analytics & Quests ----------
@@ -339,6 +368,21 @@ def api_create_custom_blend(payload: CustomBlendCreate):
         return create_custom_blend(get_maestri_db(), payload.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.put("/blends/{blend_id}")
+def api_update_tea_blend(blend_id: str, payload: BlendUpdatePayload):
+    try:
+        return update_tea_blend(get_maestri_db(), blend_id, payload.model_dump(exclude_unset=True))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/check-duplicate")
+def api_check_duplicate(payload: CheckDuplicatePayload):
+    return check_blend_in_album(get_maestri_db(), payload.ingredient_ids, name=payload.name)
 
 
 @router.delete("/custom/{blend_id}")

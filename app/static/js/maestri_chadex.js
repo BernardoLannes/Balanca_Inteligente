@@ -476,6 +476,7 @@
           <div style="font-weight:700;font-size:0.91rem;line-height:1.25">${esc(b.name)}</div>
           <div class="m-xs" style="margin-top:3px;line-height:1.38">${esc(formatIngredients(b, true))}</div>
           ${b.description ? `<div class="m-xs" style="margin-top:4px;color:#cbd5e1">${esc(b.description)}</div>` : ""}
+          ${b.prep_tips ? `<div class="m-xs" style="margin-top:4px;color:#93c5fd">💡 ${esc(b.prep_tips)}</div>` : ""}
           ${b.tannin_warning ? `<div class="m-badge err" style="margin-top:5px">🛡️ Taninos: aguarde 1h após refeição</div>` : ""}
         </div>
 
@@ -506,6 +507,10 @@
               onclick="MaestriChadex.drinkBlend('${esc(b.id)}')">☕ +1</button>
             <button type="button" class="small" style="flex:1;justify-content:center"
               onclick="MaestriChadex.openRateModal('${esc(b.id)}')">★ Avaliar</button>
+            <button type="button" class="small btn-ai" title="Revisão técnica, passo a passo e dicas de preparo com Quíron AI"
+              onclick="MaestriChadex.runReviewBlend('${esc(b.id)}')">📖</button>
+            <button type="button" class="small" title="Editar blend / dicas de preparo"
+              onclick="MaestriChadex.openEditBlendModal('${esc(b.id)}')">✎</button>
             ${needsRefine ? `<button type="button" class="small btn-ai" title="Melhorar receita com Quíron AI (Criar v2 → +40 XP)" onclick="MaestriChadex.runRefineBlend('${esc(b.id)}')">🔬 v2</button>` : ""}
             ${allowDeleteCustom && !b.is_boss ? `<button type="button" class="small danger" onclick="MaestriChadex.deleteCustomBlend('${esc(b.id)}')">🗑️</button>` : ""}
           </div>
@@ -710,17 +715,32 @@
           • Abafar 💧 por <strong>${steepMin} min</strong> • Servir: <strong>${esc(rec.served_suggestion || "Quente")}</strong><br/>
           <strong>Por que funciona:</strong> ${esc(rec.why_it_works || "")}<br/>
           <strong>Sinergia Dieta:</strong> ${esc(rec.diet_synergy || "")}
+          ${rec.prep_tips ? `<br/><strong style="color:#93c5fd">💡 Dica de Preparo:</strong> ${esc(rec.prep_tips)}` : ""}
         </div>
 
-        ${rec.duplicate_existing ? `
-          <div class="m-xs" style="color:var(--m-gold);margin-bottom:8px">
-            ℹ️ Combinação parecida já existe (${esc(rec.duplicate_existing.id)} — ${esc(rec.duplicate_existing.name)}), mas esta versão traz gramas e preparo exclusivos.
+        ${(rec.prep_guide && Array.isArray(rec.prep_guide.steps) && rec.prep_guide.steps.length) ? `
+          <div class="m-xs" style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid var(--border);margin-bottom:8px">
+            <strong>📋 Especificação Passo a Passo:</strong>
+            <ul style="margin:4px 0 0 16px;color:#cbd5e1">
+              ${rec.prep_guide.steps.map((s) => `<li>${esc(s)}</li>`).join("")}
+            </ul>
           </div>
         ` : ""}
 
-        <div class="m-row" style="gap:6px;justify-content:flex-end">
-          ${sourceKey === "alchemy" ? `<button type="button" class="small" onclick="MaestriChadex.runCreateAlchemy()">↻ Gerar Outra Variação</button>` : ""}
-          <button type="button" class="small primary" onclick="MaestriChadex.saveAlchemyRecipe('${esc(sourceKey)}', true)">💾 Salvar no CháDex &amp; Preparar Timer</button>
+        ${rec.duplicate_existing ? `
+          <div class="m-alert m-alert-warn" style="margin-bottom:8px;padding:8px 10px;font-size:0.79rem">
+            <span>📌 <strong>Este chá já está no álbum:</strong> ${esc(rec.duplicate_existing.id)} — ${esc(rec.duplicate_existing.name)} (${rec.duplicate_existing.unlocked ? `Desbloqueado ★ ${rec.duplicate_existing.rating ?? "-"}` : "Bloqueado"}). Em vez de duplicar, você pode abrir o original ou salvar apenas as dicas de preparo nele!</span>
+          </div>
+        ` : ""}
+
+        <div class="m-row" style="gap:6px;justify-content:flex-end;flex-wrap:wrap">
+          ${sourceKey === "alchemy" ? `<button type="button" class="small" onclick="MaestriChadex.runCreateAlchemy()">↻ Gerar Outra Inédita</button>` : ""}
+          ${rec.duplicate_existing ? `
+            <button type="button" class="small" onclick="MaestriChadex.openTimerModal('${esc(rec.duplicate_existing.id)}')">⏱️ Abrir Existente</button>
+            <button type="button" class="small primary" onclick="MaestriChadex.saveAlchemyRecipe('${esc(sourceKey)}', true)">💾 Salvar Dicas no Existente</button>
+          ` : `
+            <button type="button" class="small primary" onclick="MaestriChadex.saveAlchemyRecipe('${esc(sourceKey)}', true)">💾 Adicionar ao Álbum &amp; Abrir Timer</button>
+          `}
         </div>
       </div>
     `;
@@ -1255,6 +1275,15 @@
           <div class="m-progress"><div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" style="width:${st.timer.finished ? 100 : pct}%"></div></div>
         </div>
 
+        ${(b.prep_guide && Array.isArray(b.prep_guide.tips) && b.prep_guide.tips.length) ? `
+          <div class="m-xs" style="padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.22);line-height:1.4">
+            <strong>💡 Dicas de Preparo:</strong>
+            <ul style="margin:4px 0 0 16px;color:#cbd5e1">
+              ${b.prep_guide.tips.map((t) => `<li>${esc(t)}</li>`).join("")}
+            </ul>
+          </div>
+        ` : ""}
+
         <div class="m-row" style="justify-content:center;gap:8px;flex-wrap:wrap">
           ${!st.timer.finished ? `
             <button type="button" class="primary" onclick="MaestriChadex.toggleTimerRun()">
@@ -1476,13 +1505,20 @@
           decoction_sec: rec.decoction_sec || 0,
           steep_sec: rec.steep_sec || 300,
           description: `${rec.why_it_works || ""} ${rec.diet_synergy || ""}`.trim(),
+          prep_tips: rec.prep_tips || "",
           rarity: rec.estimated_rarity || "Alquimia",
           xp_rarity: rec.xp_rarity || 90,
           version: rec.version || 1,
           parent_blend_id: rec.parent_blend_id || null,
+          upsert_if_exists: !rec.parent_blend_id,
         },
       });
-      MaestriAPI.showToast(`Salvo no CháDex: ${created.name} (${created.id})!`, "ok");
+      MaestriAPI.showToast(
+        created.already_existed_in_album
+          ? `Já estava no álbum (${created.id}): dicas de preparo atualizadas sem duplicar!`
+          : `Adicionado ao álbum: ${created.name} (${created.id})!`,
+        "ok"
+      );
       await load();
       if (openTimerAfter) {
         await openTimerModal(created.id);
@@ -1959,6 +1995,192 @@
     }
   }
 
+  /* ---------- REVISÃO TÉCNICA IA & EDIÇÃO DE CHÁS NO ÁLBUM ---------- */
+
+  let _lastReviewData = null;
+
+  async function runReviewBlend(blendId) {
+    const { esc } = MaestriAPI;
+    MaestriAPI.showToast("Revisando chá e especificações de preparo com Quíron AI...", "info");
+    try {
+      const res = await MaestriAPI.fetchJson("/api/maestri/ai/chadex/review-blend", {
+        method: "POST",
+        body: { blend_id: blendId },
+      });
+      const d = res.data || {};
+      _lastReviewData = d;
+      const decMin = Math.round((d.suggested_decoction_sec || 0) / 60);
+      const steepMin = Math.max(1, Math.round((d.suggested_steep_sec || 300) / 60));
+
+      MaestriAPI.openModal({
+        title: `📖 Revisão & Preparo: ${d.blend_name || blendId}`,
+        size: "md",
+        html: `
+          <div class="m-stack" style="gap:10px">
+            <div class="m-alert m-alert-info" style="margin:0">
+              <span>${esc(d.review_summary || "")}</span>
+            </div>
+            <div class="m-xs" style="color:#cbd5e1;line-height:1.45">
+              <strong>Harmonia:</strong> ${esc(d.harmony_verdict || "")}<br/>
+              <strong>Dieta &amp; Horário:</strong> ${esc(d.diet_and_timing_note || "")}<br/>
+              <strong>Especificação recomendada:</strong> ${esc(d.suggested_prep_method || "infusao")} • ${d.suggested_temp_c || 95}°C${decMin > 0 ? ` • Ferver ${decMin} min` : ""} • Abafar ${steepMin} min
+            </div>
+            <div class="m-card-tight">
+              <strong class="m-xs">📋 Passo a Passo de Preparo:</strong>
+              <ul class="m-xs" style="margin:5px 0 0 16px;color:#e2e8f0">
+                ${(d.prep_steps || []).map((s) => `<li>${esc(s)}</li>`).join("")}
+              </ul>
+            </div>
+            <div class="m-card-tight" style="border-color:rgba(56,189,248,0.35)">
+              <strong class="m-xs">💡 Dicas Técnicas de Preparo:</strong>
+              <ul class="m-xs" style="margin:5px 0 0 16px;color:#bae6fd">
+                ${(d.practical_tips || []).map((t) => `<li>${esc(t)}</li>`).join("")}
+              </ul>
+            </div>
+            <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
+              <button type="button" class="small" onclick="MaestriChadex.openChatToEditBlend('${esc(blendId)}')">💬 Editar via Chat Quíron</button>
+              <div class="m-row" style="gap:6px">
+                <button type="button" class="small" onclick="MaestriAPI.closeModal(); MaestriChadex.openTimerModal('${esc(blendId)}')">⏱️ Abrir Timer</button>
+                <button type="button" class="small primary" onclick="MaestriChadex.applyReviewTipsToAlbum()">💾 Salvar Dicas &amp; Preparo no Álbum</button>
+              </div>
+            </div>
+          </div>
+        `,
+      });
+    } catch (err) {
+      MaestriAPI.showToast(`Revisão IA: ${err.message}`, "err");
+    }
+  }
+
+  async function applyReviewTipsToAlbum() {
+    if (!_lastReviewData || !_lastReviewData.blend_id) return;
+    const d = _lastReviewData;
+    try {
+      await MaestriAPI.fetchJson(`/api/maestri/chadex/blends/${encodeURIComponent(d.blend_id)}`, {
+        method: "PUT",
+        body: {
+          prep_tips: d.suggested_prep_tips_short || (d.practical_tips || []).slice(0, 2).join(" "),
+          prep_method: d.suggested_prep_method,
+          temp_c: d.suggested_temp_c,
+          decoction_sec: d.suggested_decoction_sec,
+          steep_sec: d.suggested_steep_sec,
+        },
+      });
+      MaestriAPI.closeModal();
+      MaestriAPI.showToast(`Dicas e preparo salvos em ${d.blend_name || d.blend_id}!`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao salvar dicas: ${err.message}`, "err");
+    }
+  }
+
+  function openChatToEditBlend(blendId) {
+    MaestriAPI.closeModal();
+    const prompt = `Revise o chá ${blendId} do meu álbum, me dê dicas técnicas de preparo e, se precisar ajustar gramas/temperatura/método, edite direto no álbum usando update_tea_blend.`;
+    if (window.MaestriFab) {
+      window.MaestriFab.open({ mode: "chadex", prompt });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
+  }
+
+  async function openEditBlendModal(blendId) {
+    const { esc } = MaestriAPI;
+    let b = null;
+    try {
+      b = await MaestriAPI.fetchJson(`/api/maestri/chadex/blends/${encodeURIComponent(blendId)}`);
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+      return;
+    }
+    const isEditableFull = Boolean(b.is_boss || b.is_custom);
+    MaestriAPI.openModal({
+      title: `✎ Editar no Álbum: ${b.name} (${b.id})`,
+      size: "sm",
+      html: `
+        <form id="editBlendForm">
+          <div class="form-grid">
+            ${isEditableFull ? `
+              <div class="field full">
+                <label>Nome do Blend *</label>
+                <input type="text" id="ebName" required value="${esc(b.name)}" />
+              </div>
+              <div class="field">
+                <label>Método de Preparo</label>
+                <select id="ebMethod">
+                  <option value="infusao" ${b.prep_method === "infusao" ? "selected" : ""}>💧 Infusão</option>
+                  <option value="decoccao_leve" ${b.prep_method === "decoccao_leve" ? "selected" : ""}>🔥 Decocção Leve</option>
+                  <option value="infusao_dupla" ${b.prep_method === "infusao_dupla" ? "selected" : ""}>🔥💧 Infusão Dupla</option>
+                  <option value="cold_brew" ${b.prep_method === "cold_brew" ? "selected" : ""}>🧊 Cold Brew</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Água (ml)</label>
+                <input type="number" min="100" max="1000" step="50" id="ebWater" value="${b.water_ml || 250}" />
+              </div>
+              <div class="field">
+                <label>Temperatura (°C)</label>
+                <input type="number" min="50" max="100" id="ebTemp" value="${b.temp_c || 95}" />
+              </div>
+              <div class="field">
+                <label>Decocção (seg)</label>
+                <input type="number" min="0" max="1200" step="30" id="ebDec" value="${b.decoction_sec || 0}" />
+              </div>
+              <div class="field">
+                <label>Abafamento (seg)</label>
+                <input type="number" min="30" max="36000" step="30" id="ebSteep" value="${b.steep_sec || 300}" />
+              </div>
+              <div class="field full">
+                <label>Descrição</label>
+                <textarea class="m-textarea" id="ebDesc">${esc(b.description || "")}</textarea>
+              </div>
+            ` : `
+              <div class="field full">
+                <div class="m-xs" style="color:var(--muted)">Card oficial do catálogo (${esc(b.id)}). Você pode salvar dicas de preparo personalizadas e notas diretamente neste card.</div>
+              </div>
+            `}
+            <div class="field full">
+              <label>💡 Dicas &amp; Especificações de Preparo</label>
+              <textarea class="m-textarea" id="ebTips" placeholder="Ex.: Esmagar o cardamomo, ferver 4 min tampado, desligar e abafar...">${esc(b.prep_tips || "")}</textarea>
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="primary">Salvar no Álbum</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#editBlendForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const payload = {
+            prep_tips: body.querySelector("#ebTips").value.trim(),
+          };
+          if (isEditableFull) {
+            payload.name = body.querySelector("#ebName").value.trim();
+            payload.prep_method = body.querySelector("#ebMethod").value;
+            payload.water_ml = Number(body.querySelector("#ebWater").value);
+            payload.temp_c = Number(body.querySelector("#ebTemp").value);
+            payload.decoction_sec = Number(body.querySelector("#ebDec").value);
+            payload.steep_sec = Number(body.querySelector("#ebSteep").value);
+            payload.description = body.querySelector("#ebDesc").value.trim();
+          }
+          try {
+            await MaestriAPI.fetchJson(`/api/maestri/chadex/blends/${encodeURIComponent(blendId)}`, {
+              method: "PUT",
+              body: payload,
+            });
+            close();
+            MaestriAPI.showToast("Alterações salvas no álbum!", "ok");
+            await load();
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          }
+        });
+      },
+    });
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "chadex") render();
   });
@@ -1983,6 +2205,10 @@
     clearLab,
     saveLabBlend,
     runRefineBlend,
+    runReviewBlend,
+    applyReviewTipsToAlbum,
+    openChatToEditBlend,
+    openEditBlendModal,
     runGenerateQuests,
     runPalateProfile,
     runRestockSuggest,

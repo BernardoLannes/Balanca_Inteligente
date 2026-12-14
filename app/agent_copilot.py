@@ -6,11 +6,14 @@ from typing import Any
 
 from app.biometrics import log_hydration, update_biometrics
 from app.chadex import (
+    _load_custom_blends,
     create_custom_blend,
     create_tea_jar,
+    delete_custom_blend,
     delete_tea_jar,
     drink_blend,
     list_tea_jars,
+    update_tea_blend,
     update_tea_jar,
 )
 from app.database import Database
@@ -895,13 +898,51 @@ def execute_single_action(
 
         # ---- CHÁDEX ----
         if atype == "create_custom_tea_blend":
-            created = create_custom_blend(maestri_db, params)
+            # Checa automaticamente se já existe no álbum; se existir e não for v2/allow_duplicate, enriquece o existente em vez de duplicar
+            payload_blend = dict(params)
+            if not payload_blend.get("parent_blend_id") and not payload_blend.get("allow_duplicate"):
+                payload_blend.setdefault("upsert_if_exists", True)
+            created = create_custom_blend(maestri_db, payload_blend)
+            already = bool(created.get("already_existed_in_album"))
             return {
                 "type": atype,
                 "ok": True,
                 "executed": True,
                 "entity_id": created["id"],
-                "summary": f"Blend salvo no CháDex: {created['name']} ({created['id']})",
+                "summary": (
+                    f"Chá já existia no álbum ({created['id']} — {created['name']}): dicas/preparo atualizados sem duplicar!"
+                    if already
+                    else f"Novo chá adicionado ao álbum: {created['name']} ({created['id']})"
+                ),
+                "params": params,
+            }
+
+        if atype == "update_tea_blend":
+            bid = str(params.get("blend_id") or params.get("id") or "").strip()
+            if not bid:
+                raise ValueError("Informe 'blend_id' para editar o chá do álbum.")
+            upd_payload = {k: v for k, v in params.items() if k not in ("blend_id", "id")}
+            updated = update_tea_blend(maestri_db, bid, upd_payload)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": updated["id"],
+                "summary": f"Chá revisado/editado no álbum: {updated['name']} ({updated['id']})",
+                "params": params,
+            }
+
+        if atype == "delete_tea_blend":
+            bid = str(params.get("blend_id") or params.get("id") or "").strip()
+            if not bid:
+                raise ValueError("Informe 'blend_id' para remover o chá do álbum.")
+            delete_custom_blend(maestri_db, bid)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": bid,
+                "summary": f"Chá customizado removido do álbum: {bid}",
                 "params": params,
             }
 
@@ -1092,6 +1133,16 @@ def _build_agent_context(
             {"id": j["id"], "name": j["name"], "group": j["group_type"], "caffeine": j["caffeine"], "rem_g": j["remaining_g"]}
             for j in jars
         ],
+        "tea_blends_custom_and_boss": [
+            {
+                "id": b["id"],
+                "name": b["name"],
+                "signature": b["canonical_signature"],
+                "has_base": b["has_base"],
+                "prep_method": b["prep_method"],
+            }
+            for b in _load_custom_blends(maestri_db)[:45]
+        ],
     }
     if mode in ("treino", "geral"):
         all_eq = _load_equipment_rows(maestri_db, only_available=False)
@@ -1117,11 +1168,13 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
         ),
         "chadex": (
             "FOCO ATUAL: ALQUIMISTA & SOMMELIER DO CHÁDEX 2.0. "
-            "Você NÃO é obrigado a usar folha/erva base — sinta-se livre para criar tisanas SEM BASE (frutas, especiarias, cacau, coco, flores) "
-            "com gramas exatas (2,5g a 4,5g/250ml) e método decoccao_leve ou infusao_dupla quando houver itens duros. "
-            "Você também pode cadastrar novos potinhos no estoque do bar (`create_tea_jar`), repor gramas/preço (`update_tea_jar` com `add_bought_g`) ou remover potinhos (`delete_tea_jar`). "
-            "Respeite rigorosamente o corte de cafeína após o horário configurado e o Guardião de Ferro após refeições, "
-            "use apenas tea_jar_ids existentes (ou o `id` recém-criado em `create_tea_jar` na mesma resposta) e registre xícaras tomadas."
+            "REGRA DE ÁLBUM & DEDUPLICAÇÃO: Antes de criar ou sugerir um chá, SEMPRE verifique se ele já existe no álbum "
+            "(1.040 blends de 1 base + 0..1 fruta + 0..1 flor + 0..1 especiaria, 79 tisanas sem base de 0..1 fruta + 0..1 lavanda + 0..1 especiaria, "
+            "mais todos os Boss/Custom listados em `catalog_ids.tea_blends_custom_and_boss`). "
+            "Se já existir, cite o `blend_id` real e use `update_tea_blend` para revisar/editar e gravar `prep_tips` — NUNCA duplique! "
+            "Você NÃO é obrigado a usar folha/erva base — sinta-se livre para criar tisanas SEM BASE (2,5g a 4,5g/250ml com `decoccao_leve` ou `infusao_dupla`). "
+            "SEMPRE informe especificações completas e dicas práticas de preparo (`water_ml`, `temp_c`, `prep_method`, `decoction_sec`, `steep_sec`, ordem de entrada dos ingredientes e `prep_tips`). "
+            "Você pode revisar/editar (`update_tea_blend`), adicionar (`create_custom_tea_blend`), remover (`delete_tea_blend`), cadastrar/repor potinhos (`create_tea_jar`/`update_tea_jar`/`delete_tea_jar`) e registrar xícaras (`log_tea_cup`)."
         ),
         "executivo": (
             "FOCO ATUAL: REVISÃO EXECUTIVA & METAS. "
@@ -1153,7 +1206,7 @@ AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary
 17. set_salad_availability: {"food_id","enabled":true|false}
 18. update_biometrics: {"target_weight_kg?","goal_title?","goal_deadline?","activity_level?","body_fat_pct?","weight_source?","auto_scale_enabled?"}
 19. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
-20. create_custom_tea_blend: {"name","has_base":false|true,"base_id?":null|"BASE_...","architecture":"alquimia_ia|tisana_sem_base|boss_blend|custom_usuario","ingredients":[{"ingredient_id","grams":1.2,"role":"...","prep_step":"ferver|abafar"}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","temp_c":95,"decoction_sec":240,"steep_sec":180,"description","is_boss":false}
+20. create_custom_tea_blend: {"name","has_base":false|true,"base_id?":null|"BASE_...","architecture":"alquimia_ia|tisana_sem_base|boss_blend|custom_usuario","ingredients":[{"ingredient_id","grams":1.2,"role":"...","prep_step":"ferver|abafar"}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","water_ml":250,"temp_c":95,"decoction_sec":240,"steep_sec":180,"description","prep_tips":"Dicas práticas de preparo (ordem, temperatura, esmagar cardamomo, etc.)","is_boss":false}
 21. log_tea_cup: {"blend_id","cups":1}
 22. create_tea_jar: {"id?":"FRUT_MACA","name","group_type":"Base|Flor/Base|Flor|Fruta|Especiaria","caffeine":"Zero|Baixa|Média|Alta","bought_g":50,"price_per_kg":89.9,"dose_g":0.7,"dose_base_free_g?":1.5,"base_dose_g?":1.5,"can_act_as_base?":false,"decoction_mode?":"nao|opcional|sim","decoction_min?":3,"temp_c":95,"steep_min":5,"low_stock_alert_g?":10,"flavor_tags?":["doce_natural"],"notes?":""}
 23. update_tea_jar: {"jar_id":"ESP_CANELA","add_bought_g?":50,"bought_g?":80,"consumed_g?":0,"price_per_kg?":129.9,"dose_g?":0.3,"dose_base_free_g?":0.8,"decoction_mode?":"sim","low_stock_alert_g?":10,"notes?":""}
@@ -1163,6 +1216,8 @@ AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary
 27. mark_meal_completed: {"meal_key":"cafe|almoco|lanche|jantar","completed":true|false,"swapped_pts?":true|false,"notes?":""}
 28. update_bulk_stock: {"food_id":"aveia|girassol|gergelim|linhaca","bought_g":500}
 29. update_diet_mode: {"mode_id":"cutting_padrao","cal_adjust_pct?":-25,"protein_g_per_kg?":2.1,"fat_g_per_kg?":0.75}
+30. update_tea_blend: {"blend_id":"CHA-L007 ou CHA-0001","name?":"...","description?":"...","prep_tips?":"Dicas de preparo...","prep_method?":"infusao|decoccao_leve|infusao_dupla|cold_brew","water_ml?":250,"temp_c?":95,"decoction_sec?":240,"steep_sec?":180,"ingredients?":[{"ingredient_id","grams":1.5,"prep_step":"ferver|abafar"}]}
+31. delete_tea_blend: {"blend_id":"CHA-AI-0001"}
 
 REGRAS DE AUTONOMIA:
 - Se o usuário pedir para montar um treino agora, SEMPRE use `start_live_workout` com `exercise_id` reais do catálogo `catalog_ids.exercises` (e adicione `create_workout_template` se pedir para salvar como template).

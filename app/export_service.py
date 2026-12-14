@@ -89,12 +89,12 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "description", "is_boss", "created_at",
         "canonical_signature", "subtitle_description", "architecture", "has_base",
         "ingredients_json", "prep_method", "water_ml", "temp_c",
-        "decoction_sec", "steep_sec", "ideal_shift", "version", "parent_blend_id", "is_favorite",
+        "decoction_sec", "steep_sec", "ideal_shift", "version", "parent_blend_id", "is_favorite", "prep_tips",
     ),
     "tea_blend_logs": (
         "blend_id", "rating", "best_score", "aroma", "flavor", "satiety", "balance", "mode",
         "times_drunk", "unlocked_at", "notes", "quick_tags_json", "is_favorite",
-        "refinement_xp_bonus", "version_tested", "updated_at",
+        "refinement_xp_bonus", "version_tested", "prep_tips", "updated_at",
     ),
     "tea_tasting_logs": (
         "id", "blend_id", "version_tested", "brewed_at", "served_mode",

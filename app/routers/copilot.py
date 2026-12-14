@@ -26,6 +26,7 @@ from app.chadex_ai import (
     desafio_do_dia_inteligente,
     diagnosticar_e_melhorar_blend,
     gerar_missoes_semanais,
+    revisar_blend_album,
     sugerir_proxima_compra_granel,
 )
 from app.export_service import (
@@ -522,9 +523,27 @@ async def api_chadex_palate_profile():
     return await analise_perfil_paladar(get_base_db(), get_maestri_db())
 
 
+class ChadexReviewPayload(BaseModel):
+    blend_id: str = Field(..., min_length=1, max_length=40)
+    user_note: str = Field(default="", max_length=600)
+
+
 @router.post("/ai/chadex/restock-suggest")
 async def api_chadex_restock_suggest():
     return await sugerir_proxima_compra_granel(get_base_db(), get_maestri_db())
+
+
+@router.post("/ai/chadex/review-blend")
+async def api_chadex_review_blend(payload: ChadexReviewPayload):
+    try:
+        return await revisar_blend_album(
+            get_base_db(),
+            get_maestri_db(),
+            blend_id=payload.blend_id,
+            user_note=payload.user_note,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # ---------- Biometria & Nutrição: 5 Fluxos Quíron AI ----------

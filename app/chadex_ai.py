@@ -9,6 +9,9 @@ from app.chadex import (
     CAFFEINE_ORDER,
     PREP_METHOD_LABELS,
     VALID_PREP_METHODS,
+    _load_custom_blends,
+    build_prep_specifications,
+    check_blend_in_album,
     compute_canonical_signature,
     find_duplicate_by_signature,
     get_blend_by_id,
@@ -28,7 +31,12 @@ from app.maestri_db import MaestriDB
 
 ALCHEMIST_SYSTEM_PROMPT = (
     "Você é o Alquimista de Chás e Sommelier do Quíron AI. Você conhece exatamente os potinhos "
-    "disponíveis no estoque do usuário e seu histórico de notas. "
+    "disponíveis no estoque do usuário, TODOS os blends já existentes no álbum e seu histórico de notas. "
+    "REGRA DE DEDUPLICAÇÃO DO ÁLBUM: Antes de criar ou sugerir um chá novo, verifique `album_existente` "
+    "(os 1.040 blends estruturados de 1 base + 0..1 fruta + 0..1 flor + 0..1 especiaria e as 79 tisanas "
+    "estruturadas de 0..1 fruta + 0..1 lavanda + 0..1 especiaria JÁ estão no álbum, além dos Boss/Custom listados). "
+    "Para criar uma alquimia verdadeiramente INÉDITA, combine múltiplos itens (ex.: 2+ especiarias, 2+ frutas ou "
+    "4 a 6 ingredientes harmônicos) cuja assinatura ordenada NÃO esteja em `album_existente`. "
     "Você NÃO é obrigado a usar uma folha/erva base (como chá verde, preto, mate, capim-limão, "
     "hortelã, camomila ou hibisco). Sinta-se totalmente livre — e incentivado sempre que fizer sentido "
     "para o pedido ou horário — para criar infusões e tisanas SEM BASE, combinando frutas desidratadas, "
@@ -37,8 +45,9 @@ ALCHEMIST_SYSTEM_PROMPT = (
     "proporcionalmente a gramagem total (2,5 g a 4,5 g para 250 ml) e especifique corretamente "
     "`decoccao_leve` ou `infusao_dupla` (ferver itens duros primeiro, desligar o fogo e abafar flores/morango) "
     "para garantir corpo e aroma intensos sem ficar aguado. "
-    "NUNCA invente ingredientes fora da lista de estoque enviada (`estoque_disponivel`). "
-    "Seja objetivo, técnico, aromático e alinhado às metas de dieta/corte de cafeína."
+    "SEMPRE entregue dicas práticas e especificações claras de preparo em `prep_tips` (temperatura exata, "
+    "esmagar cardamomo, ordem de entrada na água, tampar, ponto de coar e harmonização com dieta/horário). "
+    "NUNCA invente ingredientes fora da lista de estoque enviada (`estoque_disponivel`)."
 )
 
 
@@ -70,10 +79,15 @@ def _build_chadex_ai_payload(base_db: Database, maestri_db: MaestriDB) -> dict[s
         if j["remaining_g"] > 0.1
     ]
 
+    custom_and_boss = _load_custom_blends(maestri_db)
     tested_sigs = [
         b["canonical_signature"]
         for b in (ov["hall_of_fame"] + ov["blacklist"])
         if b.get("canonical_signature")
+    ]
+    existing_custom_sigs = [
+        {"id": c["id"], "name": c["name"], "signature": c["canonical_signature"], "has_base": c["has_base"]}
+        for c in custom_and_boss[:40]
     ]
 
     return {
@@ -108,6 +122,14 @@ def _build_chadex_ai_payload(base_db: Database, maestri_db: MaestriDB) -> dict[s
             ],
             "tags_frequentes": analytics["top_quick_tags"][:5],
             "assinaturas_ja_testadas": tested_sigs[:25],
+        },
+        "album_existente": {
+            "regra_catalogo_fixo": (
+                "1.040 blends (1 Base + 0..1 Fruta + 0..1 Flor + 0..1 Especiaria) e 79 tisanas sem base "
+                "(0..1 Fruta + 0..1 Lavanda + 0..1 Especiaria) JÁ existem no álbum oficial. "
+                "Para criar receita inédita, use combinações com 2+ especiarias, 2+ frutas ou 4–6 ingredientes fora da lista abaixo."
+            ),
+            "boss_e_custom_salvos": existing_custom_sigs,
         },
         "estoque_baixo": [
             {"id": j["id"], "nome": j["name"], "restante_g": j["remaining_g"], "preco_kg": j["price_per_kg"]}
@@ -247,7 +269,18 @@ def validate_and_ground_tea_recipe(
     )
     total_grams = round(sum(x["grams"] for x in cleaned), 2)
     sig = compute_canonical_signature(ing_ids)
-    duplicate = find_duplicate_by_signature(maestri_db, ing_ids) if maestri_db else None
+    album_check = check_blend_in_album(maestri_db, ing_ids, name=raw_recipe.get("name")) if maestri_db else {"exists": False, "existing_blend": None}
+    duplicate = album_check.get("existing_blend")
+    raw_tips = str(raw_recipe.get("prep_tips") or "").strip()
+    prep_guide = build_prep_specifications(
+        ingredients=cleaned,
+        prep_method=prep_method,
+        water_ml=water_ml,
+        temp_c=temp_c,
+        decoction_sec=decoction_sec,
+        steep_sec=steep_sec,
+        custom_tips=raw_tips,
+    )
 
     return {
         "name": str(raw_recipe.get("name") or "Alquimia Quíron Sem Base").strip()[:120],
@@ -265,6 +298,8 @@ def validate_and_ground_tea_recipe(
         "temp_c": temp_c,
         "decoction_sec": decoction_sec,
         "steep_sec": steep_sec,
+        "prep_tips": raw_tips or (prep_guide["tips"][0] if prep_guide["tips"] else ""),
+        "prep_guide": prep_guide,
         "caffeine_level": caffeine_level,
         "cost_per_cup_brl": cost_brl,
         "served_suggestion": str(raw_recipe.get("served_suggestion") or "Quente").strip(),
@@ -272,12 +307,8 @@ def validate_and_ground_tea_recipe(
         "diet_synergy": str(raw_recipe.get("diet_synergy") or "Zero calorias e excelente apoio de saciedade na dieta.").strip(),
         "estimated_rarity": str(raw_recipe.get("estimated_rarity") or "Alquimia").strip(),
         "xp_rarity": 90,
-        "duplicate_existing": {
-            "id": duplicate["id"],
-            "name": duplicate["name"],
-            "unlocked": duplicate["unlocked"],
-            "rating": duplicate["rating"],
-        } if duplicate else None,
+        "already_in_album": bool(album_check.get("exists")),
+        "duplicate_existing": duplicate,
     }
 
 
@@ -311,12 +342,13 @@ ALCHEMY_RECIPE_SCHEMA: dict[str, Any] = {
         "served_suggestion": {"type": "STRING"},
         "why_it_works": {"type": "STRING"},
         "diet_synergy": {"type": "STRING"},
+        "prep_tips": {"type": "STRING"},
         "estimated_rarity": {"type": "STRING"},
     },
     "required": [
         "name", "tagline", "has_base", "ingredients", "prep_method",
         "water_ml", "temp_c", "decoction_sec", "steep_sec",
-        "served_suggestion", "why_it_works", "diet_synergy", "estimated_rarity",
+        "served_suggestion", "why_it_works", "diet_synergy", "prep_tips", "estimated_rarity",
     ],
 }
 
@@ -1128,3 +1160,137 @@ async def sugerir_proxima_compra_granel(
         fallback_data=fallback,
         temperature=0.45,
     )
+
+
+# ---------- Fluxo 7: revisar_blend_album (Revisão Técnica, Dicas & Edição 1-Clique) ----------
+
+
+REVIEW_BLEND_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "review_summary": {"type": "STRING"},
+        "harmony_verdict": {"type": "STRING"},
+        "diet_and_timing_note": {"type": "STRING"},
+        "prep_steps": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "practical_tips": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "suggested_prep_tips_short": {"type": "STRING"},
+        "suggested_prep_method": {"type": "STRING"},
+        "suggested_temp_c": {"type": "INTEGER"},
+        "suggested_decoction_sec": {"type": "INTEGER"},
+        "suggested_steep_sec": {"type": "INTEGER"},
+    },
+    "required": [
+        "review_summary",
+        "harmony_verdict",
+        "diet_and_timing_note",
+        "prep_steps",
+        "practical_tips",
+        "suggested_prep_tips_short",
+        "suggested_prep_method",
+        "suggested_temp_c",
+        "suggested_decoction_sec",
+        "suggested_steep_sec",
+    ],
+}
+
+
+async def revisar_blend_album(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    blend_id: str,
+    user_note: str = "",
+) -> dict[str, Any]:
+    """
+    Fluxo 7: Revisa qualquer chá do álbum, entrega especificações passo a passo de preparo,
+    dicas técnicas de barista/alquimista e um patch editável aplicável em 1 clique no álbum.
+    """
+    blend = get_blend_by_id(maestri_db, blend_id)
+    payload = _build_chadex_ai_payload(base_db, maestri_db)
+    cfg = get_ai_config(maestri_db)
+    guide = blend.get("prep_guide") or build_prep_specifications(
+        ingredients=blend["ingredients"],
+        prep_method=blend["prep_method"],
+        water_ml=blend["water_ml"],
+        temp_c=blend["temp_c"],
+        decoction_sec=blend["decoction_sec"],
+        steep_sec=blend["steep_sec"],
+        custom_tips=blend.get("prep_tips") or "",
+    )
+
+    fallback = {
+        "blend_id": blend["id"],
+        "blend_name": blend["name"],
+        "review_summary": (
+            f"{blend['name']} ({'Com Base' if blend['has_base'] else 'Sem Base'} • {blend['total_grams']}g / {blend['water_ml']}ml) "
+            f"tem afinidade {blend['sommelier_affinity']}★ ({blend['sommelier_label']}) e custo de R$ {blend['cost_per_cup']:.2f}/xíc."
+        ),
+        "harmony_verdict": (
+            "Equilíbrio aromático sólido — siga a ordem de extração para não amargar nem diluir o corpo."
+            if blend["sommelier_affinity"] >= 3
+            else "Combinação experimental — controle rigorosamente tempo e temperatura para suavizar contrastes."
+        ),
+        "diet_and_timing_note": (
+            f"Cafeína: {blend['caffeine']} • Turno ideal: {blend['ideal_shift']}."
+            + (" Evite em até 1h pós-almoço/jantar por conter taninos." if blend.get("tannin_warning") else " Liberado em qualquer janela alimentar.")
+        ),
+        "prep_steps": guide["steps"],
+        "practical_tips": guide["tips"] or ["Mantenha a xícara ou panelinha tampada durante todo o tempo para reter os óleos essenciais."],
+        "suggested_prep_tips_short": " ".join(guide["tips"][:2]) if guide["tips"] else "Tampe durante o preparo e coe imediatamente no tempo indicado.",
+        "suggested_prep_method": blend["prep_method"],
+        "suggested_temp_c": blend["temp_c"],
+        "suggested_decoction_sec": blend["decoction_sec"],
+        "suggested_steep_sec": blend["steep_sec"],
+    }
+
+    user_prompt = json.dumps(
+        {
+            "task": (
+                "Revisar este chá específico do álbum do usuário e fornecer: diagnóstico sensorial/harmonia, "
+                "sinergia com dieta/horário/taninos, passo a passo exato de preparo (`prep_steps`), "
+                "3 a 4 dicas práticas (`practical_tips`) e sugestões técnicas de edição (`suggested_prep_tips_short`, "
+                "`suggested_prep_method`, `suggested_temp_c`, `suggested_decoction_sec`, `suggested_steep_sec`)."
+            ),
+            "nota_usuario": user_note or "Revisão técnica completa e dicas de preparo para extrair o melhor sabor.",
+            "blend": {
+                "id": blend["id"],
+                "name": blend["name"],
+                "has_base": blend["has_base"],
+                "architecture": blend["architecture"],
+                "prep_method": blend["prep_method"],
+                "water_ml": blend["water_ml"],
+                "temp_c": blend["temp_c"],
+                "decoction_sec": blend["decoction_sec"],
+                "steep_sec": blend["steep_sec"],
+                "caffeine": blend["caffeine"],
+                "cost_per_cup": blend["cost_per_cup"],
+                "rating": blend["rating"],
+                "quick_tags": blend["quick_tags"],
+                "ingredients": [
+                    {"id": i["id"], "name": i["name"], "grams": i["dose_g"], "prep_step": i.get("prep_step")}
+                    for i in blend["ingredients"]
+                ],
+            },
+            "hora_atual": payload["hora_atual"],
+            "corte_cafeina_ativo": payload["corte_cafeina_ativo"],
+        },
+        ensure_ascii=False,
+    )
+
+    res = await _execute_ai_feature(
+        maestri_db=maestri_db,
+        feature="chadex_review_blend",
+        model=cfg["model_fast"],
+        system_prompt=ALCHEMIST_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        response_schema=REVIEW_BLEND_SCHEMA,
+        use_cache=False,
+        fallback_data=fallback,
+        temperature=0.4,
+    )
+    if res["ok"] and isinstance(res.get("data"), dict):
+        d = res["data"]
+        d["blend_id"] = blend["id"]
+        d["blend_name"] = blend["name"]
+        if d.get("suggested_prep_method") not in VALID_PREP_METHODS:
+            d["suggested_prep_method"] = blend["prep_method"]
+    return res

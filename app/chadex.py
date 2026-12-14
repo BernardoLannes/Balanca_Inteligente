@@ -872,6 +872,7 @@ def _load_custom_blends(maestri_db: MaestriDB) -> list[dict[str, Any]]:
                 "steep_sec": int(rd.get("steep_sec") or 300),
                 "ideal_shift_override": (rd.get("ideal_shift") or "").strip(),
                 "description": rd.get("description") or "",
+                "prep_tips": rd.get("prep_tips") or "",
                 "is_boss": is_boss,
                 "is_custom": not is_boss,
                 "version": int(rd.get("version") or 1),
@@ -897,6 +898,123 @@ def find_duplicate_by_signature(maestri_db: MaestriDB, ingredient_ids: list[str]
         if c["canonical_signature"] == sig:
             return get_blend_by_id(maestri_db, c["id"])
     return None
+
+
+def check_blend_in_album(
+    maestri_db: MaestriDB,
+    ingredient_ids: list[str],
+    name: str | None = None,
+) -> dict[str, Any]:
+    """
+    Verifica se um chá já existe no álbum (1.040 com base + 79 sem base + 10 Boss + Custom/IA)
+    por assinatura canônica exata de ingredientes ou por nome normalizado.
+    """
+    sig = compute_canonical_signature(ingredient_ids)
+    by_sig = find_duplicate_by_signature(maestri_db, ingredient_ids) if sig else None
+    if by_sig:
+        return {
+            "exists": True,
+            "match_reason": "ingredients_signature",
+            "canonical_signature": sig,
+            "existing_blend": {
+                "id": by_sig["id"],
+                "name": by_sig["name"],
+                "architecture": by_sig["architecture"],
+                "rarity": by_sig["rarity"],
+                "has_base": by_sig["has_base"],
+                "unlocked": by_sig["unlocked"],
+                "rating": by_sig["rating"],
+                "prep_method": by_sig["prep_method"],
+                "prep_method_label": by_sig["prep_method_label"],
+            },
+        }
+    norm_n = _norm_text(name or "")
+    if norm_n:
+        for c in _load_custom_blends(maestri_db):
+            if _norm_text(c["name"]) == norm_n:
+                full = get_blend_by_id(maestri_db, c["id"])
+                return {
+                    "exists": True,
+                    "match_reason": "name",
+                    "canonical_signature": sig,
+                    "existing_blend": {
+                        "id": full["id"],
+                        "name": full["name"],
+                        "architecture": full["architecture"],
+                        "rarity": full["rarity"],
+                        "has_base": full["has_base"],
+                        "unlocked": full["unlocked"],
+                        "rating": full["rating"],
+                        "prep_method": full["prep_method"],
+                        "prep_method_label": full["prep_method_label"],
+                    },
+                }
+    return {"exists": False, "match_reason": None, "canonical_signature": sig, "existing_blend": None}
+
+
+def build_prep_specifications(
+    ingredients: list[dict[str, Any]],
+    prep_method: str,
+    water_ml: int,
+    temp_c: int,
+    decoction_sec: int,
+    steep_sec: int,
+    custom_tips: str = "",
+) -> dict[str, Any]:
+    """Gera especificações técnicas passo a passo e dicas práticas de preparo para qualquer blend."""
+    boil_items = [i for i in ingredients if i.get("prep_step") == "ferver"]
+    steep_items = [i for i in ingredients if i.get("prep_step") != "ferver"]
+    dec_min = max(1, int(round(decoction_sec / 60.0))) if decoction_sec > 0 else 0
+    steep_min = max(1, int(round(steep_sec / 60.0)))
+
+    steps: list[str] = []
+    if prep_method == "infusao_dupla" and dec_min > 0:
+        boil_txt = ", ".join(f"{i.get('short_name') or i['name']} ({i.get('dose_g') or i.get('grams')}g)" for i in boil_items) or "especiarias e frutas duras"
+        steep_txt = ", ".join(f"{i.get('short_name') or i['name']} ({i.get('dose_g') or i.get('grams')}g)" for i in steep_items) or "flores e folhas delicadas"
+        steps.append(f"1. Ferva {water_ml} ml de água em fogo baixo tampado com {boil_txt} por {dec_min} min.")
+        steps.append(f"2. Desligue o fogo (aguarde baixar para ~{temp_c}°C), adicione {steep_txt}, tampe e abafe por {steep_min} min.")
+        steps.append("3. Coe fino imediatamente para preservar aroma e evitar adstringência.")
+    elif prep_method == "decoccao_leve" and dec_min > 0:
+        all_txt = ", ".join(f"{i.get('short_name') or i['name']} ({i.get('dose_g') or i.get('grams')}g)" for i in ingredients)
+        steps.append(f"1. Leve {water_ml} ml de água com {all_txt} ao fogo baixo tampado por {dec_min} min em fervura branda.")
+        steps.append(f"2. Desligue o fogo e deixe descansar tampado por mais {steep_min} min para concentrar corpo e óleos essenciais.")
+        steps.append("3. Coe fino e sirva quente (ou resfrie com gelo se desejar gelado).")
+    elif prep_method == "cold_brew":
+        all_txt = ", ".join(f"{i.get('short_name') or i['name']} ({i.get('dose_g') or i.get('grams')}g)" for i in ingredients)
+        steps.append(f"1. Coloque {all_txt} em {water_ml} ml de água filtrada gelada dentro de jarra tampada.")
+        steps.append("2. Leve à geladeira por 6 a 10 horas (extração limpa sem amargor).")
+        steps.append("3. Coe e sirva com gelo.")
+    else:
+        all_txt = ", ".join(f"{i.get('short_name') or i['name']} ({i.get('dose_g') or i.get('grams')}g)" for i in ingredients)
+        steps.append(f"1. Aqueça {water_ml} ml de água até {temp_c}°C (não ferva se houver Chá Verde, Camomila ou Lavanda).")
+        steps.append(f"2. Despeje sobre {all_txt}, tampe bem para reter óleos voláteis e abafe por {steep_min} min.")
+        steps.append("3. Coe assim que o tempo encerrar.")
+
+    auto_tips: list[str] = []
+    ids = {str(i.get("id") or i.get("ingredient_id") or "").upper() for i in ingredients}
+    if "ESP_CARDAMOMO" in ids:
+        auto_tips.append("Esmague levemente a vagem de cardamomo antes de colocar na água para liberar o aroma.")
+    if "BASE_VERDE" in ids:
+        auto_tips.append("Chá Verde: respeite 80°C e 3 min exatos para não extrair taninos amargos.")
+    if "FLOR_LAVANDA" in ids:
+        auto_tips.append("Lavanda: nunca ferva e mantenha dose baixa (0,15g–0,25g) para não ficar perfumado demais.")
+    if "ESP_CACAU" in ids or "FRUT_COCO" in ids:
+        auto_tips.append("Cacau/Coco: a decocção tampada libera dulçor natural e corpo de sobremesa sem calorias.")
+    if "BASE_VERDE" in ids or "BASE_PRETO" in ids:
+        auto_tips.append("Atenção ao Ferro: evite tomar em até 1h após almoço/jantar rico em feijão ou lentilha.")
+    if custom_tips.strip():
+        auto_tips.insert(0, custom_tips.strip())
+
+    return {
+        "method": prep_method,
+        "method_label": PREP_METHOD_LABELS.get(prep_method, prep_method),
+        "water_ml": water_ml,
+        "temp_c": temp_c,
+        "decoction_min": dec_min,
+        "steep_min": steep_min,
+        "steps": steps,
+        "tips": auto_tips[:4],
+    }
 
 
 def preview_custom_recipe(
@@ -1101,12 +1219,36 @@ def create_custom_blend(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str
     ideal_shift = str(data.get("ideal_shift") or "").strip()
     subtitle_description = str(data.get("subtitle_description") or "").strip()
     description = str(data.get("description") or "").strip()
+    prep_tips = str(data.get("prep_tips") or "").strip()
     parent_blend_id = (str(data.get("parent_blend_id")).strip() if data.get("parent_blend_id") else None)
     version = max(1, int(data.get("version") or 1))
     if parent_blend_id and version == 1:
         version = 2
 
     sig = compute_canonical_signature(dedup_ings)
+    allow_duplicate = bool(data.get("allow_duplicate")) or bool(parent_blend_id)
+    upsert_if_exists = bool(data.get("upsert_if_exists"))
+
+    if not allow_duplicate:
+        existing = find_duplicate_by_signature(maestri_db, dedup_ings)
+        if existing:
+            if upsert_if_exists:
+                patch: dict[str, Any] = {}
+                if prep_tips:
+                    patch["prep_tips"] = prep_tips
+                if description and existing.get("is_custom"):
+                    patch["description"] = description
+                if patch:
+                    updated = update_tea_blend(maestri_db, existing["id"], patch)
+                    updated["already_existed_in_album"] = True
+                    return updated
+                existing["already_existed_in_album"] = True
+                return existing
+            raise ValueError(
+                f"Este chá já existe no álbum como '{existing['name']}' ({existing['id']}). "
+                "Edite o blend existente ou salve como refinamento (v2) indicando parent_blend_id."
+            )
+
     now = _now_iso()
 
     with maestri_db.connect() as conn:
@@ -1143,8 +1285,8 @@ def create_custom_blend(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str
                 description, is_boss, created_at,
                 canonical_signature, subtitle_description, architecture, has_base,
                 ingredients_json, prep_method, water_ml, temp_c,
-                decoction_sec, steep_sec, ideal_shift, version, parent_blend_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                decoction_sec, steep_sec, ideal_shift, version, parent_blend_id, prep_tips
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 blend_id,
@@ -1169,9 +1311,132 @@ def create_custom_blend(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str
                 ideal_shift,
                 version,
                 parent_blend_id,
+                prep_tips,
             ),
         )
     return get_blend_by_id(maestri_db, blend_id)
+
+
+def update_tea_blend(maestri_db: MaestriDB, blend_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Edita qualquer chá do álbum:
+    - Para blends em `tea_custom_blends` (Boss, Alquimia IA, Custom): atualiza nome, descrição,
+      ingredientes/gramas, método de preparo, temperaturas, tempos e `prep_tips` no banco.
+    - Para cards fixos do catálogo (`CHA-0001..1040`, `CHA-SB001..079`): salva `prep_tips` e `notes`
+      no card oficial (em `tea_blend_logs`) sem perder avaliações; se ingredientes/método forem alterados,
+      também permite criar versão customizada v2 vinculada.
+    """
+    bid = str(blend_id or "").strip()
+    if not bid:
+        raise ValueError("blend_id é obrigatório.")
+    now = _now_iso()
+
+    with maestri_db.connect() as conn:
+        row = conn.execute("SELECT * FROM tea_custom_blends WHERE id = ?", (bid,)).fetchone()
+
+    if row is not None:
+        jars_map = get_tea_jars_map(maestri_db)
+        rd = dict(row)
+        updates: dict[str, Any] = {}
+
+        if "name" in data and data["name"] is not None:
+            nm = str(data["name"]).strip()
+            if not nm:
+                raise ValueError("Nome do blend não pode ser vazio.")
+            updates["name"] = nm
+        for txt_col in ("subtitle_description", "description", "prep_tips", "ideal_shift", "rarity"):
+            if txt_col in data and data[txt_col] is not None:
+                updates[txt_col] = str(data[txt_col]).strip()
+        if "prep_method" in data and data["prep_method"] is not None:
+            pm = str(data["prep_method"]).strip().lower()
+            if pm in VALID_PREP_METHODS:
+                updates["prep_method"] = pm
+        if "water_ml" in data and data["water_ml"] is not None:
+            updates["water_ml"] = max(100, min(1000, int(data["water_ml"])))
+        if "temp_c" in data and data["temp_c"] is not None:
+            updates["temp_c"] = max(50, min(100, int(data["temp_c"])))
+        if "decoction_sec" in data and data["decoction_sec"] is not None:
+            updates["decoction_sec"] = max(0, min(1200, int(data["decoction_sec"])))
+        if "steep_sec" in data and data["steep_sec"] is not None:
+            updates["steep_sec"] = max(30, min(36000, int(data["steep_sec"])))
+        if "has_base" in data and data["has_base"] is not None:
+            updates["has_base"] = 1 if data["has_base"] else 0
+            if not data["has_base"]:
+                updates["base_id"] = ""
+        if "base_id" in data and data["base_id"] is not None:
+            b_val = str(data["base_id"]).strip().upper()
+            updates["base_id"] = b_val
+            if b_val:
+                updates["has_base"] = 1
+
+        # Atualização opcional de ingredientes/gramas
+        if ("ingredients" in data and data["ingredients"]) or ("ingredient_ids" in data and data["ingredient_ids"]):
+            raw_spec = data.get("ingredients") or []
+            dedup_ings: list[str] = []
+            ing_spec: list[dict[str, Any]] = []
+            if isinstance(raw_spec, list) and raw_spec:
+                for it in raw_spec:
+                    if not isinstance(it, dict):
+                        continue
+                    jid = str(it.get("ingredient_id") or it.get("id") or "").strip().upper()
+                    if not jid or jid in dedup_ings or jid not in jars_map:
+                        continue
+                    dedup_ings.append(jid)
+                    g = float(it.get("grams") or jars_map[jid].get("dose_base_free_g") or jars_map[jid]["dose_g"] or 0.5)
+                    ing_spec.append(
+                        {
+                            "ingredient_id": jid,
+                            "grams": round(max(0.05, g), 2),
+                            "role": str(it.get("role") or jars_map[jid]["group_type"].lower()),
+                            "prep_step": str(it.get("prep_step") or ("ferver" if jars_map[jid]["decoction_mode"] == "sim" else "abafar")),
+                        }
+                    )
+            else:
+                for i in (data.get("ingredient_ids") or []):
+                    jid = str(i).strip().upper()
+                    if jid and jid not in dedup_ings and jid in jars_map:
+                        dedup_ings.append(jid)
+            if not dedup_ings:
+                raise ValueError("Informe ao menos 1 ingrediente válido do estoque.")
+            updates["ingredient_ids_json"] = json.dumps(dedup_ings, ensure_ascii=False)
+            updates["canonical_signature"] = compute_canonical_signature(dedup_ings)
+            if ing_spec:
+                updates["ingredients_json"] = json.dumps(ing_spec, ensure_ascii=False)
+
+        if updates:
+            sets = ", ".join(f"{k} = ?" for k in updates.keys())
+            with maestri_db.connect() as conn:
+                conn.execute(
+                    f"UPDATE tea_custom_blends SET {sets} WHERE id = ?",
+                    [*updates.values(), bid],
+                )
+        return get_blend_by_id(maestri_db, bid)
+
+    # Caso contrário, verifica se é um card do catálogo estático (1.040 com base ou 79 sem base)
+    if bid not in STATIC_CATALOG_MAP:
+        raise KeyError(f"Blend '{bid}' não encontrado no álbum.")
+
+    prep_tips = data.get("prep_tips")
+    notes = data.get("notes") if data.get("notes") is not None else data.get("description")
+    with maestri_db.connect() as conn:
+        cur = conn.execute("SELECT * FROM tea_blend_logs WHERE blend_id = ?", (bid,)).fetchone()
+        if cur:
+            new_tips = str(prep_tips).strip() if prep_tips is not None else (cur["prep_tips"] or "")
+            new_notes = str(notes).strip() if notes is not None else (cur["notes"] or "")
+            conn.execute(
+                "UPDATE tea_blend_logs SET prep_tips = ?, notes = ?, updated_at = ? WHERE blend_id = ?",
+                (new_tips, new_notes, now, bid),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO tea_blend_logs (
+                    blend_id, rating, mode, times_drunk, notes, prep_tips, updated_at
+                ) VALUES (?, NULL, 'Quente', 0, ?, ?, ?)
+                """,
+                (bid, str(notes or "").strip(), str(prep_tips or "").strip(), now),
+            )
+    return get_blend_by_id(maestri_db, bid)
 
 
 def delete_custom_blend(maestri_db: MaestriDB, blend_id: str) -> dict[str, Any]:
@@ -1422,6 +1687,16 @@ def _hydrate_card(
     times_drunk = int(log.get("times_drunk") or 0) if log else 0
     unlocked_at = log.get("unlocked_at") if log else None
     notes = (log.get("notes") or "") if log else ""
+    prep_tips = ((log.get("prep_tips") or "") if log else "") or (blend_def.get("prep_tips") or "")
+    prep_guide = build_prep_specifications(
+        ingredients=ingredients,
+        prep_method=prep_method,
+        water_ml=water_ml,
+        temp_c=temp_c,
+        decoction_sec=decoction_sec,
+        steep_sec=steep_sec,
+        custom_tips=prep_tips,
+    )
     refinement_bonus = int(log.get("refinement_xp_bonus") or 0) if log else 0
     is_favorite = bool((log.get("is_favorite") if log else 0) or blend_def.get("is_favorite_def"))
     try:
@@ -1471,6 +1746,8 @@ def _hydrate_card(
         "decoction_sec": decoction_sec,
         "steep_sec": steep_sec,
         "steep_min": steep_min,
+        "prep_tips": prep_tips,
+        "prep_guide": prep_guide,
         "description": blend_def.get("description") or blend_def.get("subtitle_description") or "",
         "is_boss": bool(blend_def.get("is_boss")),
         "is_custom": bool(blend_def.get("is_custom")),
