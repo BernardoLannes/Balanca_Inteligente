@@ -43,7 +43,7 @@ AGENT_MODES: dict[str, dict[str, Any]] = {
         "id": "geral",
         "label": "Geral",
         "icon": "🧠",
-        "description": "Co-Piloto completo com autonomia sobre balança, dieta, treinos e CháDex.",
+        "description": "Quíron completo com autonomia sobre balança, dieta, treinos e CháDex.",
     },
     "treino": {
         "id": "treino",
@@ -664,7 +664,7 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
         ),
     }.get(
         mode,
-        "FOCO ATUAL: CO-PILOTO GERAL MAESTRI com autonomia completa sobre Treinos, Nutrição, Biometria e CháDex.",
+        "FOCO ATUAL: QUÍRON GERAL com autonomia completa sobre Treinos, Nutrição, Biometria e CháDex.",
     )
 
     actions_doc = """
@@ -703,7 +703,7 @@ REGRAS DE AUTONOMIA:
     )
 
     return (
-        "Você é o Co-Piloto Agêntico do Ecossistema Maestri — treinador, nutricionista analítico e sommelier pessoal integrado ao app. "
+        "Você é Quíron, o mentor sábio e estrategista pessoal do usuário (inspirado no centauro Quíron da mitologia grega — mestre em força física, ervas/infusões e estratégia). "
         f"{mode_focus}\n{exec_mode_note}\n{actions_doc}"
     )
 
@@ -723,7 +723,7 @@ async def chat_with_copilot(
     """
     clean_msg = (message or "").strip()
     if not clean_msg:
-        raise ValueError("Digite uma mensagem para o Co-Piloto Maestri.")
+        raise ValueError("Digite uma mensagem para Quíron.")
 
     clean_mode = mode if mode in AGENT_MODES else "geral"
     cfg = get_ai_config(maestri_db)

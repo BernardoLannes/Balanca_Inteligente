@@ -31,7 +31,7 @@
     const el = container();
     if (!el) return;
     if (!st.config) {
-      el.innerHTML = `<div class="m-card m-loading">Carregando Co-Piloto Maestri (Gemini)...</div>`;
+      el.innerHTML = `<div class="m-card m-loading">Carregando Quíron (Gemini)...</div>`;
     }
     try {
       const [cfg, foods, jars] = await Promise.all([
@@ -47,7 +47,7 @@
       window.dispatchEvent(new CustomEvent("maestri:ai-status", { detail: { configured: MaestriAPI.state.aiConfigured, config: cfg } }));
       render();
     } catch (err) {
-      el.innerHTML = `<div class="m-card"><div class="m-alert m-alert-danger">Erro ao carregar Co-Piloto IA: ${MaestriAPI.esc(err.message)}</div></div>`;
+      el.innerHTML = `<div class="m-card"><div class="m-alert m-alert-danger">Erro ao carregar Quíron: ${MaestriAPI.esc(err.message)}</div></div>`;
     }
   }
 
@@ -91,7 +91,7 @@
         <div class="m-card">
           <div class="m-card-head">
             <div>
-              <h2>🤖 Co-Piloto Maestri (Gemini API • Offline-First)</h2>
+              <h2>🏹 Quíron (Gemini API • Offline-First)</h2>
               <div class="m-muted">Chave nunca exibida em texto plano. Sem internet ou sem chave, todo o app continua 100% funcional localmente.</div>
             </div>
             <div class="m-row">
@@ -149,14 +149,14 @@
         <div class="m-card">
           <div class="m-card-head">
             <div>
-              <h2>💬 Perguntar ao Co-Piloto Maestri</h2>
-              <div class="m-xs">Responde usando seu peso real (7d/EMA), dieta ativa, micros, treinos P/E e estoque de chás (com fallback automático entre modelos em caso de pico).</div>
+              <h2>💬 Conversar com Quíron</h2>
+              <div class="m-xs">Responde usando seu peso real (7d/EMA), dieta ativa, micros, treinos P/E e estoque de chás (com fallback automático entre modelos Gemini 3.x).</div>
             </div>
           </div>
           <form onsubmit="MaestriCopilot.runAsk(event)" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
             <input type="text" id="cpAskInput" value="${esc(st.askQuestion)}" placeholder="Ex.: Como bater proteína hoje gastando menos? Ou qual chá zero cafeína fazer agora?" style="flex:1;min-width:240px" />
-            <button type="submit" class="btn-ai" ${aiBtnAttrs("Perguntar ao Co-Piloto")}>
-              ${st.busyAction === "ask" ? "⏳ Pensando..." : "✨ Perguntar"}
+            <button type="submit" class="btn-ai" ${aiBtnAttrs("Perguntar ao Quíron")}>
+              ${st.busyAction === "ask" ? "⏳ Pensando..." : "🏹 Perguntar"}
             </button>
           </form>
           <div class="m-row" style="gap:6px;margin-bottom:${st.askResult ? "12px" : "0"}">
@@ -164,7 +164,7 @@
             <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Qual melhor chá do meu estoque para tomar agora respeitando o horário?')">🍵 Melhor chá agora</button>
             <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Analise minha tendência de peso atual e diga se devo manter o Cutting Padrão')">⚖️ Avaliar ritmo do cutting</button>
           </div>
-          ${st.askResult ? renderAiResultHtml("Co-Piloto Maestri", st.askResult, { retryOnClick: "MaestriCopilot.retryAsk()" }) : ""}
+          ${st.askResult ? renderAiResultHtml("Quíron", st.askResult, { retryOnClick: "MaestriCopilot.retryAsk()" }) : ""}
         </div>
 
         <!-- Briefing Executivo + Leitor de Cupom Fiscal -->
@@ -262,7 +262,7 @@
             </div>
           </div>
 
-          ${st.quickResult ? renderAiResultHtml(st.quickResultTitle || "Resposta Co-Piloto", st.quickResult, { retryOnClick: "MaestriCopilot.retryLastQuick()" }) : ""}
+          ${st.quickResult ? renderAiResultHtml(st.quickResultTitle || "Resposta Quíron", st.quickResult, { retryOnClick: "MaestriCopilot.retryLastQuick()" }) : ""}
         </div>
       </div>
     `;
@@ -287,7 +287,7 @@
         body: payload,
       });
       await MaestriAPI.refreshAiStatus();
-      MaestriAPI.showToast("Configuração do Co-Piloto Gemini salva!", "ok");
+      MaestriAPI.showToast("Configuração do Quíron salva!", "ok");
       render();
     } catch (err) {
       MaestriAPI.showToast(`Erro ao salvar config: ${err.message}`, "err");
@@ -311,9 +311,9 @@
 
   /* ---------- GLOBAL ACTION RUNNER ---------- */
 
-  async function runAction(actionKey, payload = {}, title = "Co-Piloto Maestri") {
+  async function runAction(actionKey, payload = {}, title = "Quíron") {
     if (!MaestriAPI.state.aiConfigured) {
-      MaestriAPI.showToast("Configure a chave Gemini na aba Co-Piloto IA primeiro.", "warn");
+      MaestriAPI.showToast("Configure a chave Gemini na aba Quíron primeiro.", "warn");
       return null;
     }
     const endpointMap = {
@@ -369,7 +369,7 @@
         body: { question: q },
       });
     } catch (err) {
-      MaestriAPI.showToast(`Co-Piloto: ${err.message}`, "err");
+      MaestriAPI.showToast(`Quíron: ${err.message}`, "err");
     } finally {
       st.busyAction = "";
       render();
@@ -429,7 +429,7 @@
 
   async function openReceiptModal(opts = {}) {
     if (!MaestriAPI.state.aiConfigured) {
-      MaestriAPI.showToast("Leitor de Cupom Fiscal requer chave Gemini configurada na aba Co-Piloto IA.", "warn");
+      MaestriAPI.showToast("Leitor de Cupom Fiscal requer chave Gemini configurada na aba Quíron.", "warn");
       return;
     }
     if (!st.foods.length || !st.jars.length) {

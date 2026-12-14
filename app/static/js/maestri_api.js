@@ -193,7 +193,7 @@
 
   function aiBtnAttrs(featureLabel = "Recurso IA") {
     if (state.aiConfigured) return "";
-    return `disabled title="${esc(featureLabel)} indisponível: configure a chave Gemini na aba Co-Piloto IA"`;
+    return `disabled title="${esc(featureLabel)} indisponível: configure a chave Gemini na aba Quíron"`;
   }
 
   const AI_FIELD_LABELS = {

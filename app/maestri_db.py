@@ -272,7 +272,7 @@ SEED_BOSS_BLENDS: list[dict[str, Any]] = [
 MAESTRI_DEFAULT_SETTINGS: dict[str, str] = {
     "gemini_api_key": "",
     "gemini_model_fast": "gemini-3.5-flash-lite",
-    "gemini_model_deep": "gemini-2.5-pro",
+    "gemini_model_deep": "gemini-3.1-flash-lite",
     "caffeine_cutoff_hour": "16",
 }
 
@@ -735,6 +735,13 @@ class MaestriDB:
                     "INSERT OR IGNORE INTO maestri_settings (key, value) VALUES (?, ?)",
                     (k, v),
                 )
+            # Migra modelos 2.5 aposentados automaticamente para a família 3.x funcional
+            conn.execute(
+                "UPDATE maestri_settings SET value = 'gemini-3.5-flash-lite' WHERE key = 'gemini_model_fast' AND value IN ('gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash')"
+            )
+            conn.execute(
+                "UPDATE maestri_settings SET value = 'gemini-3.1-flash-lite' WHERE key = 'gemini_model_deep' AND value IN ('gemini-2.5-pro', 'gemini-2.5-flash')"
+            )
 
     def get_settings(self) -> dict[str, str]:
         with self.connect() as conn:

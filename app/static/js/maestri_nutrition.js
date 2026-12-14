@@ -807,7 +807,7 @@
         <div class="m-row" style="gap:8px">
           <input type="text" id="nightHungerContext" placeholder="Ex.: Vontade forte de doce após jantar, 22h30..." style="flex:1;min-width:200px" />
           <button type="button" class="btn-ai" ${aiBtnAttrs("Assistente Fome Noturna IA")} onclick="MaestriNutrition.runAiNightHunger()">
-            ✨ Consultar Co-Piloto IA
+            🏹 Consultar Quíron
           </button>
         </div>
         ${st.aiNightResult ? `<div style="margin-top:12px">${renderAiResultHtml("Co-Piloto Fome Noturna", st.aiNightResult)}</div>` : ""}
@@ -1363,7 +1363,7 @@
   async function runAiNightHunger() {
     const ctx = document.getElementById("nightHungerContext")?.value.trim() || "";
     try {
-      MaestriAPI.showToast("Consultando Co-Piloto de Fome Noturna...", "info");
+      MaestriAPI.showToast("Consultando Quíron sobre Fome Noturna...", "info");
       st.aiNightResult = await MaestriAPI.fetchJson("/api/maestri/ai/night-hunger", {
         method: "POST",
         body: { context_note: ctx },
@@ -1419,7 +1419,7 @@
     st.aiSaladBusy = true;
     render();
     try {
-      MaestriAPI.showToast("Analisando Salada Mix com Co-Piloto Maestri...", "info");
+      MaestriAPI.showToast("Analisando Salada Mix com Quíron...", "info");
       st.aiSaladResult = await MaestriAPI.fetchJson("/api/maestri/ai/salad-adjust", {
         method: "POST",
         body: { missing_food_ids: missingIds, available_food_ids: availIds, meal_key: mealKey },

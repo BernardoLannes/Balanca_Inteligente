@@ -21,37 +21,36 @@ from app.workouts import get_session, get_weekly_cross_dashboard, list_sessions
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_MODEL_FAST = "gemini-3.5-flash-lite"
-DEFAULT_MODEL_DEEP = "gemini-2.5-pro"
+DEFAULT_MODEL_DEEP = "gemini-3.1-flash-lite"
 MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,80}$")
 
 AVAILABLE_MODELS: list[dict[str, str]] = [
     {
         "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite (Padrão rápido / OCR)",
+        "label": "Gemini 3.5 Flash-Lite (Padrão rápido / Chat / OCR)",
         "tier": "fast",
     },
     {
-        "id": "gemini-2.5-flash-lite",
-        "label": "Gemini 2.5 Flash-Lite (Rápido / Backup)",
+        "id": "gemini-3.1-flash-lite",
+        "label": "Gemini 3.1 Flash-Lite (Estável / Backup automático)",
         "tier": "fast",
     },
     {
-        "id": "gemini-2.5-flash",
-        "label": "Gemini 2.5 Flash (Equilibrado)",
+        "id": "gemini-flash-lite-latest",
+        "label": "Gemini Flash-Lite Latest (Alias automático)",
         "tier": "balanced",
     },
     {
-        "id": "gemini-2.5-pro",
-        "label": "Gemini 2.5 Pro (Revisão semanal / Profundo)",
+        "id": "gemini-3.5-flash",
+        "label": "Gemini 3.5 Flash (Revisão profunda)",
         "tier": "deep",
     },
 ]
 
 FALLBACK_MODEL_CHAIN: list[str] = [
     "gemini-3.5-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
 ]
 
 # Palavras-chave para ajudar o match de cupons fiscais abreviados (PT-BR)
@@ -882,7 +881,7 @@ def _format_friendly_gemini_error(status_code: int, raw_text: str, api_key: str 
         )
     if status_code in (401, 403):
         return (
-            "Chave Gemini inválida ou sem permissão para este modelo (HTTP 403). Revise sua chave em Co-Piloto IA.",
+            "Chave Gemini inválida ou sem permissão para este modelo (HTTP 403). Revise sua chave na aba Quíron.",
             api_status or "PERMISSION_DENIED",
         )
     if status_code == 404:
@@ -986,7 +985,7 @@ async def _execute_ai_feature(
             "model_used": None,
             "error": (
                 "Chave GEMINI_API_KEY não configurada. O Ecossistema Maestri continua 100% funcional offline; "
-                "configure sua chave na aba Co-Piloto IA para habilitar respostas generativas."
+                "configure sua chave na aba Quíron para habilitar respostas generativas."
             ),
             "data": fallback_data or {},
         }
@@ -2060,7 +2059,7 @@ async def generate_weekly_briefing(
     }
 
     system_prompt = (
-        "Você é o Co-Piloto Executivo do Ecossistema Maestri (saúde, recomposição corporal, finanças alimentares e treino P/E). "
+        "Você é Quíron, mentor executivo pessoal (saúde, recomposição corporal, finanças alimentares e treino P/E). "
         "Analise os dados reais dos últimos 7 dias com objetividade e entregue de 1 a 3 ajustes práticos, específicos e mensuráveis."
     )
     user_prompt = json.dumps(
@@ -2128,7 +2127,7 @@ async def ask_copilot(
     """Pergunta livre ao Co-Piloto Maestri com contexto real de balança, dieta, treinos e CháDex."""
     q = (question or "").strip()
     if not q:
-        raise ValueError("Digite uma pergunta para o Co-Piloto Maestri.")
+        raise ValueError("Digite uma pergunta para Quíron.")
 
     cfg = get_ai_config(maestri_db)
     ctx = build_maestri_context(base_db, maestri_db)
@@ -2150,7 +2149,7 @@ async def ask_copilot(
     }
 
     system_prompt = (
-        "Você é o Co-Piloto Maestri pessoal do usuário. Tom direto, técnico, econômico e orientado a constância e execução. "
+        "Você é Quíron, o mentor pessoal do usuário (inspirado no centauro mestre de força física, ervas e estratégia). Tom direto, técnico, econômico e orientado a constância e execução. "
         "Responda em português do Brasil usando os números reais do contexto (balança, dieta, micros, treinos P/E e CháDex). "
         "Nunca invente dados que não estejam no contexto."
     )
@@ -2314,7 +2313,7 @@ async def adjust_salad_mix(
     }
 
     system_prompt = (
-        "Você é o Co-Piloto Nutricional Maestri. O usuário faz uma Salada Mix em lote semanal único (usada no Almoço e Jantar) "
+        "Você é Quíron, mentor nutricional analítico do usuário. O usuário faz uma Salada Mix em lote semanal único (usada no Almoço e Jantar) "
         "e marcou quais ingredientes estão disponíveis e quais estão em falta em casa. "
         "1) Proponha ajustes práticos de porção (em múltiplos de 5g) APENAS nos food_ids disponíveis na lista `available_items` "
         "(use exatamente os `food_id` fornecidos!) para manter saciedade, fibras e micros sem estourar calorias. "

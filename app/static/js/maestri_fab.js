@@ -68,10 +68,10 @@
     fab.id = "maestriFabBtn";
     fab.type = "button";
     fab.className = "m-fab";
-    fab.setAttribute("aria-label", "Abrir Co-Piloto Maestri IA");
+    fab.setAttribute("aria-label", "Abrir Quíron");
     fab.innerHTML = `
-      <span class="m-fab-ico">✨</span>
-      <span class="m-fab-text">Maestri IA</span>
+      <span class="m-fab-ico">🏹</span>
+      <span class="m-fab-text">Quíron</span>
       <span class="m-fab-dot" data-ai-status-dot></span>
     `;
     fab.addEventListener("click", () => toggle());
@@ -88,7 +88,7 @@
     drawer.id = "maestriDrawer";
     drawer.className = "m-drawer";
     drawer.setAttribute("role", "dialog");
-    drawer.setAttribute("aria-label", "Co-Piloto Maestri");
+    drawer.setAttribute("aria-label", "Quíron");
     backdrop.appendChild(drawer);
     document.body.appendChild(backdrop);
 
@@ -188,7 +188,7 @@
   }
 
   async function clearChat() {
-    if (!confirm("Limpar o histórico da conversa com o Co-Piloto?")) return;
+    if (!confirm("Limpar o histórico da conversa com Quíron?")) return;
     try {
       await MaestriAPI.fetchJson("/api/maestri/ai/chat/history", { method: "DELETE" });
       st.messages = [];
@@ -260,7 +260,7 @@
         refreshActiveModule();
         const okCount = ((res.message && res.message.actions) || []).filter((a) => a.ok && a.executed).length;
         if (okCount > 0) {
-          MaestriAPI.showToast(`✨ Co-Piloto executou ${okCount} alteração(ões) no app!`, "ok");
+          MaestriAPI.showToast(`🏹 Quíron executou ${okCount} alteração(ões) no app!`, "ok");
         }
       }
     } catch (err) {
@@ -278,6 +278,13 @@
       render();
       scrollBottom();
     }
+  }
+
+  function formatChatText(raw) {
+    const safe = MaestriAPI.esc(raw || "");
+    return safe
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
   }
 
   function renderMessage(m, idx) {
@@ -332,7 +339,7 @@
     const fuHtml = (followUps.length && idx === st.messages.length - 1 && !st.busy) ? `
       <div class="m-chat-followups">
         ${followUps.map((f) => `
-          <button type="button" class="m-chat-chip" onclick="MaestriFab.sendMessage(${JSON.stringify(f)})">${esc(f)}</button>
+          <button type="button" class="m-chat-chip" data-prompt="${esc(f)}" onclick="MaestriFab.sendMessage(this.dataset.prompt)">${esc(f)}</button>
         `).join("")}
       </div>
     ` : "";
@@ -341,7 +348,7 @@
       <div class="m-chat-msg is-ai">
         <div class="m-chat-bubble">
           ${m._error ? `<div class="m-ai-notice" style="margin-bottom:6px">${esc(m._error)}</div>` : ""}
-          <div style="white-space:pre-wrap;line-height:1.48">${esc(m.content)}</div>
+          <div style="white-space:pre-wrap;line-height:1.48">${formatChatText(m.content)}</div>
           ${hlHtml}
           ${actionsHtml}
           ${m.model_used ? `<div class="m-xs" style="margin-top:6px;opacity:0.75">✨ ${esc(m.model_used)}</div>` : ""}
@@ -361,7 +368,7 @@
     drawer.innerHTML = `
       <div class="m-drawer-head">
         <div class="m-row" style="gap:8px">
-          <strong style="font-size:0.98rem">✨ Co-Piloto Maestri</strong>
+          <strong style="font-size:0.98rem">🏹 Quíron</strong>
           <span class="m-badge ${configured ? "ok" : "warn"}" style="font-size:0.68rem">
             ${configured ? "● Online" : "○ Sem Chave"}
           </span>
@@ -396,10 +403,10 @@
       <div class="m-drawer-messages" id="mDrawerMessages">
         ${st.messages.length ? st.messages.map((m, idx) => renderMessage(m, idx)).join("") : `
           <div class="m-drawer-welcome">
-            <div style="font-size:1.5rem;margin-bottom:6px">✨</div>
-            <strong>Co-Piloto Agêntico Maestri</strong>
+            <div style="font-size:1.5rem;margin-bottom:6px">🏹</div>
+            <strong>Quíron — Mentor &amp; Estrategista</strong>
             <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Posso acompanhar seus treinos (P &amp; E), criar novos exercícios, alterar templates, renomear sessões, cadastrar novas comidas na dieta, ajustar metas e sugerir chás — tudo direto por aqui.
+              Treinador de maestria P &amp; E, nutricionista analítico e sommelier de ervas. Posso criar exercícios, alterar templates, renomear sessões, cadastrar novas comidas, ajustar metas e sugerir blends — tudo direto por aqui.
             </p>
           </div>
         `}
@@ -413,7 +420,7 @@
       <div class="m-drawer-quick">
         ${prompts.map((p) => `
           <button type="button" class="m-chat-chip" ${st.busy ? "disabled" : ""}
-            onclick="MaestriFab.sendMessage(${JSON.stringify(p.text)})">${esc(p.label)}</button>
+            data-prompt="${esc(p.text)}" onclick="MaestriFab.sendMessage(this.dataset.prompt)">${esc(p.label)}</button>
         `).join("")}
       </div>
 

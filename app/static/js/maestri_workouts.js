@@ -170,7 +170,7 @@
     el.innerHTML = `
       <div class="m-coach-banner" style="margin-bottom:14px">
         <div>
-          <strong style="font-size:0.92rem">🏋️ Coach Maestri IA (Autônomo)</strong>
+          <strong style="font-size:0.92rem">🏹 Quíron • Coach de Treino (Autônomo)</strong>
           <div class="m-xs">Acompanha sua maestria P/E, cria novos exercícios, altera templates e renomeia sessões direto pelo chat.</div>
         </div>
         <div class="m-row" style="gap:6px">
