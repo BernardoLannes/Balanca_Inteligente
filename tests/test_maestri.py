@@ -20,19 +20,26 @@ from app.biometrics import (
     update_biometrics,
 )
 from app.chadex import (
+    _build_base_free_catalog,
     _build_static_catalog,
     compute_badges,
+    compute_canonical_signature,
     compute_card_xp,
     compute_level_and_title,
     compute_rank,
     create_custom_blend,
     drink_blend,
+    find_duplicate_by_signature,
+    get_blend_by_id,
     get_chadex_overview,
+    get_tea_jars_map,
     list_tea_jars,
+    preview_custom_recipe,
     query_blends,
     rate_blend,
     spin_roulette,
 )
+from app.chadex_ai import validate_and_ground_tea_recipe
 from app.database import Database
 from app.export_service import export_maestri_csv, export_maestri_json, export_maestri_xlsx, import_maestri_json
 from app.gemini_service import (
@@ -407,10 +414,13 @@ class MaestriEcosystemTests(unittest.TestCase):
         after2 = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
         self.assertAlmostEqual(after2["FLOR_CAMOMILA"]["consumed_g"], 3.00, places=2)
 
-        # Overview verifica 12 badges, Boss Blends e total_catalog = 1040 (+ 5 Boss separados)
+        # Overview verifica 18 badges, 10 Boss Blends e total_catalog = 1119 (1040 com base + 79 sem base)
         ov = get_chadex_overview(self.maestri_db)
-        self.assertEqual(len(ov["badges"]), 12)
-        self.assertEqual(ov["profile"]["total_catalog"], 1040)
+        self.assertEqual(len(ov["badges"]), 18)
+        self.assertEqual(ov["profile"]["total_catalog"], 1119)
+        self.assertEqual(ov["profile"]["total_base_catalog"], 1040)
+        self.assertEqual(ov["profile"]["total_base_free_catalog"], 79)
+        self.assertEqual(ov["profile"]["total_boss"], 10)
         self.assertEqual(ov["profile"]["boss_unlocked"], 1)
         badge_map = {b["id"]: b["unlocked"] for b in ov["badges"]}
         self.assertTrue(badge_map["primeira_xicara"])
@@ -420,6 +430,121 @@ class MaestriEcosystemTests(unittest.TestCase):
         pick = spin_roulette(self.maestri_db)
         self.assertIn("blend", pick)
         self.assertIsNotNone(pick["blend"]["id"])
+
+    def test_chadex_v2_base_free_refinement_and_ai_grounding(self) -> None:
+        # 1. Catálogo Sem Base: exatas 79 tisanas (12 Puros, 39 Duplas, 28 Trios) sem duplicatas de assinatura
+        bf = _build_base_free_catalog()
+        self.assertEqual(len(bf), 79)
+        self.assertEqual(bf[0]["id"], "CHA-SB001")
+        self.assertEqual(bf[-1]["id"], "CHA-SB079")
+        bf_counts: dict[str, int] = {}
+        for item in bf:
+            self.assertFalse(item["has_base"])
+            bf_counts[item["rarity"]] = bf_counts.get(item["rarity"], 0) + 1
+        self.assertEqual(bf_counts["Comum"], 12)
+        self.assertEqual(bf_counts["Incomum"], 39)
+        self.assertEqual(bf_counts["Raro"], 28)
+
+        # Assinaturas canônicas únicas entre catálogo base (1040) e sem base (79)
+        all_base_sigs = {c["canonical_signature"] for c in _build_static_catalog()}
+        all_bf_sigs = {c["canonical_signature"] for c in bf}
+        self.assertEqual(len(all_bf_sigs), 79)
+        self.assertEqual(len(all_base_sigs & all_bf_sigs), 0)
+
+        # 2. Boss Blend Sem Base (CHA-L007: Cacau 1.5g + Coco 1.5g + Canela 0.6g + Cardamomo 0.2g)
+        l007 = get_blend_by_id(self.maestri_db, "CHA-L007")
+        self.assertFalse(l007["has_base"])
+        self.assertEqual(l007["prep_method"], "decoccao_leve")
+        self.assertEqual(l007["caffeine"], "Baixa")  # Nibs de Cacau = Baixa
+        self.assertAlmostEqual(l007["total_grams"], 3.8, places=2)
+
+        l006 = get_blend_by_id(self.maestri_db, "CHA-L006")
+        self.assertEqual(l006["caffeine"], "Zero")
+
+        # Baixa exata por gramas reais do Boss Sem Base
+        before = get_tea_jars_map(self.maestri_db)
+        r_l007 = rate_blend(
+            self.maestri_db,
+            "CHA-L007",
+            rating=7.0,
+            satiety=9.0,
+            balance=7.0,
+            quick_tags=["Aguado/Fraco"],
+            used_decoction=True,
+            log_cup=True,
+        )
+        after = get_tea_jars_map(self.maestri_db)
+        self.assertAlmostEqual(before["ESP_CACAU"]["remaining_g"] - after["ESP_CACAU"]["remaining_g"], 1.50, places=2)
+        self.assertAlmostEqual(before["FRUT_COCO"]["remaining_g"] - after["FRUT_COCO"]["remaining_g"], 1.50, places=2)
+        self.assertAlmostEqual(before["ESP_CANELA"]["remaining_g"] - after["ESP_CANELA"]["remaining_g"], 0.60, places=2)
+        self.assertAlmostEqual(before["ESP_CARDAMOMO"]["remaining_g"] - after["ESP_CARDAMOMO"]["remaining_g"], 0.20, places=2)
+        self.assertEqual(r_l007["refinement_bonus_awarded"], 0)
+
+        # 3. Refinamento v1 -> v2 (+40 XP quando v2 melhora >= +1.0 ponto!)
+        v2 = create_custom_blend(
+            self.maestri_db,
+            {
+                "name": "Cacau & Coco Speculoos (v2)",
+                "has_base": False,
+                "architecture": "alquimia_ia",
+                "ingredients": [
+                    {"ingredient_id": "ESP_CACAU", "grams": 1.8, "role": "chocolate", "prep_step": "ferver"},
+                    {"ingredient_id": "FRUT_COCO", "grams": 1.6, "role": "cremosidade", "prep_step": "ferver"},
+                    {"ingredient_id": "ESP_CANELA", "grams": 0.7, "role": "dulcor", "prep_step": "ferver"},
+                ],
+                "prep_method": "decoccao_leve",
+                "decoction_sec": 300,
+                "steep_sec": 180,
+                "parent_blend_id": "CHA-L007",
+                "version": 2,
+            },
+        )
+        self.assertEqual(v2["version"], 2)
+        self.assertFalse(v2["has_base"])
+        r_v2 = rate_blend(self.maestri_db, v2["id"], rating=8.8, quick_tags=["Perfeito", "Segurou Fome"], log_cup=True)
+        self.assertEqual(r_v2["refinement_bonus_awarded"], 40)
+        self.assertEqual(r_v2["blend"]["refinement_xp_bonus"], 40)
+
+        # 4. Detecção de duplicata via canonical_signature & Preview do Laboratório
+        dup = find_duplicate_by_signature(self.maestri_db, ["ESP_CANELA", "FRUT_LARANJA"])
+        self.assertIsNotNone(dup)
+        self.assertEqual(dup["canonical_signature"], compute_canonical_signature(["FRUT_LARANJA", "ESP_CANELA"]))
+        prev = preview_custom_recipe(
+            self.maestri_db,
+            [{"ingredient_id": "FRUT_LARANJA", "grams": 1.5}, {"ingredient_id": "ESP_CANELA", "grams": 0.8}],
+        )
+        self.assertFalse(prev["has_base"])
+        self.assertEqual(prev["prep_method"], "decoccao_leve")
+        self.assertIsNotNone(prev["duplicate"])
+
+        # 5. Grounding estrito de receita sem base retornada pela IA
+        jars_map = get_tea_jars_map(self.maestri_db)
+        grounded = validate_and_ground_tea_recipe(
+            {
+                "name": "Alquimia Teste IA",
+                "has_base": False,
+                "ingredients": [
+                    {"ingredient_id": "BASE_PRETO", "grams": 1.5},         # bloqueado por modo sem_base e zero_caffeine
+                    {"ingredient_id": "INGREDIENTE_FAKE", "grams": 2.0},   # bloqueado: não existe
+                    {"ingredient_id": "FRUT_COCO", "grams": 1.5},
+                    {"ingredient_id": "ESP_CANELA", "grams": 0.8},
+                    {"ingredient_id": "ESP_CARDAMOMO", "grams": 0.3},
+                ],
+                "prep_method": "infusao",  # deve corrigir p/ decoccao_leve porque tem itens duros sem base
+            },
+            jars_map,
+            force_zero_caffeine=True,
+            modo_base="sem_base_obrigatorio",
+            maestri_db=self.maestri_db,
+        )
+        self.assertFalse(grounded["has_base"])
+        self.assertEqual(grounded["caffeine_level"], "Zero")
+        self.assertNotIn("BASE_PRETO", grounded["ingredient_ids"])
+        self.assertNotIn("INGREDIENTE_FAKE", grounded["ingredient_ids"])
+        self.assertEqual(grounded["prep_method"], "decoccao_leve")
+        self.assertGreaterEqual(grounded["total_grams"], 1.0)
+        self.assertLessEqual(grounded["total_grams"], 6.0)
+        self.assertGreater(grounded["cost_per_cup_brl"], 0.0)
 
     # ---------- Módulo 5: Gemini API (Offline/Parsing/OCR) & Exportação ----------
 
@@ -704,6 +829,34 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(r_live.status_code, 200)
         self.assertIsNotNone(r_live.json().get("live_workout"))
         self.assertEqual(len(r_live.json()["live_workout"]["exercises"]), 2)
+
+        # CháDex 2.0: rotas de laboratório, analytics, missões e 6 fluxos Alquimista IA (offline-first)
+        self.assertEqual(client.get("/api/maestri/chadex/analytics").status_code, 200)
+        self.assertEqual(client.get("/api/maestri/chadex/quests").status_code, 200)
+        self.assertEqual(client.get("/api/maestri/chadex/blends?architecture=tisana_sem_base").status_code, 200)
+        r_prev = client.post(
+            "/api/maestri/chadex/lab/preview",
+            json={"ingredients": [{"ingredient_id": "FRUT_COCO", "grams": 1.5}, {"ingredient_id": "ESP_CANELA", "grams": 0.7}]},
+        )
+        self.assertEqual(r_prev.status_code, 200)
+        self.assertFalse(r_prev.json()["has_base"])
+
+        r_alc = client.post(
+            "/api/maestri/ai/chadex/create-alchemy",
+            json={"request_text": "Tisana sobremesa anti-fome", "modo_base": "sem_base_obrigatorio", "zero_caffeine": True},
+        )
+        self.assertEqual(r_alc.status_code, 200)
+        self.assertFalse(r_alc.json()["data"]["has_base"])
+        self.assertEqual(r_alc.json()["data"]["caffeine_level"], "Zero")
+
+        r_ref = client.post("/api/maestri/ai/chadex/refine-blend", json={"blend_id": "CHA-L007", "quick_tags": ["Aguado/Fraco"]})
+        self.assertEqual(r_ref.status_code, 200)
+        self.assertIn("v2_recipe", r_ref.json()["data"])
+
+        self.assertEqual(client.post("/api/maestri/ai/chadex/smart-challenge", json={"permitir_sem_base": True}).status_code, 200)
+        self.assertEqual(client.post("/api/maestri/ai/chadex/weekly-quests", json={"apply_to_db": True}).status_code, 200)
+        self.assertEqual(client.post("/api/maestri/ai/chadex/palate-profile").status_code, 200)
+        self.assertEqual(client.post("/api/maestri/ai/chadex/restock-suggest").status_code, 200)
 
 
 if __name__ == "__main__":

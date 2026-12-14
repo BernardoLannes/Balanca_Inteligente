@@ -798,8 +798,9 @@
             `).join("") : `
               <div class="m-muted">BOSS-02 Sobremesa Noturna (Camomila + Coco + Cacau + Canela), Camomila + Erva-Doce ou Capim-Limão + Hortelã.</div>
             `}
-            <div style="margin-top:8px">
-              <button type="button" class="small" onclick="MaestriAPI.switchTab('chadex')">🍵 Abrir ChaDex</button>
+            <div class="m-row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+              <button type="button" class="small primary" onclick="MaestriChadex && MaestriChadex.openNightHungerShortcut(false)">🧪 Tisanas Sem Base Anti-Fome</button>
+              <button type="button" class="small btn-ai" ${aiBtnAttrs("Tisana Sobremesa Sem Base")} onclick="MaestriChadex && MaestriChadex.openNightHungerShortcut(true)">✨ IA Criar Tisana Sobremesa</button>
             </div>
           </div>
 
@@ -823,7 +824,7 @@
             🏹 Consultar Quíron AI
           </button>
         </div>
-        ${st.aiNightResult ? `<div style="margin-top:12px">${renderAiResultHtml("Co-Piloto Fome Noturna", st.aiNightResult)}</div>` : ""}
+        ${st.aiNightResult ? `<div style="margin-top:12px">${renderAiResultHtml("Quíron AI — Fome Noturna", st.aiNightResult)}</div>` : ""}
       </div>
     `;
   }

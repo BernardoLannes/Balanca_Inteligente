@@ -6,6 +6,11 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from app.chadex_seeds import (
+    BOSS_BASE_UPGRADE_META,
+    SEED_BOSS_BLENDS_BASE_FREE,
+    TEA_JAR_V2_META,
+)
 from app.workout_seeds import (
     SEED_EQUIPMENT,
     SEED_EXERCISES_V2,
@@ -584,6 +589,43 @@ class MaestriDB:
                     surface TEXT NOT NULL DEFAULT 'rua',
                     notes TEXT NOT NULL DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS tea_tasting_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    blend_id TEXT NOT NULL,
+                    version_tested INTEGER NOT NULL DEFAULT 1,
+                    brewed_at TEXT NOT NULL,
+                    served_mode TEXT NOT NULL DEFAULT 'Quente',
+                    actual_temp_c INTEGER,
+                    actual_steep_sec INTEGER,
+                    used_decoction INTEGER NOT NULL DEFAULT 0,
+                    overall_score REAL,
+                    aroma_score REAL,
+                    flavor_score REAL,
+                    satiety_score REAL,
+                    balance_score REAL,
+                    quick_tags_json TEXT NOT NULL DEFAULT '[]',
+                    notes TEXT NOT NULL DEFAULT '',
+                    xp_awarded INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tea_tasting_logs_blend
+                    ON tea_tasting_logs(blend_id, brewed_at DESC);
+
+                CREATE TABLE IF NOT EXISTS tea_quests (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    quest_type TEXT NOT NULL DEFAULT 'semanal',
+                    criteria_json TEXT NOT NULL DEFAULT '{}',
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    target INTEGER NOT NULL DEFAULT 1,
+                    xp_reward INTEGER NOT NULL DEFAULT 100,
+                    status TEXT NOT NULL DEFAULT 'ativa',
+                    expires_at TEXT,
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
                 """
             )
 
@@ -617,6 +659,37 @@ class MaestriDB:
             self._ensure_column(conn, "workout_sets", "extra_load_kg", "REAL NOT NULL DEFAULT 0.0")
             self._ensure_column(conn, "workout_sets", "effective_load_kg", "REAL")
             self._ensure_column(conn, "workout_sets", "technical_failure", "INTEGER NOT NULL DEFAULT 0")
+
+            # Migrações idempotentes do CháDex 2.0 (Sem Base, Decocção, Versionamento v1->v2, Paladar)
+            self._ensure_column(conn, "tea_jars", "can_act_as_base", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_jars", "decoction_mode", "TEXT NOT NULL DEFAULT 'nao'")
+            self._ensure_column(conn, "tea_jars", "decoction_min", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_jars", "dose_base_free_g", "REAL")
+            self._ensure_column(conn, "tea_jars", "low_stock_alert_g", "REAL NOT NULL DEFAULT 10.0")
+            self._ensure_column(conn, "tea_jars", "flavor_tags_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "tea_jars", "notes", "TEXT NOT NULL DEFAULT ''")
+
+            self._ensure_column(conn, "tea_custom_blends", "canonical_signature", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "tea_custom_blends", "subtitle_description", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "tea_custom_blends", "architecture", "TEXT NOT NULL DEFAULT 'custom_usuario'")
+            self._ensure_column(conn, "tea_custom_blends", "has_base", "INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "tea_custom_blends", "ingredients_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "tea_custom_blends", "prep_method", "TEXT NOT NULL DEFAULT 'infusao'")
+            self._ensure_column(conn, "tea_custom_blends", "water_ml", "INTEGER NOT NULL DEFAULT 250")
+            self._ensure_column(conn, "tea_custom_blends", "temp_c", "INTEGER NOT NULL DEFAULT 95")
+            self._ensure_column(conn, "tea_custom_blends", "decoction_sec", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_custom_blends", "steep_sec", "INTEGER NOT NULL DEFAULT 300")
+            self._ensure_column(conn, "tea_custom_blends", "ideal_shift", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "tea_custom_blends", "version", "INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "tea_custom_blends", "parent_blend_id", "TEXT")
+            self._ensure_column(conn, "tea_custom_blends", "is_favorite", "INTEGER NOT NULL DEFAULT 0")
+
+            self._ensure_column(conn, "tea_blend_logs", "balance", "REAL")
+            self._ensure_column(conn, "tea_blend_logs", "best_score", "REAL")
+            self._ensure_column(conn, "tea_blend_logs", "quick_tags_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "tea_blend_logs", "is_favorite", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_blend_logs", "refinement_xp_bonus", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tea_blend_logs", "version_tested", "INTEGER NOT NULL DEFAULT 1")
 
             # Seed Maestri biometrics (row id=1)
             conn.execute(
@@ -901,13 +974,41 @@ class MaestriDB:
                     jar,
                 )
 
+            # Backfill idempotente dos metadados CháDex 2.0 nos 19 potinhos (sem tocar em bought_g/consumed_g)
+            for jid, meta in TEA_JAR_V2_META.items():
+                conn.execute(
+                    """
+                    UPDATE tea_jars
+                    SET can_act_as_base = ?,
+                        decoction_mode = CASE WHEN decoction_mode = 'nao' THEN ? ELSE decoction_mode END,
+                        decoction_min = CASE WHEN decoction_min = 0 THEN ? ELSE decoction_min END,
+                        dose_base_free_g = COALESCE(dose_base_free_g, ?),
+                        flavor_tags_json = CASE WHEN flavor_tags_json = '[]' OR flavor_tags_json = '' THEN ? ELSE flavor_tags_json END,
+                        notes = CASE WHEN notes = '' THEN ? ELSE notes END
+                    WHERE id = ?
+                    """,
+                    (
+                        1 if meta["can_act_as_base"] else 0,
+                        meta["decoction_mode"],
+                        int(meta["decoction_min"]),
+                        meta["dose_base_free_g"],
+                        json.dumps(meta["flavor_tags"], ensure_ascii=False),
+                        meta["notes"],
+                        jid,
+                    ),
+                )
+
             for boss in SEED_BOSS_BLENDS:
+                sig = "|".join(sorted(set(boss["ingredient_ids"])))
+                bmeta = BOSS_BASE_UPGRADE_META.get(boss["id"], {})
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO tea_custom_blends (
                         id, name, rarity, xp_rarity, base_id, ingredient_ids_json,
-                        description, is_boss, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        description, is_boss, created_at,
+                        canonical_signature, architecture, has_base, prep_method,
+                        water_ml, temp_c, decoction_sec, steep_sec, ideal_shift
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         boss["id"],
@@ -919,8 +1020,87 @@ class MaestriDB:
                         boss["description"],
                         boss["is_boss"],
                         now,
+                        sig,
+                        bmeta.get("architecture", "boss_blend"),
+                        int(bmeta.get("has_base", 1)),
+                        bmeta.get("prep_method", "infusao"),
+                        int(bmeta.get("water_ml", 250)),
+                        int(bmeta.get("temp_c", 95)),
+                        int(bmeta.get("decoction_sec", 0)),
+                        int(bmeta.get("steep_sec", 300)),
+                        bmeta.get("ideal_shift", ""),
                     ),
                 )
+                # Backfill de assinatura e preparo nos Boss Blends existentes
+                conn.execute(
+                    """
+                    UPDATE tea_custom_blends
+                    SET canonical_signature = CASE WHEN canonical_signature = '' THEN ? ELSE canonical_signature END,
+                        architecture = CASE WHEN is_boss = 1 THEN 'boss_blend' ELSE architecture END,
+                        prep_method = CASE WHEN prep_method = 'infusao' AND ? != 'infusao' THEN ? ELSE prep_method END,
+                        temp_c = CASE WHEN temp_c = 95 AND ? != 95 THEN ? ELSE temp_c END,
+                        decoction_sec = CASE WHEN decoction_sec = 0 AND ? > 0 THEN ? ELSE decoction_sec END,
+                        steep_sec = CASE WHEN steep_sec = 300 AND ? != 300 THEN ? ELSE steep_sec END,
+                        ideal_shift = CASE WHEN ideal_shift = '' THEN ? ELSE ideal_shift END
+                    WHERE id = ?
+                    """,
+                    (
+                        sig,
+                        bmeta.get("prep_method", "infusao"),
+                        bmeta.get("prep_method", "infusao"),
+                        int(bmeta.get("temp_c", 95)),
+                        int(bmeta.get("temp_c", 95)),
+                        int(bmeta.get("decoction_sec", 0)),
+                        int(bmeta.get("decoction_sec", 0)),
+                        int(bmeta.get("steep_sec", 300)),
+                        int(bmeta.get("steep_sec", 300)),
+                        bmeta.get("ideal_shift", ""),
+                        boss["id"],
+                    ),
+                )
+
+            # Seed dos 5 novos Boss Blends SEM BASE (CHA-L006 a CHA-L010)
+            for bf_boss in SEED_BOSS_BLENDS_BASE_FREE:
+                ing_ids = [item["ingredient_id"] for item in bf_boss["ingredients"]]
+                sig = "|".join(sorted(set(ing_ids)))
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO tea_custom_blends (
+                        id, name, rarity, xp_rarity, base_id, ingredient_ids_json,
+                        description, is_boss, created_at,
+                        canonical_signature, subtitle_description, architecture, has_base,
+                        ingredients_json, prep_method, water_ml, temp_c,
+                        decoction_sec, steep_sec, ideal_shift
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        bf_boss["id"],
+                        bf_boss["name"],
+                        bf_boss["rarity"],
+                        bf_boss["xp_rarity"],
+                        bf_boss["base_id"],
+                        json.dumps(ing_ids, ensure_ascii=False),
+                        bf_boss["description"],
+                        bf_boss["is_boss"],
+                        now,
+                        sig,
+                        bf_boss["subtitle_description"],
+                        bf_boss["architecture"],
+                        bf_boss["has_base"],
+                        json.dumps(bf_boss["ingredients"], ensure_ascii=False),
+                        bf_boss["prep_method"],
+                        bf_boss["water_ml"],
+                        bf_boss["temp_c"],
+                        bf_boss["decoction_sec"],
+                        bf_boss["steep_sec"],
+                        bf_boss["ideal_shift"],
+                    ),
+                )
+
+            # Backfill best_score em tea_blend_logs existentes
+            conn.execute(
+                "UPDATE tea_blend_logs SET best_score = rating WHERE best_score IS NULL AND rating IS NOT NULL"
+            )
 
             for k, v in MAESTRI_DEFAULT_SETTINGS.items():
                 conn.execute(

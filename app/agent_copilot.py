@@ -989,9 +989,11 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
             "adicione/ajuste itens nas refeições, troque modos de dieta e ajuste a disponibilidade da salada."
         ),
         "chadex": (
-            "FOCO ATUAL: SOMMELIER DO CHÁDEX. "
-            "Respeite rigorosamente o corte de cafeína após o horário configurado, crie Boss Blends personalizados usando apenas tea_jar_ids existentes "
-            "e registre xícaras tomadas."
+            "FOCO ATUAL: ALQUIMISTA & SOMMELIER DO CHÁDEX 2.0. "
+            "Você NÃO é obrigado a usar folha/erva base — sinta-se livre para criar tisanas SEM BASE (frutas, especiarias, cacau, coco, flores) "
+            "com gramas exatas (2,5g a 4,5g/250ml) e método decoccao_leve ou infusao_dupla quando houver itens duros. "
+            "Respeite rigorosamente o corte de cafeína após o horário configurado e o Guardião de Ferro após refeições, "
+            "use apenas tea_jar_ids existentes e registre xícaras tomadas."
         ),
         "executivo": (
             "FOCO ATUAL: REVISÃO EXECUTIVA & METAS. "
@@ -1023,7 +1025,7 @@ AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary
 17. set_salad_availability: {"food_id","enabled":true|false}
 18. update_biometrics: {"target_weight_kg?","goal_title?","goal_deadline?","activity_level?","body_fat_pct?","weight_source?","auto_scale_enabled?"}
 19. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
-20. create_custom_tea_blend: {"name","base_id","ingredient_ids":["BASE_...","..."],"description","is_boss":true}
+20. create_custom_tea_blend: {"name","has_base":false|true,"base_id?":null|"BASE_...","architecture":"alquimia_ia|tisana_sem_base|boss_blend|custom_usuario","ingredients":[{"ingredient_id","grams":1.2,"role":"...","prep_step":"ferver|abafar"}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","temp_c":95,"decoction_sec":240,"steep_sec":180,"description","is_boss":false}
 21. log_tea_cup: {"blend_id","cups":1}
 
 REGRAS DE AUTONOMIA:

@@ -35,6 +35,8 @@ EXPORT_TABLE_ORDER: tuple[str, ...] = (
     "tea_jars",
     "tea_custom_blends",
     "tea_blend_logs",
+    "tea_tasting_logs",
+    "tea_quests",
     "maestri_settings",
 )
 
@@ -79,14 +81,30 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "tea_jars": (
         "id", "name", "group_type", "caffeine", "temp_c", "steep_min",
         "bought_g", "consumed_g", "price_per_kg", "dose_g", "base_dose_g",
+        "can_act_as_base", "decoction_mode", "decoction_min", "dose_base_free_g",
+        "low_stock_alert_g", "flavor_tags_json", "notes",
     ),
     "tea_custom_blends": (
         "id", "name", "rarity", "xp_rarity", "base_id", "ingredient_ids_json",
         "description", "is_boss", "created_at",
+        "canonical_signature", "subtitle_description", "architecture", "has_base",
+        "ingredients_json", "prep_method", "water_ml", "temp_c",
+        "decoction_sec", "steep_sec", "ideal_shift", "version", "parent_blend_id", "is_favorite",
     ),
     "tea_blend_logs": (
-        "blend_id", "rating", "aroma", "flavor", "satiety", "mode",
-        "times_drunk", "unlocked_at", "notes", "updated_at",
+        "blend_id", "rating", "best_score", "aroma", "flavor", "satiety", "balance", "mode",
+        "times_drunk", "unlocked_at", "notes", "quick_tags_json", "is_favorite",
+        "refinement_xp_bonus", "version_tested", "updated_at",
+    ),
+    "tea_tasting_logs": (
+        "id", "blend_id", "version_tested", "brewed_at", "served_mode",
+        "actual_temp_c", "actual_steep_sec", "used_decoction",
+        "overall_score", "aroma_score", "flavor_score", "satiety_score", "balance_score",
+        "quick_tags_json", "notes", "xp_awarded",
+    ),
+    "tea_quests": (
+        "id", "title", "description", "quest_type", "criteria_json",
+        "progress", "target", "xp_reward", "status", "expires_at", "created_at", "completed_at",
     ),
     "maestri_settings": ("key", "value"),
 }
@@ -108,6 +126,8 @@ TABLE_PK: dict[str, tuple[str, ...]] = {
     "tea_jars": ("id",),
     "tea_custom_blends": ("id",),
     "tea_blend_logs": ("blend_id",),
+    "tea_tasting_logs": ("id",),
+    "tea_quests": ("id",),
     "maestri_settings": ("key",),
 }
 
@@ -125,7 +145,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "workout_sessions": ("session_date", "modality"),
     "workout_sets": ("session_id", "exercise_id", "exercise_name"),
     "tea_jars": ("id", "name", "group_type"),
-    "tea_custom_blends": ("id", "name", "base_id", "ingredient_ids_json"),
+    "tea_custom_blends": ("id", "name", "ingredient_ids_json"),
     "tea_blend_logs": ("blend_id",),
     "maestri_settings": ("key",),
 }

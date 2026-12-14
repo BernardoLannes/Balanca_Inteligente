@@ -13,6 +13,14 @@ from app.agent_copilot import (
     execute_agent_actions,
     list_chat_messages,
 )
+from app.chadex_ai import (
+    analise_perfil_paladar,
+    criar_blend_alquimico,
+    desafio_do_dia_inteligente,
+    diagnosticar_e_melhorar_blend,
+    gerar_missoes_semanais,
+    sugerir_proxima_compra_granel,
+)
 from app.export_service import (
     export_maestri_csv,
     export_maestri_json,
@@ -423,6 +431,93 @@ async def api_workout_weekly_review(
         get_maestri_db(),
         force_refresh=p.force_refresh,
     )
+
+
+# ---------- CháDex 2.0: 6 Fluxos Alquimista Quíron AI ----------
+
+
+class ChadexAlchemyCreatePayload(BaseModel):
+    request_text: str = Field(default="", max_length=600)
+    modo_base: str = Field(default="livre", pattern="^(livre|sem_base_obrigatorio|com_base)$")
+    zero_caffeine: bool | None = None
+
+
+class ChadexRefinePayload(BaseModel):
+    blend_id: str = Field(..., min_length=1, max_length=40)
+    feedback: str = Field(default="", max_length=600)
+    quick_tags: list[str] | None = None
+
+
+class ChadexSmartChallengePayload(BaseModel):
+    goal: str = Field(default="", max_length=120)
+    permitir_sem_base: bool = True
+
+
+class ChadexWeeklyQuestsPayload(BaseModel):
+    apply_to_db: bool = True
+
+
+@router.post("/ai/chadex/create-alchemy")
+async def api_chadex_create_alchemy(
+    payload: ChadexAlchemyCreatePayload | None = Body(default=None),
+):
+    p = payload or ChadexAlchemyCreatePayload()
+    return await criar_blend_alquimico(
+        get_base_db(),
+        get_maestri_db(),
+        request_text=p.request_text,
+        modo_base=p.modo_base,
+        zero_caffeine=p.zero_caffeine,
+    )
+
+
+@router.post("/ai/chadex/refine-blend")
+async def api_chadex_refine_blend(payload: ChadexRefinePayload):
+    try:
+        return await diagnosticar_e_melhorar_blend(
+            get_base_db(),
+            get_maestri_db(),
+            blend_id=payload.blend_id,
+            feedback=payload.feedback,
+            quick_tags=payload.quick_tags,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/chadex/smart-challenge")
+async def api_chadex_smart_challenge(
+    payload: ChadexSmartChallengePayload | None = Body(default=None),
+):
+    p = payload or ChadexSmartChallengePayload()
+    return await desafio_do_dia_inteligente(
+        get_base_db(),
+        get_maestri_db(),
+        goal=p.goal,
+        permitir_sem_base=p.permitir_sem_base,
+    )
+
+
+@router.post("/ai/chadex/weekly-quests")
+async def api_chadex_weekly_quests(
+    payload: ChadexWeeklyQuestsPayload | None = Body(default=None),
+):
+    p = payload or ChadexWeeklyQuestsPayload()
+    return await gerar_missoes_semanais(
+        get_base_db(),
+        get_maestri_db(),
+        apply_to_db=p.apply_to_db,
+    )
+
+
+@router.post("/ai/chadex/palate-profile")
+async def api_chadex_palate_profile():
+    return await analise_perfil_paladar(get_base_db(), get_maestri_db())
+
+
+@router.post("/ai/chadex/restock-suggest")
+async def api_chadex_restock_suggest():
+    return await sugerir_proxima_compra_granel(get_base_db(), get_maestri_db())
 
 
 # ---------- Export & Import Routes ----------
