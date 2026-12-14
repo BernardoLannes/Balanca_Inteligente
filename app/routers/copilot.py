@@ -27,6 +27,7 @@ from app.chadex_ai import (
     diagnosticar_e_melhorar_blend,
     gerar_missoes_semanais,
     revisar_blend_album,
+    sommelier_proativo_ia,
     sugerir_proxima_compra_granel,
 )
 from app.export_service import (
@@ -528,6 +529,11 @@ class ChadexReviewPayload(BaseModel):
     user_note: str = Field(default="", max_length=600)
 
 
+class ChadexSommelierProactivePayload(BaseModel):
+    weather: str = Field(default="ameno", max_length=20)
+    room_temp_c: float | None = Field(default=None, ge=-10.0, le=55.0)
+
+
 @router.post("/ai/chadex/restock-suggest")
 async def api_chadex_restock_suggest():
     return await sugerir_proxima_compra_granel(get_base_db(), get_maestri_db())
@@ -544,6 +550,19 @@ async def api_chadex_review_blend(payload: ChadexReviewPayload):
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/ai/chadex/sommelier-proactive")
+async def api_chadex_sommelier_proactive(
+    payload: ChadexSommelierProactivePayload | None = Body(default=None),
+):
+    p = payload or ChadexSommelierProactivePayload()
+    return await sommelier_proativo_ia(
+        get_base_db(),
+        get_maestri_db(),
+        weather=p.weather,
+        room_temp_c=p.room_temp_c,
+    )
 
 
 # ---------- Biometria & Nutrição: 5 Fluxos Quíron AI ----------

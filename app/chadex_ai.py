@@ -1294,3 +1294,122 @@ async def revisar_blend_album(
         if d.get("suggested_prep_method") not in VALID_PREP_METHODS:
             d["suggested_prep_method"] = blend["prep_method"]
     return res
+
+
+# ---------- Fluxo 8: sommelier_proativo_ia ("Sommelier Agora" aprofundado sob demanda) ----------
+
+
+SOMMELIER_PROACTIVE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "greeting_headline": {"type": "STRING"},
+        "top_pick_blend_id": {"type": "STRING"},
+        "why_now": {"type": "STRING"},
+        "recommended_volume_ml": {"type": "INTEGER"},
+        "recommended_style": {"type": "STRING"},
+        "ritual_tip": {"type": "STRING"},
+        "second_infusion_tip": {"type": "STRING"},
+    },
+    "required": [
+        "greeting_headline",
+        "top_pick_blend_id",
+        "why_now",
+        "recommended_volume_ml",
+        "recommended_style",
+        "ritual_tip",
+        "second_infusion_tip",
+    ],
+}
+
+
+async def sommelier_proativo_ia(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    weather: str = "ameno",
+    room_temp_c: float | None = None,
+) -> dict[str, Any]:
+    """
+    Fluxo 8: Aprofunda sob demanda o card 'Sommelier Agora' com justificativa personalizada
+    cruzando horário, clima, treino do dia, dieta, taninos e paladar histórico.
+    """
+    from app.chadex_v3 import get_sommelier_now
+
+    local_now = get_sommelier_now(maestri_db, weather=weather, room_temp_c=room_temp_c)
+    payload = _build_chadex_ai_payload(base_db, maestri_db)
+    cfg = get_ai_config(maestri_db)
+
+    picks = local_now.get("picks") or []
+    top_pick = picks[0]["blend"] if picks else None
+    top_style = picks[0]["suggested_style"] if picks else "infusao"
+
+    fallback = {
+        "greeting_headline": local_now["headline"],
+        "top_pick_blend_id": top_pick["id"] if top_pick else "",
+        "top_pick_name": top_pick["name"] if top_pick else "Tisana Livre",
+        "why_now": " • ".join(local_now.get("signals") or []) or "Recomendação calibrada para seu momento atual.",
+        "recommended_volume_ml": 350 if local_now["weather"] == "calor" else 250,
+        "recommended_style": top_style,
+        "ritual_tip": (
+            "No calor, faça Flash Brew (dose concentrada x1,35 em água quente e despeje direto sobre bastante gelo) para preservar aroma sem diluir."
+            if local_now["weather"] == "calor"
+            else "Tampe durante toda a extração e sinta o aroma antes do primeiro gole para calibrar sua avaliação sensorial."
+        ),
+        "second_infusion_tip": "Se usar folhas inteiras ou especiarias em pedaços, aproveite a 2ª infusão adicionando +45s (0g extra de estoque).",
+        "local_context": local_now,
+    }
+
+    compact_picks = [
+        {
+            "slot": p["slot_label"],
+            "style": p["suggested_style"],
+            "id": p["blend"]["id"],
+            "name": p["blend"]["name"],
+            "has_base": p["blend"]["has_base"],
+            "caffeine": p["blend"]["caffeine"],
+            "prep_method": p["blend"]["prep_method"],
+            "ingredients": [i["short_name"] for i in p["blend"]["ingredients"]],
+        }
+        for p in picks
+    ]
+
+    user_prompt = json.dumps(
+        {
+            "task": (
+                "Atue como Sommelier Proativo do CháDex para o momento EXATO do usuário. "
+                "Escolha 1 blend entre `opcoes_contextuais` (`top_pick_blend_id`), justifique por que ele faz sentido "
+                "agora (clima, hora, treino, dieta, taninos, paladar) e dê dica prática de volume (250/350/500ml), "
+                "estilo (infusao/decoccao_leve/infusao_dupla/flash_brew/cold_brew) e se vale 2ª infusão."
+            ),
+            "clima": local_now["weather"],
+            "temperatura_ambiente_c": room_temp_c,
+            "sinais": local_now["signals"],
+            "treino_hoje": local_now["trained_today"],
+            "opcoes_contextuais": compact_picks,
+            "paladar": payload["perfil_paladar"],
+        },
+        ensure_ascii=False,
+    )
+
+    res = await _execute_ai_feature(
+        maestri_db=maestri_db,
+        feature="chadex_sommelier_proactive",
+        model=cfg["model_fast"],
+        system_prompt=ALCHEMIST_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        response_schema=SOMMELIER_PROACTIVE_SCHEMA,
+        use_cache=False,
+        fallback_data=fallback,
+        temperature=0.5,
+    )
+
+    if res["ok"] and isinstance(res.get("data"), dict):
+        d = res["data"]
+        valid_ids = {p["blend"]["id"]: p["blend"]["name"] for p in picks}
+        chosen_id = str(d.get("top_pick_blend_id") or "").strip()
+        if chosen_id not in valid_ids and top_pick:
+            chosen_id = top_pick["id"]
+            d["top_pick_blend_id"] = chosen_id
+        d["top_pick_name"] = valid_ids.get(chosen_id, top_pick["name"] if top_pick else "")
+        d["local_context"] = local_now
+
+    return res

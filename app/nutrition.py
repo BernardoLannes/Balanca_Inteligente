@@ -1412,6 +1412,10 @@ def get_shopping_list(
     bulk_total_cost = round(bulk_total_cost, 2)
     grand_total_cost = round(market_total_cost + bulk_total_cost, 2)
 
+    from app.chadex_v3 import get_tea_restock_shopping_items
+    tea_restock_items = get_tea_restock_shopping_items(maestri_db)
+    tea_restock_total_cost = round(sum(float(x.get("estimated_cost") or 0.0) for x in tea_restock_items), 2)
+
     return {
         "days": period_days,
         "weight_kg": ev["weight_kg"],
@@ -1426,6 +1430,8 @@ def get_shopping_list(
         "grand_total_cost": grand_total_cost,
         "grand_exact_cost": round(market_exact_cost + bulk_exact_cost, 2),
         "daily_cost_exact": ev["totals"]["cost_daily"],
+        "tea_restock_items": tea_restock_items,
+        "tea_restock_total_cost": tea_restock_total_cost,
     }
 
 

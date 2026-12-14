@@ -626,6 +626,34 @@ class MaestriDB:
                     created_at TEXT NOT NULL,
                     completed_at TEXT
                 );
+
+                CREATE TABLE IF NOT EXISTS tea_jar_purchases (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    jar_id TEXT NOT NULL,
+                    purchased_at TEXT NOT NULL,
+                    grams_added REAL NOT NULL DEFAULT 0.0,
+                    price_per_kg REAL NOT NULL DEFAULT 0.0,
+                    total_cost_brl REAL NOT NULL DEFAULT 0.0,
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    lot_code TEXT NOT NULL DEFAULT '',
+                    expires_at TEXT,
+                    notes TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tea_jar_purchases_jar
+                    ON tea_jar_purchases(jar_id, purchased_at DESC);
+
+                CREATE TABLE IF NOT EXISTS tea_cold_brews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    blend_id TEXT NOT NULL,
+                    blend_name TEXT NOT NULL DEFAULT '',
+                    volume_ml INTEGER NOT NULL DEFAULT 500,
+                    started_at TEXT NOT NULL,
+                    ready_at TEXT NOT NULL,
+                    duration_hours REAL NOT NULL DEFAULT 8.0,
+                    status TEXT NOT NULL DEFAULT 'em_infusao',
+                    notes TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
 
@@ -668,6 +696,16 @@ class MaestriDB:
             self._ensure_column(conn, "tea_jars", "low_stock_alert_g", "REAL NOT NULL DEFAULT 10.0")
             self._ensure_column(conn, "tea_jars", "flavor_tags_json", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column(conn, "tea_jars", "notes", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "tea_jars", "lot_code", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "tea_jars", "expires_at", "TEXT")
+
+            self._ensure_column(conn, "tea_tasting_logs", "volume_ml", "INTEGER NOT NULL DEFAULT 250")
+            self._ensure_column(conn, "tea_tasting_logs", "infusion_number", "INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "tea_tasting_logs", "prep_style", "TEXT NOT NULL DEFAULT 'infusao'")
+            self._ensure_column(conn, "tea_tasting_logs", "body_score", "REAL")
+            self._ensure_column(conn, "tea_tasting_logs", "sweetness_score", "REAL")
+            self._ensure_column(conn, "tea_tasting_logs", "acidity_score", "REAL")
+            self._ensure_column(conn, "tea_tasting_logs", "bitterness_score", "REAL")
 
             self._ensure_column(conn, "tea_custom_blends", "canonical_signature", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "tea_custom_blends", "subtitle_description", "TEXT NOT NULL DEFAULT ''")

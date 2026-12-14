@@ -1,7 +1,6 @@
 /* ==========================================================================
-   Módulo 4: CháDex 2.0 — Álbum (1.119 Blends Com & Sem Base + 10 Boss Blends),
-   Timer Interativo (Infusão & Decocção Dupla), Laboratório Alquímico Livre,
-   6 Fluxos Alquimista Quíron AI, Maestria por Potinho, Missões, Radar & 18 Badges
+   Módulo 4: CháDex 3.0 — Sommelier Agora, Roda de Sabores SVG, Modo Coleção,
+   Escala de Volume, 2ª Infusão, Flash/Cold Brew, Comparador, Streak & 24 Badges
    ========================================================================== */
 (function () {
   "use strict";
@@ -33,12 +32,20 @@
       rarity: "",
       caffeine: "",
       status: "",
+      flavor_family: "",
+      mood: "",
       only_in_stock: false,
       high_stock_only: false,
       sort: "id",
       limit: 60,
       offset: 0,
     },
+    viewMode: "standard", // standard | collector
+    compareIds: [],
+    weather: "ameno", // calor | ameno | frio | chuva
+    sommelierNow: null,
+    sommelierAiResult: null,
+    showWheel: true,
     rouletteGoal: "",
     rouletteBlend: null,
     smartChallengeResult: null,
@@ -61,7 +68,7 @@
     questsBusy: false,
     busyAction: "",
     searchDebounce: null,
-    // Timer Interativo
+    // Timer Interativo 3.0
     timer: {
       intervalId: null,
       blend: null,
@@ -70,6 +77,10 @@
       remainingSec: 0,
       running: false,
       finished: false,
+      volumeMl: 250,
+      prepStyle: "infusao",
+      infusionNumber: 1,
+      coldBrewHours: 8,
     },
   };
 
@@ -81,15 +92,17 @@
     const el = container();
     if (!el) return;
     if (!st.overview) {
-      el.innerHTML = `<div class="m-card m-loading">Carregando CháDex 2.0, estoque do bar, missões e conquistas...</div>`;
+      el.innerHTML = `<div class="m-card m-loading">Carregando CháDex 3.0, Sommelier contextual, estoque do bar e conquistas...</div>`;
     }
     try {
-      const [ov, jars] = await Promise.all([
+      const [ov, jars, som] = await Promise.all([
         MaestriAPI.fetchJson("/api/maestri/chadex/overview"),
         MaestriAPI.fetchJson("/api/maestri/chadex/jars"),
+        MaestriAPI.fetchJson(`/api/maestri/chadex/sommelier-now?weather=${encodeURIComponent(st.weather)}`).catch(() => null),
       ]);
       st.overview = ov;
       st.jars = Array.isArray(jars) ? jars : (jars.items || jars.jars || []);
+      if (som) st.sommelierNow = som;
       if (st.overview.caffeine_cutoff_active) {
         st.alchemyZeroCaf = true;
       }
@@ -110,6 +123,8 @@
     if (st.filters.rarity) qs.set("rarity", st.filters.rarity);
     if (st.filters.caffeine) qs.set("caffeine", st.filters.caffeine);
     if (st.filters.status) qs.set("status", st.filters.status);
+    if (st.filters.flavor_family) qs.set("flavor_family", st.filters.flavor_family);
+    if (st.filters.mood) qs.set("mood", st.filters.mood);
     if (st.filters.only_in_stock) qs.set("only_in_stock", "true");
     if (st.filters.high_stock_only) qs.set("high_stock_only", "true");
     if (st.filters.sort && st.filters.sort !== "id") qs.set("sort", st.filters.sort);
@@ -185,12 +200,14 @@
     const cutoffActive = Boolean(st.overview.caffeine_cutoff_active);
     const curHour = st.overview.current_hour;
     const lowStockCount = (st.overview.analytics?.low_stock_jars || []).length;
+    const streak = st.overview.streak || {};
+    const totalBadges = (st.overview.badges || []).length || 24;
 
     const tabs = [
       { id: "album", label: `🍵 Álbum (${fmt.int(prof.total_catalog || 1119)})` },
       { id: "lab", label: "🧪 Laboratório & Alquimista IA" },
       { id: "jars", label: `🫙 Estoque (${st.jars.length})${lowStockCount ? ` ⚠️${lowStockCount}` : ""}` },
-      { id: "ranking", label: "🏆 Missões, Radar & 18 Badges" },
+      { id: "ranking", label: `🏆 Missões, Streak & ${totalBadges} Badges` },
       { id: "boss", label: `👑 Boss (${prof.total_boss || 10}) & Alquimias` },
     ];
 
@@ -203,13 +220,16 @@
 
     el.innerHTML = `
       <div class="m-stack">
-        <!-- Cabeçalho Gamificado CháDex 2.0 -->
+        <!-- Cabeçalho Gamificado CháDex 3.0 -->
         <div class="m-chadex-hero">
           <div class="m-row-between" style="margin-bottom:10px;gap:10px">
             <div>
-              <div class="m-row" style="gap:7px">
+              <div class="m-row" style="gap:7px;flex-wrap:wrap">
                 <span class="m-badge purple">Nível ${prof.level ?? 1}</span>
                 <strong style="font-size:1.08rem">${esc(prof.title || "Aprendiz de Infusão")}</strong>
+                <span class="m-streak-badge" title="Streak flexível (permite 1 dia de folga a cada 7 dias). Maior recorde: ${streak.longest_streak_days || 0}d">
+                  🔥 ${streak.current_streak_days || 0} dia(s)${streak.brewed_today ? " ✓" : ""}
+                </span>
                 ${prof.saved_brl > 0 ? `<span class="m-badge ok">💰 Economizado: ${fmt.currency(prof.saved_brl)}</span>` : ""}
               </div>
               <div class="m-xs" style="margin-top:4px">
@@ -255,7 +275,198 @@
     `;
   }
 
-  /* ---------- SUB-ABA 1: ÁLBUM (1.119 BLENDS COM & SEM BASE) ---------- */
+  /* ---------- SUB-ABA 1: ÁLBUM (SOMMELIER AGORA, RODA SVG, COLEÇÃO & COMPARADOR) ---------- */
+
+  function renderSommelierNowCard() {
+    const { esc, fmt, aiBtnAttrs } = MaestriAPI;
+    const som = st.sommelierNow;
+    const cbs = st.overview?.cold_brews || [];
+    const weathers = [
+      ["calor", "☀️ Calor"],
+      ["ameno", "🌤️ Ameno"],
+      ["frio", "❄️ Frio"],
+      ["chuva", "🌧️ Chuva"],
+    ];
+
+    const cbBanner = cbs.length ? cbs.map((cb) => {
+      const hrs = Math.floor((cb.remaining_sec || 0) / 3600);
+      const mins = Math.floor(((cb.remaining_sec || 0) % 3600) / 60);
+      const readyTxt = cb.is_ready ? "✅ PRONTO PARA COAR!" : `⏳ Faltam ${hrs}h ${mins}m`;
+      return `
+        <div class="m-coldbrew-banner">
+          <div class="m-xs">
+            <strong>❄️ Cold Brew na Geladeira:</strong> ${esc(cb.blend_name)} (${cb.volume_ml}ml) •
+            <span style="color:${cb.is_ready ? "var(--green)" : "#7dd3fc"};font-weight:700">${readyTxt}</span>
+          </div>
+          <div class="m-row" style="gap:5px">
+            <button type="button" class="small btn-ok" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', true)">✓ Concluir &amp; Avaliar</button>
+            <button type="button" class="small" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', false)">Dispensar</button>
+          </div>
+        </div>
+      `;
+    }).join("") : "";
+
+    if (!som) return cbBanner;
+
+    const aiData = st.sommelierAiResult?.data || null;
+
+    return `
+      <div class="m-sommelier-hero">
+        <div class="m-row-between" style="gap:8px;flex-wrap:wrap">
+          <div>
+            <div class="m-row" style="gap:6px;flex-wrap:wrap">
+              <strong style="font-size:0.96rem">🎩 Sommelier Agora</strong>
+              <span class="m-badge ok">⚡ Instantâneo (0 tokens)</span>
+              ${som.room_temp_c !== null && som.room_temp_c !== undefined ? `<span class="m-badge info">🌡️ ${fmt.num(som.room_temp_c, 1)}°C</span>` : ""}
+            </div>
+            <div class="m-xs" style="margin-top:3px;color:#cbd5e1">${esc(som.headline || "")}</div>
+          </div>
+          <div class="m-row" style="gap:5px;flex-wrap:wrap">
+            ${weathers.map(([wKey, wLbl]) => `
+              <button type="button" class="small ${st.weather === wKey ? "primary" : ""}"
+                onclick="MaestriChadex.setWeather('${wKey}')">${wLbl}</button>
+            `).join("")}
+            <button type="button" class="small btn-ai" ${aiBtnAttrs("Aprofundar Sommelier Agora")} onclick="MaestriChadex.runProactiveSommelierAi()">
+              ${st.busyAction === "sommelier_ai" ? "⏳ Consultando..." : "✨ Aprofundar c/ Quíron AI"}
+            </button>
+          </div>
+        </div>
+
+        <div class="m-row" style="gap:5px;margin-top:7px;flex-wrap:wrap">
+          ${(som.signals || []).map((sig) => `<span class="m-badge">${esc(sig)}</span>`).join("")}
+        </div>
+
+        <div class="m-sommelier-picks">
+          ${(som.picks || []).map((pk) => {
+            const b = pk.blend || {};
+            return `
+              <div class="m-sommelier-pick">
+                <div>
+                  <div class="m-row-between" style="gap:4px">
+                    <span class="m-xs" style="color:#c4b5fd;font-weight:700">${esc(pk.slot_label)}</span>
+                    <span class="m-xs m-num">${fmt.currency(b.cost_per_cup)}</span>
+                  </div>
+                  <div style="font-weight:700;font-size:0.86rem;margin-top:3px">${esc(b.name)}</div>
+                  <div class="m-xs" style="color:var(--muted);margin-top:2px">${esc(formatIngredients(b, false))}</div>
+                </div>
+                <div class="m-row" style="gap:5px">
+                  <button type="button" class="small primary" style="flex:1;justify-content:center"
+                    onclick="MaestriChadex.openTimerModal('${esc(b.id)}', { prepStyle: '${esc(pk.suggested_style || b.prep_method || "infusao")}' })">
+                    ⏱️ Preparar
+                  </button>
+                  <button type="button" class="small" onclick="MaestriChadex.openRateModal('${esc(b.id)}')">★</button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+
+        ${aiData ? `
+          <div class="m-card-tight" style="margin-top:10px;border-color:rgba(168,85,247,0.5);background:rgba(15,23,42,0.8)">
+            <div class="m-row-between" style="margin-bottom:4px">
+              <strong class="m-xs" style="color:#e9d5ff">✨ Recomendação Aprofundada: ${esc(aiData.top_pick_name || aiData.top_pick_blend_id)}</strong>
+              <span class="m-badge purple">${st.sommelierAiResult.offline ? "Local" : esc(st.sommelierAiResult.model_used || "Quíron AI")}</span>
+            </div>
+            <div class="m-xs" style="color:#cbd5e1;line-height:1.45">
+              ${esc(aiData.why_now || "")}<br/>
+              <strong>Ritual (${aiData.recommended_volume_ml || 250}ml • ${esc(aiData.recommended_style || "infusao")}):</strong> ${esc(aiData.ritual_tip || "")}<br/>
+              <strong>♻️ 2ª Infusão:</strong> ${esc(aiData.second_infusion_tip || "")}
+            </div>
+            ${aiData.top_pick_blend_id ? `
+              <div class="m-row" style="justify-content:flex-end;margin-top:6px">
+                <button type="button" class="small primary" onclick="MaestriChadex.openTimerModal('${esc(aiData.top_pick_blend_id)}', { volumeMl: ${Number(aiData.recommended_volume_ml || 250)}, prepStyle: '${esc(aiData.recommended_style || "infusao")}' })">
+                  ⏱️ Preparar Esta Escolha (${aiData.recommended_volume_ml || 250}ml)
+                </button>
+              </div>
+            ` : ""}
+          </div>
+        ` : ""}
+
+        ${cbBanner}
+      </div>
+    `;
+  }
+
+  function renderFlavorWheelCard() {
+    const { esc } = MaestriAPI;
+    const wheel = st.overview?.flavor_wheel || [];
+    const moods = st.overview?.mood_filters || [];
+    const activeFam = st.filters.flavor_family || "";
+    const activeMood = st.filters.mood || "";
+
+    // Gera 8 fatias SVG clicáveis em torno de (100,100), raio interno 34, raio externo 88
+    const n = wheel.length || 8;
+    const cx = 100, cy = 100, rIn = 34, rOut = 88;
+    const slicesSvg = wheel.map((fam, idx) => {
+      const a0 = (idx * 2 * Math.PI) / n - Math.PI / 2;
+      const a1 = ((idx + 1) * 2 * Math.PI) / n - Math.PI / 2;
+      const aMid = (a0 + a1) / 2;
+      const x1 = cx + rOut * Math.cos(a0), y1 = cy + rOut * Math.sin(a0);
+      const x2 = cx + rOut * Math.cos(a1), y2 = cy + rOut * Math.sin(a1);
+      const x3 = cx + rIn * Math.cos(a1), y3 = cy + rIn * Math.sin(a1);
+      const x4 = cx + rIn * Math.cos(a0), y4 = cy + rIn * Math.sin(a0);
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${x3.toFixed(1)} ${y3.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${x4.toFixed(1)} ${y4.toFixed(1)} Z`;
+      const tx = cx + 62 * Math.cos(aMid), ty = cy + 62 * Math.sin(aMid);
+      const isAct = activeFam === fam.id;
+      const opacity = activeFam && !isAct ? 0.35 : 0.88;
+      return `
+        <g class="m-wheel-slice ${isAct ? "active" : ""}" onclick="MaestriChadex.toggleFlavorFamily('${esc(fam.id)}')">
+          <path d="${d}" fill="${esc(fam.color)}" fill-opacity="${opacity}" stroke="#0f172a" stroke-width="2">
+            <title>${esc(fam.label)}: ${fam.unlocked_blends}/${fam.total_blends} desbloqueados (${esc(fam.mastery_label)})</title>
+          </path>
+          <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="15">${fam.icon}</text>
+        </g>
+      `;
+    }).join("");
+
+    return `
+      <div class="m-card">
+        <div class="m-row-between" style="margin-bottom:${st.showWheel ? "10px" : "0"};gap:8px;flex-wrap:wrap">
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            <strong style="font-size:0.9rem">🎨 Roda de Sabores &amp; Momentos</strong>
+            ${activeFam ? `<span class="m-badge purple">Família: ${esc(wheel.find((w) => w.id === activeFam)?.label || activeFam)} <button type="button" style="border:none;background:none;color:inherit;padding:0 3px;cursor:pointer" onclick="MaestriChadex.toggleFlavorFamily('')">✕</button></span>` : ""}
+            ${activeMood ? `<span class="m-badge info">Momento: ${esc(moods.find((m) => m.id === activeMood)?.label || activeMood)} <button type="button" style="border:none;background:none;color:inherit;padding:0 3px;cursor:pointer" onclick="MaestriChadex.toggleMoodFilter('')">✕</button></span>` : ""}
+          </div>
+          <button type="button" class="small" onclick="MaestriChadex.toggleWheelPanel()">
+            ${st.showWheel ? "▲ Recolher Roda" : "▼ Mostrar Roda"}
+          </button>
+        </div>
+
+        <!-- Mood / Momento chips sempre acessíveis -->
+        <div class="m-row" style="gap:5px;flex-wrap:wrap;margin-bottom:${st.showWheel ? "12px" : "0"}">
+          ${moods.map((m) => `
+            <button type="button" class="small ${activeMood === m.id ? "primary" : ""}" title="${esc(m.desc)}"
+              onclick="MaestriChadex.toggleMoodFilter('${esc(m.id)}')">
+              ${m.icon} ${esc(m.label)}
+            </button>
+          `).join("")}
+        </div>
+
+        ${st.showWheel ? `
+          <div class="m-wheel-layout">
+            <svg viewBox="0 0 200 200" class="m-wheel-svg" aria-label="Roda de Sabores Aromáticos">
+              ${slicesSvg}
+              <circle cx="100" cy="100" r="30" fill="#0f172a" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" style="cursor:pointer" onclick="MaestriChadex.toggleFlavorFamily('')" />
+              <text x="100" y="96" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700">${activeFam ? "LIMPAR" : "8 FAMÍLIAS"}</text>
+              <text x="100" y="109" text-anchor="middle" fill="#94a3b8" font-size="8.5">${activeFam ? "clique p/ todos" : "clique p/ filtrar"}</text>
+            </svg>
+            <div class="m-wheel-legend">
+              ${wheel.map((fam) => `
+                <button type="button" class="m-wheel-chip ${activeFam === fam.id ? "active" : ""}"
+                  onclick="MaestriChadex.toggleFlavorFamily('${esc(fam.id)}')">
+                  <span class="m-row" style="gap:5px">
+                    <span class="m-wheel-dot" style="background:${esc(fam.color)}"></span>
+                    <span>${fam.icon} ${esc(fam.label)}</span>
+                  </span>
+                  <span class="m-xs m-num">${fam.unlocked_blends}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
 
   function renderAlbumTab() {
     const { esc, fmt, aiBtnAttrs } = MaestriAPI;
@@ -266,10 +477,14 @@
     const totalPages = Math.max(1, Math.ceil(total / st.filters.limit));
 
     return `
+      ${renderSommelierNowCard()}
+
+      ${renderFlavorWheelCard()}
+
       <!-- Roleta & Desafio Inteligente IA -->
       <div class="m-card">
-        <div class="m-row-between" style="gap:8px">
-          <div class="m-row" style="gap:6px">
+        <div class="m-row-between" style="gap:8px;flex-wrap:wrap">
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
             <select id="chadexGoalSel" class="inline-select" onchange="MaestriChadex.setRouletteGoal(this.value)">
               <option value="" ${st.rouletteGoal === "" ? "selected" : ""}>Qualquer objetivo</option>
               <option value="sem_base" ${st.rouletteGoal === "sem_base" ? "selected" : ""}>🧪 Tisana Sem Base / Decocção</option>
@@ -283,9 +498,12 @@
             <button type="button" class="btn-ai small" ${aiBtnAttrs("Desafio Inteligente IA")} onclick="MaestriChadex.runSmartChallenge()">
               ${st.busyAction === "challenge" ? "⏳ Sorteando..." : "✨ Desafio Inteligente IA"}
             </button>
-            <button type="button" class="small" onclick="MaestriChadex.switchSubtab('lab')">🧪 Alquimista Sem Base</button>
           </div>
-          <span class="m-xs">Exibindo <strong>${items.length}</strong> de <strong>${fmt.int(total)}</strong> blends</span>
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="small ${st.viewMode === "standard" ? "primary" : ""}" onclick="MaestriChadex.setViewMode('standard')">📋 Padrão</button>
+            <button type="button" class="small ${st.viewMode === "collector" ? "primary" : ""}" onclick="MaestriChadex.setViewMode('collector')">🃏 Coleção</button>
+            <span class="m-xs">Exibindo <strong>${items.length}</strong> de <strong>${fmt.int(total)}</strong></span>
+          </div>
         </div>
 
         ${st.rouletteBlend ? `
@@ -308,6 +526,18 @@
 
         ${st.smartChallengeResult ? renderSmartChallengeBanner(st.smartChallengeResult) : ""}
       </div>
+
+      ${st.compareIds.length ? `
+        <div class="m-compare-bar">
+          <div class="m-xs">
+            <strong>⚖️ Comparador Lado a Lado (${st.compareIds.length}/3):</strong> ${st.compareIds.map((id) => `<span class="m-badge info">${esc(id)}</span>`).join(" ")}
+          </div>
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="small primary" ${st.compareIds.length < 2 ? "disabled" : ""} onclick="MaestriChadex.openCompareModal()">⚖️ Comparar Agora</button>
+            <button type="button" class="small" onclick="MaestriChadex.clearCompare()">Limpar</button>
+          </div>
+        </div>
+      ` : ""}
 
       <!-- Filtros Rápidos de Arquitetura + Busca -->
       <div class="m-card">
@@ -451,9 +681,38 @@
     const hasBase = b.has_base !== false;
     const caffCls = b.caffeine === "Zero" ? "ok" : b.caffeine === "Alta" ? "err" : "warn";
     const needsRefine = unlocked && b.rating !== null && b.rating < 8.5;
+    const isCompared = st.compareIds.includes(b.id);
+    const isCollector = st.viewMode === "collector";
+
+    // Modo Colecionador: cards bloqueados mostram silhueta misteriosa!
+    if (isCollector && !unlocked) {
+      return `
+        <div class="m-blend-card collector-mode collector-locked ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""}">
+          <div class="m-row-between">
+            <span class="m-rarity ${rarityClass(b.rarity)}">${esc(b.rarity || "Comum")}</span>
+            <span class="m-badge">+${b.xp_rarity} XP</span>
+          </div>
+          <div class="m-collector-silhouette">
+            <div class="m-collector-icon">${isBoss ? "👑" : (!hasBase ? "🧪" : "🍵")}</div>
+            <div style="font-weight:700;font-size:0.86rem;margin-top:4px;color:#cbd5e1">${esc(b.id)} • ${esc(b.name)}</div>
+            <div class="m-xs" style="margin-top:3px">${(b.ingredient_ids || []).length} ingrediente(s) • ${!hasBase ? "Tisana Sem Base" : esc(b.base_name || "Com Base")}</div>
+          </div>
+          <div class="m-row" style="gap:5px">
+            <button type="button" class="small primary" style="flex:1;justify-content:center" ${!inStock ? "disabled" : ""}
+              onclick="MaestriChadex.openTimerModal('${esc(b.id)}')">🔓 Preparar &amp; Desbloquear</button>
+            <button type="button" class="small ${isCompared ? "primary" : ""}" title="Comparar lado a lado"
+              onclick="MaestriChadex.toggleCompare('${esc(b.id)}')">⚖️</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const rankCls = isCollector
+      ? (b.rank === "S+" ? "collector-mode rank-splus" : b.rank === "S" ? "collector-mode rank-s" : b.rank === "A" ? "collector-mode rank-a" : "collector-mode")
+      : "";
 
     return `
-      <div class="m-blend-card ${unlocked ? "unlocked" : ""} ${isBoss ? "boss" : ""} ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""}">
+      <div class="m-blend-card ${unlocked ? "unlocked" : ""} ${isBoss ? "boss" : ""} ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""} ${rankCls}">
         <div>
           <div class="m-row-between" style="margin-bottom:5px;gap:4px">
             <div class="m-row" style="gap:4px;flex-wrap:wrap">
@@ -464,6 +723,9 @@
               ${b.rating !== null && b.rating !== undefined ? rankBadgeHtml(b.rating) : ""}
             </div>
             <div class="m-row" style="gap:4px">
+              <button type="button" class="small ${isCompared ? "primary" : ""}" style="padding:2px 6px;font-size:0.78rem"
+                title="${isCompared ? "Remover do comparador" : "Adicionar ao comparador (até 3)"}"
+                onclick="MaestriChadex.toggleCompare('${esc(b.id)}')">⚖️</button>
               <button type="button" class="small" style="padding:2px 6px;border:none;background:transparent;font-size:0.95rem"
                 title="${b.is_favorite ? "Remover dos favoritos" : "Favoritar blend"}"
                 onclick="MaestriChadex.toggleFavorite('${esc(b.id)}', ${!b.is_favorite})">
@@ -677,6 +939,41 @@
           </div>
         ` : `<div class="m-muted" style="margin-top:10px">Selecione acima de 1 a 6 potinhos para montar sua receita livre (com ou sem base).</div>`}
       </div>
+
+      <!-- 3. Cadeias de Evolução v1 -> v2 -> v3 -->
+      ${(st.overview?.version_chains || []).length ? `
+        <div class="m-card">
+          <div class="m-card-head">
+            <div>
+              <h2>🧬 Cadeias de Evolução (v1 → v2 → v3)</h2>
+              <div class="m-xs">Acompanhe o ganho de nota e refinamento técnico das suas iterações de receita.</div>
+            </div>
+            <span class="m-badge ok">${st.overview.version_chains.length} linhagem(ns)</span>
+          </div>
+          <div class="m-stack" style="gap:10px">
+            ${st.overview.version_chains.map((ch) => `
+              <div class="m-card-tight">
+                <div class="m-row-between" style="margin-bottom:6px">
+                  <strong style="font-size:0.86rem">${esc(ch.root_name)}</strong>
+                  ${ch.score_delta !== null && ch.score_delta !== undefined
+                    ? `<span class="m-badge ${ch.score_delta >= 1.0 ? "ok" : ch.score_delta >= 0 ? "info" : "err"}">${ch.score_delta >= 0 ? "+" : ""}${fmt.num(ch.score_delta, 1)} pts</span>`
+                    : `<span class="m-badge">Em teste</span>`
+                  }
+                </div>
+                <div class="m-version-chain">
+                  ${(ch.versions || []).map((v, idx) => `
+                    ${idx > 0 ? `<span class="m-xs" style="color:var(--accent)">→</span>` : ""}
+                    <div class="m-version-node ${idx === ch.versions.length - 1 ? "latest" : ""}">
+                      <strong>v${v.version}</strong> ${v.rating !== null && v.rating !== undefined ? `★ ${fmt.num(v.rating, 1)} (${esc(v.rank || "-")})` : "⏳"}
+                      <div class="m-xs" style="color:var(--muted)">${esc(v.prep_method_label || "")} • ${fmt.num(v.total_grams || 0, 1)}g</div>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
     `;
   }
 
@@ -802,7 +1099,22 @@
                 <div style="font-weight:700;font-size:0.9rem">${esc(j.name)}</div>
                 <div class="m-xs" style="margin:3px 0 6px">
                   ${j.temp_c}°C • c/Base ${fmt.num(j.dose_g, 2)}g${j.dose_base_free_g ? ` • Sem Base <strong>${fmt.num(j.dose_base_free_g, 2)}g</strong>` : ""} • ${fmt.currency(j.price_per_kg)}/kg
+                  ${j.last_price_delta_pct !== null && j.last_price_delta_pct !== undefined
+                    ? `<span class="m-badge ${j.last_price_delta_pct > 0 ? "err" : "ok"}" style="margin-left:4px">${j.last_price_delta_pct > 0 ? "📈 +" : "📉 "}${fmt.num(j.last_price_delta_pct, 1)}%</span>`
+                    : ""
+                  }
                 </div>
+                ${(j.lot_code || j.expires_at) ? `
+                  <div class="m-row" style="gap:5px;margin-bottom:6px;flex-wrap:wrap">
+                    ${j.lot_code ? `<span class="m-badge">🏷️ ${esc(j.lot_code)}</span>` : ""}
+                    ${j.expired
+                      ? `<span class="m-badge err">⚠️ Vencido (${esc(j.expires_at)})</span>`
+                      : (j.expiring_soon
+                        ? `<span class="m-badge warn">⏳ Vence em ${j.days_to_expiry}d</span>`
+                        : (j.expires_at ? `<span class="m-badge">📅 Val: ${esc(j.expires_at)}</span>` : ""))
+                    }
+                  </div>
+                ` : ""}
                 <div class="m-row-between m-xs" style="margin-bottom:3px">
                   <span class="m-num"><strong>${fmt.num(rem, 1)}g</strong> / ${fmt.num(bought, 1)}g (${pct}%)</span>
                   <span class="m-badge ${barCls}">~${cupsRem} xíc.</span>
@@ -822,8 +1134,20 @@
                   </div>
                 </div>
 
-                <div class="m-row" style="justify-content:flex-end;gap:5px">
-                  <button type="button" class="small" onclick="MaestriChadex.openJarModal('${esc(j.id)}')">✎ Editar / Repor</button>
+                ${(j.price_history && j.price_history.length) ? `
+                  <details style="margin-bottom:8px">
+                    <summary class="m-xs" style="cursor:pointer;color:var(--muted)">📜 Histórico de compras (${j.price_history.length})</summary>
+                    <div class="m-xs" style="margin-top:4px;padding-left:6px;border-left:2px solid var(--border)">
+                      ${j.price_history.map((ph) => `
+                        <div>${esc(String(ph.purchased_at || "").slice(0, 10))}: +${fmt.num(ph.grams_added, 0)}g • ${fmt.currency(ph.price_per_kg)}/kg (${fmt.currency(ph.total_cost_brl)})</div>
+                      `).join("")}
+                    </div>
+                  </details>
+                ` : ""}
+
+                <div class="m-row" style="justify-content:flex-end;gap:5px;flex-wrap:wrap">
+                  <button type="button" class="small btn-ok" onclick="MaestriChadex.openRestockModal('${esc(j.id)}')">➕ Repor</button>
+                  <button type="button" class="small" onclick="MaestriChadex.openJarModal('${esc(j.id)}')">✎ Editar</button>
                   <button type="button" class="small danger" onclick="MaestriChadex.deleteJar('${esc(j.id)}')">🗑️</button>
                 </div>
               </div>
@@ -868,7 +1192,7 @@
     `;
   }
 
-  /* ---------- SUB-ABA 4: MISSÕES, RADAR DO PALADAR & 18 BADGES ---------- */
+  /* ---------- SUB-ABA 4: MISSÕES, STREAK, SELOS & 24 BADGES ---------- */
 
   function renderRankingTab() {
     const { esc, fmt, rankBadgeHtml, aiBtnAttrs } = MaestriAPI;
@@ -881,14 +1205,67 @@
     const eco = an.economy || {};
     const heat = an.hourly_heatmap || [];
     const maxHeat = Math.max(1, ...heat.map((h) => h.cups || 0));
+    const streak = st.overview.streak || {};
+    const seals = st.overview.method_seals || [];
+    const wheel = st.overview.flavor_wheel || [];
+    const visibleBadges = badges.filter((b) => !b.secret);
+    const secretBadges = badges.filter((b) => b.secret);
 
     return `
-      <!-- Missões Semanais Dinâmicas -->
+      <!-- Streak Flexível & 5 Selos por Método -->
       <div class="m-card">
         <div class="m-card-head">
           <div>
-            <h2>🎯 Missões Semanais do CháDex</h2>
-            <div class="m-xs">Conclua missões para ganhar +100 XP extras em Tisanas Sem Base, Refinamento v1 → v2 e Giro de Estoque.</div>
+            <h2>🔥 Constância (Streak Flexível) &amp; 5 Selos de Método</h2>
+            <div class="m-xs">Streak diário com 1 dia de tolerância a cada 7 dias para preservar constância real sem punição injusta.</div>
+          </div>
+          <span class="m-streak-badge">🔥 ${streak.current_streak_days || 0} dia(s) • Recorde: ${streak.longest_streak_days || 0}d</span>
+        </div>
+        <div class="m-grid-4" style="margin-bottom:12px">
+          <div class="m-kpi">
+            <div class="m-kpi-label">🔥 Streak Atual</div>
+            <div class="m-kpi-val" style="color:#fb923c">${streak.current_streak_days || 0}d</div>
+            <div class="m-kpi-sub">${streak.brewed_today ? "✓ Ritual de hoje feito" : "Prepare 1 xícara hoje"}</div>
+          </div>
+          <div class="m-kpi">
+            <div class="m-kpi-label">🏆 Maior Recorde</div>
+            <div class="m-kpi-val">${streak.longest_streak_days || 0}d</div>
+            <div class="m-kpi-sub">${streak.total_active_days || 0} dias totais ativos</div>
+          </div>
+          <div class="m-kpi">
+            <div class="m-kpi-label">🛡️ Folga Semanal</div>
+            <div class="m-kpi-val">${streak.grace_available_this_week ? "1/1" : "0/1"}</div>
+            <div class="m-kpi-sub">${streak.grace_available_this_week ? "Tolerância disponível" : "Folga usada nos últimos 7d"}</div>
+          </div>
+          <div class="m-kpi">
+            <div class="m-kpi-label">📅 Últimos 7 dias</div>
+            <div class="m-kpi-val">${streak.days_brewed_7d || 0}/7</div>
+            <div class="m-kpi-sub">dias com infusão</div>
+          </div>
+        </div>
+        <div class="m-grid-auto" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+          ${seals.map((s) => `
+            <div class="m-card-tight">
+              <div class="m-row-between" style="margin-bottom:4px">
+                <strong class="m-xs">${s.icon} ${esc(s.label)}</strong>
+                <span class="m-badge ${s.tier === "Ouro" ? "ok" : s.tier === "Prata" ? "purple" : s.tier === "Bronze" ? "warn" : ""}">${esc(s.tier)}</span>
+              </div>
+              <div class="m-row-between m-xs" style="margin-bottom:3px">
+                <span>Preparos</span>
+                <strong class="m-num">${s.cups}/${s.next_target}</strong>
+              </div>
+              <div class="m-progress slim"><div class="m-progress-bar xp" style="width:${Math.min(100, s.pct || 0)}%"></div></div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      <!-- Missão Rápida Diária (+35 XP) & Missões Semanais (+100 XP) -->
+      <div class="m-card">
+        <div class="m-card-head">
+          <div>
+            <h2>🎯 Missão Diária (+35 XP) &amp; Missões Semanais (+100 XP)</h2>
+            <div class="m-xs">Ganhe XP extra com o Ritual Diário, Tisanas Sem Base, Refinamento v1 → v2 e Giro de Estoque.</div>
           </div>
           <button type="button" class="small btn-ai" ${aiBtnAttrs("Gerar Missões Semanais")} onclick="MaestriChadex.runGenerateQuests()">
             ${st.questsBusy ? "⏳ Gerando..." : "✨ Gerar 3 Missões c/ IA"}
@@ -896,17 +1273,40 @@
         </div>
         <div class="m-grid-3">
           ${quests.filter((q) => q.status !== "expirada").slice(0, 6).map((q) => `
-            <div class="m-card-tight" style="${q.status === "concluida" ? "border-color:rgba(34,197,94,0.45);background:rgba(34,197,94,0.06)" : ""}">
+            <div class="m-card-tight" style="${q.status === "concluida" ? "border-color:rgba(34,197,94,0.45);background:rgba(34,197,94,0.06)" : (q.quest_type === "diaria" ? "border-color:rgba(249,115,22,0.45);background:rgba(249,115,22,0.06)" : "")}">
               <div class="m-row-between" style="margin-bottom:4px">
-                <strong style="font-size:0.86rem">${q.status === "concluida" ? "✅" : "🎯"} ${esc(q.title)}</strong>
-                <span class="m-badge ${q.status === "concluida" ? "ok" : "purple"}">+${q.xp_reward} XP</span>
+                <strong style="font-size:0.86rem">${q.status === "concluida" ? "✅" : (q.quest_type === "diaria" ? "⚡" : "🎯")} ${esc(q.title)}</strong>
+                <span class="m-badge ${q.status === "concluida" ? "ok" : (q.quest_type === "diaria" ? "warn" : "purple")}">+${q.xp_reward} XP</span>
               </div>
               <div class="m-xs" style="margin-bottom:8px;color:#cbd5e1">${esc(q.description)}</div>
               <div class="m-row-between m-xs" style="margin-bottom:3px">
-                <span>Progresso</span>
+                <span>${q.quest_type === "diaria" ? "Diária" : "Semanal"}</span>
                 <strong class="m-num">${q.progress} / ${q.target} (${Math.round(q.pct || 0)}%)</strong>
               </div>
               <div class="m-progress slim"><div class="m-progress-bar ${q.status === "concluida" ? "ok" : "xp"}" style="width:${Math.min(100, q.pct || 0)}%"></div></div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      <!-- Maestria nas 8 Famílias Aromáticas -->
+      <div class="m-card">
+        <div class="m-card-head">
+          <h2>🎨 Maestria nas 8 Famílias Aromáticas</h2>
+          <span class="m-xs">Clique em qualquer família para filtrar no Álbum</span>
+        </div>
+        <div class="m-grid-4">
+          ${wheel.map((fam) => `
+            <div class="m-card-tight" style="cursor:pointer;border-left:3px solid ${esc(fam.color)}" onclick="MaestriChadex.jumpToFlavorFamily('${esc(fam.id)}')">
+              <div class="m-row-between" style="margin-bottom:4px">
+                <strong class="m-xs">${fam.icon} ${esc(fam.label)}</strong>
+                <span class="m-badge">${esc(fam.mastery_label)}</span>
+              </div>
+              <div class="m-row-between m-xs" style="margin-bottom:4px">
+                <span class="m-num">${fam.unlocked_blends} desbl.</span>
+                <span>${fam.avg_rating ? `★ ${fmt.num(fam.avg_rating, 1)}` : "--"}</span>
+              </div>
+              <div class="m-progress slim"><div class="m-progress-bar accent" style="width:${Math.min(100, fam.pct || 0)}%;background:${esc(fam.color)}"></div></div>
             </div>
           `).join("")}
         </div>
@@ -1043,14 +1443,14 @@
         </div>
       </div>
 
-      <!-- Mural das 18 Conquistas (Badges) -->
+      <!-- Mural das 24 Conquistas (18 Visíveis + 6 Secretas) -->
       <div class="m-card">
         <div class="m-card-head">
-          <h2>🎖️ Mural de Conquistas (${badges.filter((b) => b.unlocked).length} / ${badges.length || 18})</h2>
-          <span class="m-xs">12 clássicas + 6 conquistas CháDex 2.0</span>
+          <h2>🎖️ Mural de Conquistas (${badges.filter((b) => b.unlocked).length} / ${badges.length || 24})</h2>
+          <span class="m-xs">18 conquistas clássicas + 6 conquistas secretas misteriosas</span>
         </div>
         <div class="m-badges-grid">
-          ${badges.map((bg) => `
+          ${visibleBadges.map((bg) => `
             <div class="m-badge-tile ${bg.unlocked ? "" : "locked"}">
               <div class="m-row-between" style="gap:4px">
                 <strong style="font-size:0.83rem">${esc(bg.icon || "🏅")} ${esc(bg.name)}</strong>
@@ -1063,6 +1463,26 @@
                   <span class="m-num">${Math.round(bg.pct ?? 0)}%</span>
                 </div>
                 <div class="m-progress slim"><div class="m-progress-bar ${bg.unlocked ? "ok" : "accent"}" style="width:${Math.min(100, bg.pct ?? 0)}%"></div></div>
+              ` : ""}
+            </div>
+          `).join("")}
+        </div>
+
+        <h3 style="margin:14px 0 8px;font-size:0.88rem;color:#e9d5ff">🔮 Conquistas Secretas (${secretBadges.filter((b) => b.unlocked).length} / ${secretBadges.length})</h3>
+        <div class="m-badges-grid">
+          ${secretBadges.map((bg) => `
+            <div class="m-badge-tile ${bg.unlocked ? "" : "secret-locked"}">
+              <div class="m-row-between" style="gap:4px">
+                <strong style="font-size:0.83rem">${esc(bg.icon || "❓")} ${esc(bg.name)}</strong>
+                <span class="m-badge ${bg.unlocked ? "ok" : "purple"}">${bg.unlocked ? "Revelada ✓" : "Secreta"}</span>
+              </div>
+              <div class="m-xs" style="color:${bg.unlocked ? "#e2e8f0" : "#c4b5fd"}">${esc(bg.description || "")}</div>
+              ${bg.target ? `
+                <div class="m-row-between m-xs" style="margin-top:3px">
+                  <span class="m-num">${bg.unlocked ? `${bg.progress}/${bg.target}` : (bg.progress > 0 ? "Em progresso..." : "???")}</span>
+                  <span class="m-num">${bg.unlocked ? "100%" : `${Math.round(bg.pct ?? 0)}%`}</span>
+                </div>
+                <div class="m-progress slim"><div class="m-progress-bar ${bg.unlocked ? "ok" : "xp"}" style="width:${Math.min(100, bg.pct ?? 0)}%"></div></div>
               ` : ""}
             </div>
           `).join("")}
@@ -1153,21 +1573,70 @@
     `;
   }
 
-  /* ---------- TIMER INTERATIVO DE PREPARO (INFUSÃO, DECOCÇÃO & INFUSÃO DUPLA) ---------- */
+  /* ---------- TIMER INTERATIVO 3.0 (ESCALA VOLUME, 2ª INFUSÃO, FLASH & COLD BREW) ---------- */
 
-  function _buildPrepSteps(blend) {
-    const pm = blend.prep_method || "infusao";
+  function _timerDoseMultiplier() {
+    const vol = Number(st.timer.volumeMl || 250);
+    const inf = Number(st.timer.infusionNumber || 1);
+    if (inf >= 2) return 0; // 2ª Infusão = 0g extra!
+    const styleMult = st.timer.prepStyle === "flash_brew" ? 1.35 : 1.0;
+    return (vol / 250.0) * styleMult;
+  }
+
+  function _formatScaledIngredients(blend) {
+    const mult = _timerDoseMultiplier();
+    const { fmt } = MaestriAPI;
+    return (blend.ingredients || []).map((i) => {
+      const g = mult === 0 ? 0 : Number((Number(i.dose_g || 0) * mult).toFixed(2));
+      return `${i.short_name || i.name} (${mult === 0 ? "mesmas folhas" : `${fmt.num(g, 2)}g`})`;
+    }).join(" + ");
+  }
+
+  function _buildPrepSteps(blend, opts = {}) {
+    const style = opts.prepStyle || st.timer.prepStyle || blend.prep_method || "infusao";
+    const vol = Number(opts.volumeMl || st.timer.volumeMl || blend.water_ml || 250);
+    const infNum = Number(opts.infusionNumber || st.timer.infusionNumber || 1);
+    const extraSec = infNum >= 2 ? 45 * (infNum - 1) : 0;
     const temp = blend.temp_c || 95;
     const decSec = Number(blend.decoction_sec || 0);
-    const steepSec = Number(blend.steep_sec || ((blend.steep_min || 5) * 60));
-    const boilItems = (blend.ingredients || []).filter((i) => i.prep_step === "ferver").map((i) => `${i.short_name || i.name} (${i.dose_g}g)`);
-    const steepItems = (blend.ingredients || []).filter((i) => i.prep_step !== "ferver").map((i) => `${i.short_name || i.name} (${i.dose_g}g)`);
+    const steepSec = Number(blend.steep_sec || ((blend.steep_min || 5) * 60)) + extraSec;
+    const mult = _timerDoseMultiplier();
+    const boilItems = (blend.ingredients || []).filter((i) => i.prep_step === "ferver").map((i) => `${i.short_name || i.name} (${mult === 0 ? "reuso" : `${Number((i.dose_g * mult).toFixed(2))}g`})`);
+    const steepItems = (blend.ingredients || []).filter((i) => i.prep_step !== "ferver").map((i) => `${i.short_name || i.name} (${mult === 0 ? "reuso" : `${Number((i.dose_g * mult).toFixed(2))}g`})`);
 
-    if (pm === "infusao_dupla" && decSec > 0) {
+    if (style === "flash_brew") {
+      const hotWater = Math.round(vol * 0.55);
+      const iceWeight = vol - hotWater;
+      return [
+        {
+          title: `Flash Brew Concentrado (×1,35 dose • ${hotWater}ml quente + ${iceWeight}g gelo)`,
+          instruction: `Infusione ${_formatScaledIngredients(blend)} em apenas ${hotWater} ml de água a ${temp}°C, tampado.`,
+          seconds: Math.max(90, steepSec),
+          isDecoction: false,
+        },
+        {
+          title: "Choque Térmico sobre Gelo 🧊",
+          instruction: `Coe a infusão concentrada diretamente sobre ${iceWeight} g de gelo em copo/jarra para travar o aroma sem aguá-lo!`,
+          seconds: 30,
+          isDecoction: false,
+        },
+      ];
+    }
+    if (style === "cold_brew") {
+      return [
+        {
+          title: `Cold Brew na Geladeira (${st.timer.coldBrewHours || 8}h • ${vol}ml)`,
+          instruction: `Coloque ${_formatScaledIngredients(blend)} em ${vol} ml de água filtrada gelada. Use o botão abaixo para iniciar o timer persistente de geladeira!`,
+          seconds: Math.round((st.timer.coldBrewHours || 8) * 3600),
+          isDecoction: false,
+        },
+      ];
+    }
+    if (style === "infusao_dupla" && decSec > 0 && infNum === 1) {
       return [
         {
           title: "Etapa 1/2 — Decocção Leve (Fogo Baixo)",
-          instruction: `Ferva ${blend.water_ml || 250} ml de água com: ${boilItems.join(" + ") || "especiarias/frutas duras"}.`,
+          instruction: `Ferva ${vol} ml de água com: ${boilItems.join(" + ") || "especiarias/frutas duras"}.`,
           seconds: decSec,
           isDecoction: true,
         },
@@ -1179,11 +1648,11 @@
         },
       ];
     }
-    if (pm === "decoccao_leve" && decSec > 0) {
+    if (style === "decoccao_leve" && decSec > 0 && infNum === 1) {
       return [
         {
           title: "Etapa 1/2 — Decocção em Fogo Baixo (100°C)",
-          instruction: `Ferva ${blend.water_ml || 250} ml com ${formatIngredients(blend, true)} em panelinha tampada.`,
+          instruction: `Ferva ${vol} ml com ${_formatScaledIngredients(blend)} em panelinha tampada.`,
           seconds: decSec,
           isDecoction: true,
         },
@@ -1195,20 +1664,10 @@
         },
       ];
     }
-    if (pm === "cold_brew") {
-      return [
-        {
-          title: "Extração a Frio (Cold Brew na Geladeira)",
-          instruction: `Misture ${formatIngredients(blend, true)} em ${blend.water_ml || 250} ml de água filtrada gelada.`,
-          seconds: Math.max(1800, steepSec),
-          isDecoction: false,
-        },
-      ];
-    }
     return [
       {
-        title: `Infusão Tampada (${temp}°C)`,
-        instruction: `Despeje ${blend.water_ml || 250} ml de água a ${temp}°C sobre ${formatIngredients(blend, true)} e tampe.`,
+        title: `${infNum >= 2 ? `♻️ ${infNum}ª Infusão (+${extraSec}s • 0g estoque)` : `Infusão Tampada (${temp}°C)`}`,
+        instruction: `Despeje ${vol} ml de água a ${temp}°C sobre ${_formatScaledIngredients(blend)} e tampe.`,
         seconds: Math.max(60, steepSec),
         isDecoction: false,
       },
@@ -1242,8 +1701,10 @@
 
   function _formatTimerClock(sec) {
     const s = Math.max(0, Math.floor(sec));
-    const mm = Math.floor(s / 60);
+    const hh = Math.floor(s / 3600);
+    const mm = Math.floor((s % 3600) / 60);
     const ss = s % 60;
+    if (hh > 0) return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
     return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   }
 
@@ -1256,24 +1717,71 @@
     const totalStep = Math.max(1, step.seconds);
     const pct = Math.round(((totalStep - st.timer.remainingSec) / totalStep) * 100);
     const usedDec = st.timer.steps.some((s) => s.isDecoction);
+    const mult = _timerDoseMultiplier();
+    const scaledCost = Number(b.cost_per_cup || 0) * mult;
+    const baseStyle = b.prep_method || "infusao";
 
     box.innerHTML = `
       <div class="m-stack" style="gap:10px">
-        <div class="m-row-between">
+        <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
           <span class="m-badge ${b.has_base ? "info" : "purple"}">${b.has_base ? "🌿 Com Base" : "🧪 Sem Base"} • ${esc(b.prep_method_label || "Infusão")}</span>
-          <span class="m-xs m-num">${b.water_ml || 250} ml • ${fmt.currency(b.cost_per_cup)}/xíc</span>
+          <span class="m-xs m-num">${st.timer.volumeMl} ml • ${mult === 0 ? "R$ 0,00 (2ª Infusão)" : `${fmt.currency(scaledCost)}`}</span>
+        </div>
+
+        <!-- Seletor de Volume (250 | 350 | 500 | 1L) -->
+        <div class="m-row" style="gap:5px;flex-wrap:wrap">
+          <span class="m-xs" style="color:var(--muted)">Volume:</span>
+          ${[250, 350, 500, 1000].map((v) => `
+            <button type="button" class="small ${st.timer.volumeMl === v ? "primary" : ""}"
+              onclick="MaestriChadex.setTimerOption('volumeMl', ${v})">${v === 1000 ? "1L" : `${v}ml`}</button>
+          `).join("")}
+          <button type="button" class="small ${st.timer.infusionNumber >= 2 ? "btn-ok" : ""}" style="margin-left:auto"
+            title="Reaproveitar folhas/especiarias com +45s e 0g debitado do estoque"
+            onclick="MaestriChadex.setTimerOption('infusionNumber', ${st.timer.infusionNumber >= 2 ? 1 : 2})">
+            ♻️ ${st.timer.infusionNumber >= 2 ? "2ª Infusão ATIVA (0g)" : "2ª Infusão (+45s)"}
+          </button>
+        </div>
+
+        <!-- Seletor de Estilo (Padrão | Flash Brew | Cold Brew) -->
+        <div class="m-row" style="gap:5px;flex-wrap:wrap">
+          <span class="m-xs" style="color:var(--muted)">Estilo:</span>
+          <button type="button" class="small ${st.timer.prepStyle === baseStyle ? "primary" : ""}"
+            onclick="MaestriChadex.setTimerOption('prepStyle', '${esc(baseStyle)}')">🔥 Padrão</button>
+          <button type="button" class="small ${st.timer.prepStyle === "flash_brew" ? "primary" : ""}"
+            onclick="MaestriChadex.setTimerOption('prepStyle', 'flash_brew')">🧊 Flash Brew (Gelo ×1,35)</button>
+          <button type="button" class="small ${st.timer.prepStyle === "cold_brew" ? "primary" : ""}"
+            onclick="MaestriChadex.setTimerOption('prepStyle', 'cold_brew')">❄️ Cold Brew (Geladeira)</button>
         </div>
 
         <div class="m-row" style="gap:5px;flex-wrap:wrap">
-          ${(b.ingredients || []).map((i) => `<span class="m-badge ${i.prep_step === "ferver" ? "warn" : ""}">${i.prep_step === "ferver" ? "🔥" : "💧"} ${esc(i.short_name || i.name)}: ${i.dose_g}g</span>`).join("")}
+          ${(b.ingredients || []).map((i) => {
+            const gScaled = mult === 0 ? 0 : Number((Number(i.dose_g || 0) * mult).toFixed(2));
+            return `<span class="m-badge ${i.prep_step === "ferver" ? "warn" : ""}">${i.prep_step === "ferver" ? "🔥" : "💧"} ${esc(i.short_name || i.name)}: ${mult === 0 ? "0g (reuso)" : `${fmt.num(gScaled, 2)}g`}</span>`;
+          }).join("")}
         </div>
 
-        <div class="m-timer-stage ${st.timer.finished ? "done" : ""}">
-          <div class="m-xs" style="text-transform:uppercase;letter-spacing:0.05em;color:var(--accent)">${esc(step.title)}</div>
-          <div class="m-timer-clock">${st.timer.finished ? "✓ PRONTO" : _formatTimerClock(st.timer.remainingSec)}</div>
-          <div class="m-xs" style="color:#cbd5e1;max-width:420px;margin:0 auto 10px">${esc(step.instruction)}</div>
-          <div class="m-progress"><div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" style="width:${st.timer.finished ? 100 : pct}%"></div></div>
-        </div>
+        ${st.timer.prepStyle === "cold_brew" ? `
+          <div class="m-card-tight" style="border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.08);text-align:center">
+            <div style="font-weight:700;margin-bottom:6px">❄️ Cold Brew Persistente na Geladeira</div>
+            <div class="m-xs" style="color:#cbd5e1;margin-bottom:8px">O timer sobrevive ao recarregar o app e avisa quando estiver pronto para coar.</div>
+            <div class="m-row" style="justify-content:center;gap:6px;margin-bottom:10px">
+              ${[6, 8, 10, 12].map((h) => `
+                <button type="button" class="small ${st.timer.coldBrewHours === h ? "primary" : ""}"
+                  onclick="MaestriChadex.setTimerOption('coldBrewHours', ${h})">${h} horas</button>
+              `).join("")}
+            </div>
+            <button type="button" class="primary" onclick="MaestriChadex.startColdBrewFromTimer('${esc(b.id)}')">
+              ❄️ Colocar na Geladeira (${st.timer.volumeMl}ml • ${st.timer.coldBrewHours}h)
+            </button>
+          </div>
+        ` : `
+          <div class="m-timer-stage ${st.timer.finished ? "done" : ""}">
+            <div class="m-xs" style="text-transform:uppercase;letter-spacing:0.05em;color:var(--accent)">${esc(step.title)}</div>
+            <div class="m-timer-clock">${st.timer.finished ? "✓ PRONTO" : _formatTimerClock(st.timer.remainingSec)}</div>
+            <div class="m-xs" style="color:#cbd5e1;max-width:420px;margin:0 auto 10px">${esc(step.instruction)}</div>
+            <div class="m-progress"><div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" style="width:${st.timer.finished ? 100 : pct}%"></div></div>
+          </div>
+        `}
 
         ${(b.prep_guide && Array.isArray(b.prep_guide.tips) && b.prep_guide.tips.length) ? `
           <div class="m-xs" style="padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.22);line-height:1.4">
@@ -1284,27 +1792,42 @@
           </div>
         ` : ""}
 
-        <div class="m-row" style="justify-content:center;gap:8px;flex-wrap:wrap">
-          ${!st.timer.finished ? `
-            <button type="button" class="primary" onclick="MaestriChadex.toggleTimerRun()">
-              ${st.timer.running ? "⏸ Pausar" : "▶ Iniciar Cronômetro"}
+        ${st.timer.prepStyle !== "cold_brew" ? `
+          <div class="m-row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+            ${!st.timer.finished ? `
+              <button type="button" class="primary" onclick="MaestriChadex.toggleTimerRun()">
+                ${st.timer.running ? "⏸ Pausar" : "▶ Iniciar Cronômetro"}
+              </button>
+              <button type="button" class="small" onclick="MaestriChadex.advanceTimerStep()">
+                ${st.timer.stepIdx + 1 < st.timer.steps.length ? "⏭ Próxima Etapa" : "⏭ Pular p/ Coar"}
+              </button>
+            ` : ""}
+            <button type="button" class="btn-ok" onclick="MaestriChadex.finishTimerAndRate('${esc(b.id)}', ${usedDec})">
+              ★ Coar, Debitar &amp; Avaliar
             </button>
-            <button type="button" class="small" onclick="MaestriChadex.advanceTimerStep()">
-              ${st.timer.stepIdx + 1 < st.timer.steps.length ? "⏭ Próxima Etapa" : "⏭ Pular p/ Coar"}
+            <button type="button" class="small" onclick="MaestriChadex.finishTimerQuickDrink('${esc(b.id)}', ${usedDec})">
+              ☕ Só Registrar (${st.timer.volumeMl}ml)
             </button>
-          ` : ""}
-          <button type="button" class="btn-ok" onclick="MaestriChadex.finishTimerAndRate('${esc(b.id)}', ${usedDec})">
-            ★ Coar, Debitar Estoque &amp; Avaliar
-          </button>
-          <button type="button" class="small" onclick="MaestriChadex.finishTimerQuickDrink('${esc(b.id)}', ${usedDec})">
-            ☕ Só Registrar Xícara
-          </button>
-        </div>
+          </div>
+        ` : ""}
       </div>
     `;
   }
 
-  async function openTimerModal(blendId) {
+  function setTimerOption(key, val) {
+    _stopTimerInterval();
+    st.timer[key] = val;
+    if (st.timer.blend) {
+      const steps = _buildPrepSteps(st.timer.blend);
+      st.timer.steps = steps;
+      st.timer.stepIdx = 0;
+      st.timer.remainingSec = steps[0].seconds;
+      st.timer.finished = false;
+    }
+    _renderTimerModalContent();
+  }
+
+  async function openTimerModal(blendId, opts = {}) {
     _stopTimerInterval();
     let b = (st.blendsPage.items || []).find((x) => x.id === blendId) || (st.bossItems || []).find((x) => x.id === blendId);
     try {
@@ -1312,20 +1835,29 @@
     } catch (_) {}
     if (!b) return;
 
-    const steps = _buildPrepSteps(b);
+    const vol = Number(opts.volumeMl || b.water_ml || 250);
+    const style = opts.prepStyle || b.prep_method || "infusao";
+    const infNum = Number(opts.infusionNumber || 1);
     st.timer = {
       intervalId: null,
       blend: b,
-      steps,
+      steps: [],
       stepIdx: 0,
-      remainingSec: steps[0].seconds,
+      remainingSec: 0,
       running: false,
       finished: false,
+      volumeMl: vol,
+      prepStyle: style,
+      infusionNumber: infNum,
+      coldBrewHours: 8,
     };
+    const steps = _buildPrepSteps(b, { volumeMl: vol, prepStyle: style, infusionNumber: infNum });
+    st.timer.steps = steps;
+    st.timer.remainingSec = steps[0].seconds;
 
     MaestriAPI.openModal({
       title: `⏱️ Preparar: ${b.name}`,
-      size: "sm",
+      size: "md",
       html: `<div id="chadexTimerBody"></div>`,
       onMount() {
         _renderTimerModalContent();
@@ -1374,15 +1906,61 @@
   }
 
   function finishTimerAndRate(blendId, usedDecoction) {
+    const opts = {
+      usedDecoction,
+      volumeMl: st.timer.volumeMl || 250,
+      infusionNumber: st.timer.infusionNumber || 1,
+      prepStyle: st.timer.prepStyle || "infusao",
+      mode: (st.timer.prepStyle === "flash_brew" || st.timer.prepStyle === "cold_brew") ? "Gelado" : "Quente",
+    };
     _stopTimerInterval();
     MaestriAPI.closeModal();
-    openRateModal(blendId, { usedDecoction });
+    openRateModal(blendId, opts);
   }
 
   async function finishTimerQuickDrink(blendId, usedDecoction) {
+    const opts = {
+      usedDecoction,
+      volumeMl: st.timer.volumeMl || 250,
+      infusionNumber: st.timer.infusionNumber || 1,
+      prepStyle: st.timer.prepStyle || "infusao",
+      servedMode: (st.timer.prepStyle === "flash_brew" || st.timer.prepStyle === "cold_brew") ? "Gelado" : "Quente",
+    };
     _stopTimerInterval();
     MaestriAPI.closeModal();
-    await drinkBlend(blendId, usedDecoction);
+    await drinkBlend(blendId, opts);
+  }
+
+  async function startColdBrewFromTimer(blendId) {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/chadex/cold-brews/start", {
+        method: "POST",
+        body: {
+          blend_id: blendId,
+          volume_ml: st.timer.volumeMl || 500,
+          duration_hours: st.timer.coldBrewHours || 8,
+        },
+      });
+      _stopTimerInterval();
+      MaestriAPI.closeModal();
+      MaestriAPI.showToast(`❄️ Cold Brew (${st.timer.volumeMl}ml • ${st.timer.coldBrewHours}h) iniciado na geladeira!`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Cold Brew: ${err.message}`, "err");
+    }
+  }
+
+  async function finishColdBrew(cbId, blendId, openRateAfter = true) {
+    try {
+      await MaestriAPI.fetchJson(`/api/maestri/chadex/cold-brews/${cbId}/finish`, { method: "POST" });
+      MaestriAPI.showToast("❄️ Cold Brew concluído!", "ok");
+      await load();
+      if (openRateAfter && blendId) {
+        openRateModal(blendId, { mode: "Gelado", prepStyle: "cold_brew", logCup: false });
+      }
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
   }
 
   /* ---------- ACTIONS & MODALS ---------- */
@@ -1711,15 +2289,26 @@
 
   /* ---------- Drink, Favorite, Rate (com Quick Tags + Refinamento), Jar CRUD ---------- */
 
-  async function drinkBlend(blendId, usedDecoction = null) {
+  async function drinkBlend(blendId, opts = null) {
     try {
       const body = { cups: 1 };
-      if (usedDecoction !== null) body.used_decoction = Boolean(usedDecoction);
+      if (typeof opts === "boolean") {
+        body.used_decoction = opts;
+      } else if (opts && typeof opts === "object") {
+        if (opts.usedDecoction !== undefined && opts.usedDecoction !== null) body.used_decoction = Boolean(opts.usedDecoction);
+        if (opts.volumeMl) body.volume_ml = Number(opts.volumeMl);
+        if (opts.infusionNumber) body.infusion_number = Number(opts.infusionNumber);
+        if (opts.prepStyle) body.prep_style = opts.prepStyle;
+        if (opts.servedMode) body.served_mode = opts.servedMode;
+      }
       await MaestriAPI.fetchJson(`/api/maestri/chadex/blends/${encodeURIComponent(blendId)}/drink`, {
         method: "POST",
         body,
       });
-      MaestriAPI.showToast("☕ +1 xícara registrada e gramas debitadas do estoque!", "ok");
+      const msg = (body.infusion_number || 1) >= 2
+        ? "♻️ 2ª Infusão registrada (0g debitado do estoque)!"
+        : `☕ +1 preparo (${body.volume_ml || 250}ml) registrado e estoque atualizado!`;
+      MaestriAPI.showToast(msg, "ok");
       await load();
     } catch (err) {
       MaestriAPI.showToast(`Erro ao registrar xícara: ${err.message}`, "err");
@@ -1751,16 +2340,21 @@
     const defaultDec = opts.usedDecoction !== undefined
       ? Boolean(opts.usedDecoction)
       : (b.prep_method === "decoccao_leve" || b.prep_method === "infusao_dupla");
+    const defaultVol = Number(opts.volumeMl || 250);
+    const defaultInf = Number(opts.infusionNumber || 1);
+    const defaultStyle = opts.prepStyle || b.prep_method || "infusao";
+    const defaultMode = opts.mode || b.mode || "Quente";
+    const defaultLogCup = opts.logCup !== undefined ? Boolean(opts.logCup) : true;
 
     MaestriAPI.openModal({
-      title: `★ Avaliar: ${b.name}`,
+      title: `★ Avaliar & Diário Sensorial: ${b.name}`,
       size: "md",
       html: `
         <div class="m-xs" style="margin-bottom:10px">
           ${esc(formatIngredients(b, true))} • ${esc(b.prep_method_label || "Infusão")}
         </div>
         <form id="chadexRateForm">
-          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
+          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(125px,1fr))">
             <div class="field">
               <label>Nota Geral (0–10) *</label>
               <input type="number" step="0.5" min="0" max="10" id="rtRating" required value="${b.rating ?? 8.5}" />
@@ -1778,15 +2372,54 @@
               <input type="number" step="0.5" min="0" max="10" id="rtSatiety" value="${b.satiety ?? 8}" />
             </div>
             <div class="field">
-              <label>Equilíbrio (0–10)</label>
-              <input type="number" step="0.5" min="0" max="10" id="rtBalance" value="${b.balance ?? 8}" />
+              <label>Volume</label>
+              <select id="rtVolume">
+                ${[250, 350, 500, 1000].map((v) => `<option value="${v}" ${defaultVol === v ? "selected" : ""}>${v === 1000 ? "1L (1000ml)" : `${v} ml`}</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label>Passagem</label>
+              <select id="rtInfusion">
+                <option value="1" ${defaultInf === 1 ? "selected" : ""}>1ª Infusão (normal)</option>
+                <option value="2" ${defaultInf >= 2 ? "selected" : ""}>♻️ 2ª Infusão (0g estoque)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Estilo</label>
+              <select id="rtStyle">
+                <option value="infusao" ${defaultStyle === "infusao" ? "selected" : ""}>💧 Infusão</option>
+                <option value="decoccao_leve" ${defaultStyle === "decoccao_leve" ? "selected" : ""}>🔥 Decocção</option>
+                <option value="infusao_dupla" ${defaultStyle === "infusao_dupla" ? "selected" : ""}>🔥💧 Infusão Dupla</option>
+                <option value="flash_brew" ${defaultStyle === "flash_brew" ? "selected" : ""}>🧊 Flash Brew</option>
+                <option value="cold_brew" ${defaultStyle === "cold_brew" ? "selected" : ""}>❄️ Cold Brew</option>
+              </select>
             </div>
             <div class="field">
               <label>Modo Servido</label>
               <select id="rtMode">
-                ${["Quente", "Gelado", "Ambos"].map((m) => `<option value="${m}" ${(b.mode || "Quente") === m ? "selected" : ""}>${m}</option>`).join("")}
+                ${["Quente", "Gelado", "Ambos"].map((m) => `<option value="${m}" ${defaultMode === m ? "selected" : ""}>${m}</option>`).join("")}
               </select>
             </div>
+          </div>
+
+          <!-- Diário Sensorial Guiado (Sliders 0-10) -->
+          <div class="m-sensory-grid">
+            ${[
+              ["rtBody", "Corpo", 6],
+              ["rtSweet", "Doçura", 5],
+              ["rtAcid", "Acidez", 4],
+              ["rtBitter", "Amargor", 3],
+              ["rtBalance", "Equilíbrio", b.balance ?? 8],
+            ].map(([id, lbl, defVal]) => `
+              <div>
+                <div class="m-row-between m-xs">
+                  <span>${lbl}</span>
+                  <strong class="m-num" id="${id}Val">${defVal}</strong>
+                </div>
+                <input type="range" id="${id}" min="0" max="10" step="0.5" value="${defVal}" style="width:100%"
+                  oninput="document.getElementById('${id}Val').textContent=this.value" />
+              </div>
+            `).join("")}
           </div>
 
           <div style="margin-top:10px">
@@ -1803,8 +2436,8 @@
 
           <div class="m-row" style="gap:14px;margin-top:10px;flex-wrap:wrap">
             <label class="m-row" style="cursor:pointer">
-              <input type="checkbox" id="rtLogCup" checked style="width:16px;height:16px;accent-color:var(--green)" />
-              <span class="m-xs">+1 xícara (debita estoque)</span>
+              <input type="checkbox" id="rtLogCup" ${defaultLogCup ? "checked" : ""} style="width:16px;height:16px;accent-color:var(--green)" />
+              <span class="m-xs">+1 preparo (debita conforme volume/passagem)</span>
             </label>
             <label class="m-row" style="cursor:pointer">
               <input type="checkbox" id="rtDecoction" ${defaultDec ? "checked" : ""} style="width:16px;height:16px;accent-color:var(--m-gold)" />
@@ -1842,6 +2475,13 @@
             flavor: Number(body.querySelector("#rtFlavor").value),
             satiety: Number(body.querySelector("#rtSatiety").value),
             balance: Number(body.querySelector("#rtBalance").value),
+            body_score: Number(body.querySelector("#rtBody").value),
+            sweetness_score: Number(body.querySelector("#rtSweet").value),
+            acidity_score: Number(body.querySelector("#rtAcid").value),
+            bitterness_score: Number(body.querySelector("#rtBitter").value),
+            volume_ml: Number(body.querySelector("#rtVolume").value),
+            infusion_number: Number(body.querySelector("#rtInfusion").value),
+            prep_style: body.querySelector("#rtStyle").value,
             mode: body.querySelector("#rtMode").value,
             notes: body.querySelector("#rtNotes").value.trim(),
             quick_tags: quickTags,
@@ -1932,6 +2572,14 @@
               <label>Temp. água (°C)</label>
               <input type="number" min="60" max="100" id="jrTemp" value="${j?.temp_c ?? 95}" />
             </div>
+            <div class="field">
+              <label>Lote (Opcional)</label>
+              <input type="text" id="jrLot" value="${esc(j?.lot_code || "")}" placeholder="Ex.: CG-1226" />
+            </div>
+            <div class="field">
+              <label>Validade (Opcional)</label>
+              <input type="date" id="jrExp" value="${esc(j?.expires_at || "")}" />
+            </div>
           </div>
           <div class="m-row" style="justify-content:flex-end;margin-top:14px">
             <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
@@ -1943,6 +2591,7 @@
         body.querySelector("#chadexJarForm").addEventListener("submit", async (ev) => {
           ev.preventDefault();
           const bfRaw = body.querySelector("#jrDoseBF").value.trim();
+          const expRaw = body.querySelector("#jrExp").value.trim();
           const payload = {
             name: body.querySelector("#jrName").value.trim(),
             group_type: body.querySelector("#jrGroup").value,
@@ -1955,6 +2604,8 @@
             dose_base_free_g: bfRaw ? Number(bfRaw) : null,
             decoction_mode: body.querySelector("#jrDec").value,
             temp_c: Number(body.querySelector("#jrTemp").value),
+            lot_code: body.querySelector("#jrLot").value.trim(),
+            expires_at: expRaw || null,
           };
           try {
             if (j) {
@@ -2181,6 +2832,196 @@
     });
   }
 
+  /* ---------- CHÁDEX 3.0: SOMMELIER, WHEEL, MOOD, COLEÇÃO, COMPARADOR & REPOSIÇÃO ---------- */
+
+  async function setWeather(w) {
+    st.weather = w;
+    st.sommelierAiResult = null;
+    try {
+      st.sommelierNow = await MaestriAPI.fetchJson(`/api/maestri/chadex/sommelier-now?weather=${encodeURIComponent(w)}`);
+    } catch (_) {}
+    render();
+  }
+
+  async function runProactiveSommelierAi() {
+    st.busyAction = "sommelier_ai";
+    render();
+    try {
+      st.sommelierAiResult = await MaestriAPI.fetchJson("/api/maestri/ai/chadex/sommelier-proactive", {
+        method: "POST",
+        body: { weather: st.weather },
+      });
+    } catch (err) {
+      MaestriAPI.showToast(`Sommelier IA: ${err.message}`, "err");
+    } finally {
+      st.busyAction = "";
+      render();
+    }
+  }
+
+  function toggleWheelPanel() {
+    st.showWheel = !st.showWheel;
+    render();
+  }
+
+  async function toggleFlavorFamily(famId) {
+    st.filters.flavor_family = st.filters.flavor_family === famId ? "" : famId;
+    st.filters.offset = 0;
+    await fetchBlends();
+    render();
+  }
+
+  async function jumpToFlavorFamily(famId) {
+    st.subtab = "album";
+    st.filters.flavor_family = famId;
+    st.filters.offset = 0;
+    await fetchBlends();
+    render();
+  }
+
+  async function toggleMoodFilter(moodId) {
+    st.filters.mood = st.filters.mood === moodId ? "" : moodId;
+    st.filters.offset = 0;
+    await fetchBlends();
+    render();
+  }
+
+  function setViewMode(mode) {
+    st.viewMode = mode === "collector" ? "collector" : "standard";
+    render();
+  }
+
+  function toggleCompare(blendId) {
+    const idx = st.compareIds.indexOf(blendId);
+    if (idx >= 0) {
+      st.compareIds.splice(idx, 1);
+    } else {
+      if (st.compareIds.length >= 3) {
+        MaestriAPI.showToast("Máximo de 3 blends no comparador simultâneo.", "warn");
+        return;
+      }
+      st.compareIds.push(blendId);
+    }
+    render();
+  }
+
+  function clearCompare() {
+    st.compareIds = [];
+    render();
+  }
+
+  async function openCompareModal() {
+    if (st.compareIds.length < 2) {
+      MaestriAPI.showToast("Selecione 2 ou 3 blends para comparar.", "warn");
+      return;
+    }
+    const { esc, fmt, rankBadgeHtml, starsHtml } = MaestriAPI;
+    try {
+      const res = await MaestriAPI.fetchJson("/api/maestri/chadex/compare", {
+        method: "POST",
+        body: { blend_ids: st.compareIds },
+      });
+      const list = res.blends || [];
+      MaestriAPI.openModal({
+        title: `⚖️ Comparador Lado a Lado (${list.length} blends)`,
+        size: "lg",
+        html: `
+          <div class="table-wrap">
+            <table class="m-table-compact">
+              <thead>
+                <tr>
+                  <th>Critério</th>
+                  ${list.map((b) => `<th>${esc(b.name)}<div class="m-xs mono">${esc(b.id)}</div></th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Arquitetura</strong></td>${list.map((b) => `<td>${b.has_base ? "🌿 Com Base" : "🧪 Sem Base"} • ${esc(b.rarity)}</td>`).join("")}</tr>
+                <tr><td><strong>Ingredientes</strong></td>${list.map((b) => `<td class="wrap m-xs">${esc(formatIngredients(b, true))}</td>`).join("")}</tr>
+                <tr><td><strong>Preparo</strong></td>${list.map((b) => `<td>${esc(b.prep_method_label)} (${b.temp_c}°C)</td>`).join("")}</tr>
+                <tr><td><strong>Cafeína</strong></td>${list.map((b) => `<td>${esc(b.caffeine)}</td>`).join("")}</tr>
+                <tr><td><strong>Custo / Xícara</strong></td>${list.map((b) => `<td class="m-num"><strong>${fmt.currency(b.cost_per_cup)}</strong> (${fmt.num(b.total_grams, 1)}g)</td>`).join("")}</tr>
+                <tr><td><strong>Afinidade</strong></td>${list.map((b) => `<td>${starsHtml(b.sommelier_affinity ?? 3)}</td>`).join("")}</tr>
+                <tr><td><strong>Nota / Rank</strong></td>${list.map((b) => `<td>${b.rating !== null && b.rating !== undefined ? `${rankBadgeHtml(b.rating)} <strong>${fmt.num(b.rating, 1)}</strong>` : "Bloqueado"}</td>`).join("")}</tr>
+                <tr><td><strong>Sensorial (C/D/A/Am)</strong></td>${list.map((b) => {
+                  const s = b.sensory_averages || {};
+                  return `<td class="m-xs m-num">Corpo ${s.body_score ?? "-"} • Doce ${s.sweetness_score ?? "-"} • Ácid ${s.acidity_score ?? "-"} • Amarg ${s.bitterness_score ?? "-"}</td>`;
+                }).join("")}</tr>
+                <tr><td><strong>Ação</strong></td>${list.map((b) => `<td><button type="button" class="small primary" onclick="MaestriAPI.closeModal(); MaestriChadex.openTimerModal('${esc(b.id)}')">⏱️ Preparar</button></td>`).join("")}</tr>
+              </tbody>
+            </table>
+          </div>
+        `,
+      });
+    } catch (err) {
+      MaestriAPI.showToast(`Comparador: ${err.message}`, "err");
+    }
+  }
+
+  function openRestockModal(jarId) {
+    const { esc } = MaestriAPI;
+    const j = st.jars.find((x) => x.id === jarId);
+    if (!j) return;
+    MaestriAPI.openModal({
+      title: `➕ Repor Estoque: ${j.name}`,
+      size: "sm",
+      html: `
+        <form id="restockJarForm">
+          <div class="form-grid">
+            <div class="field">
+              <label>Gramas Compradas (+) *</label>
+              <input type="number" step="5" min="1" id="rsGrams" required value="50" />
+            </div>
+            <div class="field">
+              <label>Novo Preço / kg (R$)</label>
+              <input type="number" step="0.1" min="0" id="rsPrice" required value="${j.price_per_kg ?? 99.9}" />
+            </div>
+            <div class="field">
+              <label>Lote (Opcional)</label>
+              <input type="text" id="rsLot" value="${esc(j.lot_code || "")}" placeholder="Ex.: CG-0127" />
+            </div>
+            <div class="field">
+              <label>Validade (Opcional)</label>
+              <input type="date" id="rsExp" value="${esc(j.expires_at || "")}" />
+            </div>
+            <div class="field full">
+              <label>Observação</label>
+              <input type="text" id="rsNotes" placeholder="Ex.: Casa do Grão" />
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="btn-ok">Registrar Reposição</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#restockJarForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const expRaw = body.querySelector("#rsExp").value.trim();
+          try {
+            const res = await MaestriAPI.fetchJson(`/api/maestri/chadex/jars/${encodeURIComponent(jarId)}/restock`, {
+              method: "POST",
+              body: {
+                grams_added: Number(body.querySelector("#rsGrams").value),
+                price_per_kg: Number(body.querySelector("#rsPrice").value),
+                lot_code: body.querySelector("#rsLot").value.trim() || null,
+                expires_at: expRaw || null,
+                source: "manual",
+                notes: body.querySelector("#rsNotes").value.trim(),
+              },
+            });
+            close();
+            MaestriAPI.showToast(`+${res.grams_added}g adicionados em ${j.name} (R$ ${res.total_cost_brl})!`, "ok");
+            MaestriAPI.markAllStale("chadex");
+            await load();
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          }
+        });
+      },
+    });
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "chadex") render();
   });
@@ -2192,6 +3033,20 @@
     onSearchInput,
     setFilter,
     goPage,
+    setWeather,
+    runProactiveSommelierAi,
+    toggleWheelPanel,
+    toggleFlavorFamily,
+    jumpToFlavorFamily,
+    toggleMoodFilter,
+    setViewMode,
+    toggleCompare,
+    clearCompare,
+    openCompareModal,
+    openRestockModal,
+    setTimerOption,
+    startColdBrewFromTimer,
+    finishColdBrew,
     setRouletteGoal,
     spinRoulette,
     runSmartChallenge,

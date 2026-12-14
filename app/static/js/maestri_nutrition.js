@@ -661,6 +661,55 @@
           </table>
         </div>
       </div>
+
+      <!-- Reposição Automática Bar de Chás (CháDex 3.0) -->
+      <div class="m-card" style="border-color:rgba(168,85,247,0.32)">
+        <div class="m-card-head">
+          <div>
+            <h2>🍵 Reposição Bar de Chás (Casa do Grão)</h2>
+            <div class="m-xs">Potinhos abaixo do alerta de estoque ou com validade próxima (&le; 30d) vindos automaticamente do CháDex.</div>
+          </div>
+          <div class="m-row" style="gap:6px">
+            ${(sh.tea_restock_items || []).length
+              ? `<span class="m-badge warn">${sh.tea_restock_items.length} item(ns) • Est. ${fmt.currency(sh.tea_restock_total_cost || 0)}</span>`
+              : `<span class="m-badge ok">✓ Bar de Chás abastecido</span>`
+            }
+            <button type="button" class="small" onclick="MaestriAPI.switchTab('chadex')">Abrir CháDex</button>
+          </div>
+        </div>
+        ${(sh.tea_restock_items || []).length ? `
+          <div class="table-wrap">
+            <table class="m-table-compact">
+              <thead>
+                <tr>
+                  <th>Potinho</th>
+                  <th>Motivo</th>
+                  <th>Restante</th>
+                  <th>Sugestão</th>
+                  <th>Custo Est.</th>
+                  <th>Ação</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${(sh.tea_restock_items || []).map((t) => `
+                  <tr>
+                    <td><strong>${esc(t.name)}</strong> <span class="m-xs">(${esc(t.group_type)})</span></td>
+                    <td><span class="m-badge warn">${esc(t.reason)}</span></td>
+                    <td class="m-num">${fmt.num(t.remaining_g, 1)} g</td>
+                    <td class="m-num">+${fmt.num(t.suggested_g || 50, 0)} g</td>
+                    <td class="m-num"><strong>${fmt.currency(t.estimated_cost)}</strong></td>
+                    <td>
+                      <button type="button" class="small btn-ok" onclick="MaestriNutrition.restockTeaJarQuick('${esc(t.jar_id)}', ${Number(t.suggested_g || 50)})">
+                        ✓ Reposto (+${fmt.num(t.suggested_g || 50, 0)}g)
+                      </button>
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="m-xs m-muted">Todos os potinhos do CháDex estão acima do estoque mínimo e dentro da validade!</div>`}
+      </div>
     `;
   }
 
@@ -1811,6 +1860,21 @@
     }
   }
 
+  async function restockTeaJarQuick(jarId, grams = 50) {
+    try {
+      await MaestriAPI.fetchJson(`/api/maestri/chadex/jars/${encodeURIComponent(jarId)}/restock`, {
+        method: "POST",
+        body: { grams_added: Number(grams || 50), source: "shopping_list", notes: "Reposição rápida pela Lista de Compras" },
+      });
+      MaestriAPI.showToast(`Potinho reposto (+${grams}g) no CháDex!`, "ok");
+      MaestriAPI.markAllStale("nutrition");
+      await loadShopping();
+      render();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao repor potinho: ${err.message}`, "err");
+    }
+  }
+
   function openQuironNutriChat() {
     const ov = st.overview || {};
     const prompt = `Estou no modo ${ov.active_mode?.name || "atual"} com ${Math.round(ov.totals?.kcal || 0)}/${Math.round(ov.targets?.kcal || 0)} kcal e ${Number(ov.totals?.protein || 0).toFixed(1)}/${Number(ov.targets?.protein || 0).toFixed(1)}g de proteína (R$ ${Number(ov.totals?.cost_daily || 0).toFixed(2)}/dia). Como posso otimizar meu plano hoje?`;
@@ -1875,5 +1939,6 @@
     runAiOptimizeShopping,
     openQuironNutriChat,
     askAiFixAttentionMicros,
+    restockTeaJarQuick,
   };
 })();

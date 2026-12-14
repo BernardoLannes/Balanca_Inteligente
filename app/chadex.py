@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import math
 import random
@@ -8,7 +8,15 @@ import re
 import unicodedata
 from typing import Any
 
-from app.chadex_seeds import QUICK_TASTING_TAGS, TEA_JAR_V2_META
+from app.chadex_seeds import AROMATIC_FAMILIES, MOOD_FILTERS, QUICK_TASTING_TAGS, TEA_JAR_V2_META
+from app.chadex_v3 import (
+    compute_flavor_wheel_stats,
+    compute_method_seals,
+    compute_secret_badges,
+    compute_tea_streak,
+    list_cold_brews,
+    list_version_chains,
+)
 from app.maestri_db import MaestriDB
 
 
@@ -575,7 +583,7 @@ STATIC_CATALOG_MAP: dict[str, dict[str, Any]] = {b["id"]: b for b in FULL_STATIC
 # ---------- Tea Jars (19 Potinhos + Metadados CháDex 2.0) CRUD ----------
 
 
-def _enrich_jar(row: dict[str, Any]) -> dict[str, Any]:
+def _enrich_jar(row: dict[str, Any], purchases: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     bought = max(0.0, float(row.get("bought_g") or 0.0))
     consumed = max(0.0, float(row.get("consumed_g") or 0.0))
     remaining = round(max(0.0, bought - consumed), 2)
@@ -604,6 +612,30 @@ def _enrich_jar(row: dict[str, Any]) -> dict[str, Any]:
         flavor_tags = []
     if not flavor_tags and meta.get("flavor_tags"):
         flavor_tags = list(meta["flavor_tags"])
+
+    # Validade & Lote (CháDex 3.0)
+    lot_code = str(row.get("lot_code") or "").strip()
+    expires_at = (str(row.get("expires_at") or "").strip() or None)
+    days_to_expiry: int | None = None
+    expiring_soon = False
+    expired = False
+    if expires_at:
+        try:
+            exp_date = date.fromisoformat(expires_at[:10])
+            days_to_expiry = (exp_date - _now_dt().date()).days
+            expired = days_to_expiry < 0
+            expiring_soon = 0 <= days_to_expiry <= 30
+        except ValueError:
+            pass
+
+    # Histórico de preços / compras (últimas 5)
+    p_hist = list(purchases or [])[:5]
+    last_price_delta_pct: float | None = None
+    if len(p_hist) >= 2:
+        p_latest = float(p_hist[0].get("price_per_kg") or 0.0)
+        p_prev = float(p_hist[1].get("price_per_kg") or 0.0)
+        if p_prev > 0:
+            last_price_delta_pct = round(((p_latest - p_prev) / p_prev) * 100.0, 1)
 
     primary_dose = base_dose if (row.get("group_type") == "Base" and base_dose) else dose
     cups_remaining = int(math.floor(remaining / primary_dose)) if primary_dose > 0 else 0
@@ -636,6 +668,13 @@ def _enrich_jar(row: dict[str, Any]) -> dict[str, Any]:
         "dose_base_free_g": round(dose_base_free, 2) if dose_base_free is not None else None,
         "flavor_tags": flavor_tags,
         "notes": str(row.get("notes") or meta.get("notes", "")),
+        "lot_code": lot_code,
+        "expires_at": expires_at,
+        "days_to_expiry": days_to_expiry,
+        "expiring_soon": expiring_soon,
+        "expired": expired,
+        "price_history": p_hist,
+        "last_price_delta_pct": last_price_delta_pct,
         "cups_remaining": cups_remaining,
         "cups_as_base": cups_as_base,
         "cups_as_complement": cups_as_complement,
@@ -652,7 +691,14 @@ def list_tea_jars(maestri_db: MaestriDB) -> list[dict[str, Any]]:
     group_rank = {"Base": 1, "Flor/Base": 2, "Flor": 3, "Fruta": 4, "Especiaria": 5}
     with maestri_db.connect() as conn:
         rows = conn.execute("SELECT * FROM tea_jars").fetchall()
-    jars = [_enrich_jar(dict(r)) for r in rows]
+        p_rows = conn.execute(
+            "SELECT * FROM tea_jar_purchases ORDER BY purchased_at DESC, id DESC"
+        ).fetchall()
+    purchases_by_jar: dict[str, list[dict[str, Any]]] = {}
+    for pr in p_rows:
+        d = dict(pr)
+        purchases_by_jar.setdefault(d["jar_id"], []).append(d)
+    jars = [_enrich_jar(dict(r), purchases_by_jar.get(r["id"])) for r in rows]
     jars.sort(key=lambda j: (group_rank.get(j["group_type"], 9), j["name"]))
     return jars
 
@@ -698,6 +744,8 @@ def create_tea_jar(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str, Any
     low_stock_alert_g = max(1.0, float(data.get("low_stock_alert_g") or 10.0))
     flavor_tags = [str(t).strip() for t in (data.get("flavor_tags") or []) if str(t).strip()]
     notes = str(data.get("notes") or "").strip()
+    lot_code = str(data.get("lot_code") or "").strip()
+    expires_at = str(data.get("expires_at") or "").strip() or None
 
     with maestri_db.connect() as conn:
         exists = conn.execute("SELECT id FROM tea_jars WHERE id = ?", (jar_id,)).fetchone()
@@ -709,14 +757,15 @@ def create_tea_jar(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str, Any
                 id, name, group_type, caffeine, temp_c, steep_min,
                 bought_g, consumed_g, price_per_kg, dose_g, base_dose_g,
                 can_act_as_base, decoction_mode, decoction_min, dose_base_free_g,
-                low_stock_alert_g, flavor_tags_json, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                low_stock_alert_g, flavor_tags_json, notes, lot_code, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 jar_id, name, group_type, caffeine, temp_c, steep_min,
                 bought_g, consumed_g, price_per_kg, dose_g, base_dose_g,
                 can_act_as_base, decoction_mode, decoction_min, dose_base_free_g,
                 low_stock_alert_g, json.dumps(flavor_tags, ensure_ascii=False), notes,
+                lot_code, expires_at,
             ),
         )
         created = conn.execute("SELECT * FROM tea_jars WHERE id = ?", (jar_id,)).fetchone()
@@ -781,6 +830,11 @@ def update_tea_jar(maestri_db: MaestriDB, jar_id: str, data: dict[str, Any]) -> 
         clean["flavor_tags_json"] = json.dumps([str(t).strip() for t in data["flavor_tags"] if str(t).strip()], ensure_ascii=False)
     if "notes" in data and data["notes"] is not None:
         clean["notes"] = str(data["notes"]).strip()
+    if "lot_code" in data and data["lot_code"] is not None:
+        clean["lot_code"] = str(data["lot_code"]).strip()
+    if "expires_at" in data:
+        val = data["expires_at"]
+        clean["expires_at"] = (str(val).strip() or None) if val is not None else None
 
     add_bought = data.get("add_bought_g")
 
@@ -1855,14 +1909,25 @@ def _deduct_jars_for_blend(
     blend_def: dict[str, Any],
     jars_map: dict[str, dict[str, Any]],
     cups: int,
+    volume_ml: int = 250,
+    infusion_number: int = 1,
+    prep_style: str = "infusao",
 ) -> list[dict[str, Any]]:
+    # 2ª Infusão (re-infusão): 0g extra debitado dos potinhos!
+    if int(infusion_number or 1) >= 2:
+        return []
+    vol = max(100, min(2000, int(volume_ml or 250)))
+    vol_factor = vol / 250.0
+    style_factor = 1.35 if str(prep_style or "").strip().lower() == "flash_brew" else 1.0
+    total_mult = float(cups) * vol_factor * style_factor
+
     doses = _compute_blend_doses(blend_def, jars_map)
     deducted: list[dict[str, Any]] = []
     for d in doses:
         jar_id = d["id"]
         if jar_id not in jars_map:
             continue
-        used_g = round(float(d["dose_g"]) * int(cups), 4)
+        used_g = round(float(d["dose_g"]) * total_mult, 4)
         conn.execute(
             "UPDATE tea_jars SET consumed_g = consumed_g + ? WHERE id = ?",
             (used_g, jar_id),
@@ -1913,6 +1978,13 @@ def rate_blend(
     actual_steep_sec: int | None = None,
     is_favorite: bool | None = None,
     log_cup: bool = True,
+    volume_ml: int = 250,
+    infusion_number: int = 1,
+    prep_style: str | None = None,
+    body_score: float | None = None,
+    sweetness_score: float | None = None,
+    acidity_score: float | None = None,
+    bitterness_score: float | None = None,
 ) -> dict[str, Any]:
     bdef = _find_blend_def(maestri_db, blend_id)
     if not bdef:
@@ -1921,12 +1993,27 @@ def rate_blend(
     r_val = float(rating)
     if not (0.0 <= r_val <= 10.0):
         raise ValueError("Nota Geral deve estar entre 0 e 10.")
-    for field_name, fval in (("aroma", aroma), ("flavor", flavor), ("satiety", satiety), ("balance", balance)):
+    for field_name, fval in (
+        ("aroma", aroma),
+        ("flavor", flavor),
+        ("satiety", satiety),
+        ("balance", balance),
+        ("body_score", body_score),
+        ("sweetness_score", sweetness_score),
+        ("acidity_score", acidity_score),
+        ("bitterness_score", bitterness_score),
+    ):
         if fval is not None and not (0.0 <= float(fval) <= 10.0):
             raise ValueError(f"{field_name} deve estar entre 0 e 10.")
     mode_clean = (mode or "Quente").strip()
     if mode_clean not in VALID_MODES:
         raise ValueError(f"Modo inválido: '{mode_clean}'. Use {sorted(VALID_MODES)}.")
+
+    vol_clean = max(100, min(2000, int(volume_ml or 250)))
+    inf_num = max(1, min(10, int(infusion_number or 1)))
+    p_style = (str(prep_style or "").strip().lower() or str(bdef.get("prep_method") or "infusao"))
+    if p_style not in ("infusao", "decoccao_leve", "infusao_dupla", "flash_brew", "cold_brew"):
+        p_style = "infusao"
 
     before_ov = get_chadex_overview(maestri_db)
     before_unlocked_badges = {b["id"] for b in before_ov["badges"] if b["unlocked"]}
@@ -2041,8 +2128,10 @@ def rate_blend(
                 blend_id, version_tested, brewed_at, served_mode,
                 actual_temp_c, actual_steep_sec, used_decoction,
                 overall_score, aroma_score, flavor_score, satiety_score, balance_score,
-                quick_tags_json, notes, xp_awarded
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                quick_tags_json, notes, xp_awarded,
+                volume_ml, infusion_number, prep_style,
+                body_score, sweetness_score, acidity_score, bitterness_score
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 blend_id,
@@ -2060,11 +2149,26 @@ def rate_blend(
                 json.dumps(tags_clean, ensure_ascii=False),
                 new_notes,
                 refinement_bonus_awarded,
+                vol_clean,
+                inf_num,
+                p_style,
+                round(float(body_score), 2) if body_score is not None else None,
+                round(float(sweetness_score), 2) if sweetness_score is not None else None,
+                round(float(acidity_score), 2) if acidity_score is not None else None,
+                round(float(bitterness_score), 2) if bitterness_score is not None else None,
             ),
         )
 
         if should_deduct:
-            deducted = _deduct_jars_for_blend(conn, bdef, jars_map, cups=1)
+            deducted = _deduct_jars_for_blend(
+                conn,
+                bdef,
+                jars_map,
+                cups=1,
+                volume_ml=vol_clean,
+                infusion_number=inf_num,
+                prep_style=p_style,
+            )
 
     sync_quests_progress(maestri_db)
     after_ov = get_chadex_overview(maestri_db)
@@ -2087,6 +2191,9 @@ def drink_blend(
     cups: int = 1,
     used_decoction: bool | None = None,
     served_mode: str = "Quente",
+    volume_ml: int = 250,
+    infusion_number: int = 1,
+    prep_style: str | None = None,
 ) -> dict[str, Any]:
     bdef = _find_blend_def(maestri_db, blend_id)
     if not bdef:
@@ -2095,12 +2202,18 @@ def drink_blend(
     if c < 1 or c > 50:
         raise ValueError("Número de xícaras deve estar entre 1 e 50.")
 
+    vol_clean = max(100, min(2000, int(volume_ml or 250)))
+    inf_num = max(1, min(10, int(infusion_number or 1)))
+    p_style = (str(prep_style or "").strip().lower() or str(bdef.get("prep_method") or "infusao"))
+    if p_style not in ("infusao", "decoccao_leve", "infusao_dupla", "flash_brew", "cold_brew"):
+        p_style = "infusao"
+
     jars_map = get_tea_jars_map(maestri_db)
     now = _now_iso()
     decoction_flag = (
         bool(used_decoction)
         if used_decoction is not None
-        else (bdef.get("prep_method") in ("decoccao_leve", "infusao_dupla"))
+        else (p_style in ("decoccao_leve", "infusao_dupla"))
     )
 
     with maestri_db.connect() as conn:
@@ -2129,8 +2242,8 @@ def drink_blend(
                 INSERT INTO tea_tasting_logs (
                     blend_id, version_tested, brewed_at, served_mode,
                     actual_temp_c, actual_steep_sec, used_decoction,
-                    notes, xp_awarded
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, '', 5)
+                    notes, xp_awarded, volume_ml, infusion_number, prep_style
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, '', 5, ?, ?, ?)
                 """,
                 (
                     blend_id,
@@ -2140,13 +2253,31 @@ def drink_blend(
                     int(bdef.get("temp_c") or 95),
                     int(bdef.get("steep_sec") or 300),
                     1 if decoction_flag else 0,
+                    vol_clean,
+                    inf_num,
+                    p_style,
                 ),
             )
-        deducted = _deduct_jars_for_blend(conn, bdef, jars_map, cups=c)
+        deducted = _deduct_jars_for_blend(
+            conn,
+            bdef,
+            jars_map,
+            cups=c,
+            volume_ml=vol_clean,
+            infusion_number=inf_num,
+            prep_style=p_style,
+        )
 
     sync_quests_progress(maestri_db)
     card = get_blend_by_id(maestri_db, blend_id)
-    return {"blend": card, "cups_added": c, "stock_deducted": deducted}
+    return {
+        "blend": card,
+        "cups_added": c,
+        "volume_ml": vol_clean,
+        "infusion_number": inf_num,
+        "prep_style": p_style,
+        "stock_deducted": deducted,
+    }
 
 
 # ---------- Dynamic Quests (TeaQuest) ----------
@@ -2159,75 +2290,100 @@ def _current_week_key() -> str:
 
 
 def ensure_default_weekly_quests(maestri_db: MaestriDB) -> list[dict[str, Any]]:
-    """Garante 3 missões semanais ativas (Sem Base, Refinamento v1->v2, Exploração/Estoque Alto)."""
+    """Garante 1 missão rápida diária (+35 XP) e 3 missões semanais ativas (+100 XP)."""
     wk = _current_week_key()
     now = _now_dt()
+    today_key = now.strftime("%Y-%m-%d")
+    daily_id = f"QST-DAY-{today_key}"
+    daily_expires = now.replace(hour=23, minute=59, second=59).isoformat(timespec="seconds")
     days_until_sun = 6 - now.weekday()
     expires = (now + timedelta(days=max(1, days_until_sun))).replace(hour=23, minute=59, second=59).isoformat(timespec="seconds")
     now_iso = now.isoformat(timespec="seconds")
 
     with maestri_db.connect() as conn:
-        active = conn.execute(
-            "SELECT * FROM tea_quests WHERE status = 'ativa' ORDER BY created_at DESC"
-        ).fetchall()
-        if active:
-            return [dict(r) for r in active]
+        # Expira missões diárias de dias anteriores ainda ativas e garante a de hoje
+        conn.execute(
+            "UPDATE tea_quests SET status = 'expirada' WHERE quest_type = 'diaria' AND status = 'ativa' AND id != ?",
+            (daily_id,),
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO tea_quests (
+                id, title, description, quest_type, criteria_json,
+                progress, target, xp_reward, status, expires_at, created_at, completed_at
+            ) VALUES (?, ?, ?, 'diaria', ?, 0, 1, 35, 'ativa', ?, ?, NULL)
+            """,
+            (
+                daily_id,
+                "Ritual Diário (+35 XP)",
+                "Prepare e registre pelo menos 1 xícara hoje para manter seu streak ativo.",
+                json.dumps({"metric": "cups_today", "target": 1}),
+                daily_expires,
+                now_iso,
+            ),
+        )
 
-        defaults = [
-            (
-                f"QST-{wk}-SB",
-                "Tisana Pura Sem Base",
-                "Prepare e avalie 2 blends sem base (frutas + especiarias/flores) nesta semana.",
-                "semanal",
-                json.dumps({"metric": "base_free_unlocked_week", "target": 2}),
-                0,
-                2,
-                100,
-                "ativa",
-                expires,
-                now_iso,
-                None,
-            ),
-            (
-                f"QST-{wk}-REF",
-                "Refinamento Técnico (v1 → v2)",
-                "Refine 1 blend já avaliado (ou ajuste preparo/gramas) melhorando a nota em +1,0 ponto.",
-                "semanal",
-                json.dumps({"metric": "refinements_count", "target": 1}),
-                0,
-                1,
-                100,
-                "ativa",
-                expires,
-                now_iso,
-                None,
-            ),
-            (
-                f"QST-{wk}-DEC",
-                "Ritual de Decocção & Estoque Alto",
-                "Prepare 3 xícaras (priorizando decocção leve ou potinhos com estoque acima de 65%).",
-                "semanal",
-                json.dumps({"metric": "cups_week", "target": 3}),
-                0,
-                3,
-                100,
-                "ativa",
-                expires,
-                now_iso,
-                None,
-            ),
-        ]
-        for q in defaults:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO tea_quests (
-                    id, title, description, quest_type, criteria_json,
-                    progress, target, xp_reward, status, expires_at, created_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                q,
-            )
-        rows = conn.execute("SELECT * FROM tea_quests ORDER BY status ASC, created_at DESC LIMIT 12").fetchall()
+        active_weekly = conn.execute(
+            "SELECT * FROM tea_quests WHERE status = 'ativa' AND quest_type = 'semanal' ORDER BY created_at DESC"
+        ).fetchall()
+        if not active_weekly:
+            defaults = [
+                (
+                    f"QST-{wk}-SB",
+                    "Tisana Pura Sem Base",
+                    "Prepare e avalie 2 blends sem base (frutas + especiarias/flores) nesta semana.",
+                    "semanal",
+                    json.dumps({"metric": "base_free_unlocked_week", "target": 2}),
+                    0,
+                    2,
+                    100,
+                    "ativa",
+                    expires,
+                    now_iso,
+                    None,
+                ),
+                (
+                    f"QST-{wk}-REF",
+                    "Refinamento Técnico (v1 → v2)",
+                    "Refine 1 blend já avaliado (ou ajuste preparo/gramas) melhorando a nota em +1,0 ponto.",
+                    "semanal",
+                    json.dumps({"metric": "refinements_count", "target": 1}),
+                    0,
+                    1,
+                    100,
+                    "ativa",
+                    expires,
+                    now_iso,
+                    None,
+                ),
+                (
+                    f"QST-{wk}-DEC",
+                    "Ritual de Decocção & Estoque Alto",
+                    "Prepare 3 xícaras (priorizando decocção leve ou potinhos com estoque acima de 65%).",
+                    "semanal",
+                    json.dumps({"metric": "cups_week", "target": 3}),
+                    0,
+                    3,
+                    100,
+                    "ativa",
+                    expires,
+                    now_iso,
+                    None,
+                ),
+            ]
+            for q in defaults:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO tea_quests (
+                        id, title, description, quest_type, criteria_json,
+                        progress, target, xp_reward, status, expires_at, created_at, completed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    q,
+                )
+        rows = conn.execute(
+            "SELECT * FROM tea_quests WHERE status IN ('ativa', 'concluida') ORDER BY CASE WHEN quest_type='diaria' THEN 0 ELSE 1 END, status ASC, created_at DESC LIMIT 12"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -2271,6 +2427,8 @@ def sync_quests_progress(maestri_db: MaestriDB) -> list[dict[str, Any]]:
     tasting_logs = list_tasting_logs(maestri_db, limit=300)
 
     week_logs = [lg for lg in tasting_logs if str(lg.get("brewed_at") or "") >= week_ago]
+    today_prefix = now.strftime("%Y-%m-%d")
+    cups_today = sum(1 for lg in tasting_logs if str(lg.get("brewed_at") or "").startswith(today_prefix))
     base_free_unlocked_week = sum(
         1 for c in cards if c["unlocked"] and not c["has_base"] and str(c.get("unlocked_at") or "") >= week_ago
     )
@@ -2281,6 +2439,7 @@ def sync_quests_progress(maestri_db: MaestriDB) -> list[dict[str, Any]]:
     unlocked_week = sum(1 for c in cards if c["unlocked"] and str(c.get("unlocked_at") or "") >= week_ago)
 
     metrics = {
+        "cups_today": cups_today,
         "base_free_unlocked_week": base_free_unlocked_week,
         "base_free_unlocked_total": sum(1 for c in cards if c["unlocked"] and not c["has_base"]),
         "refinements_count": refinements_count,
@@ -2473,12 +2632,15 @@ def compute_badges(
                 "tier": tier,
                 "icon": icon,
                 "description": desc,
+                "secret": False,
                 "unlocked": prog >= target,
                 "progress": prog,
                 "target": target,
                 "pct": round((clamped / target) * 100.0, 1) if target > 0 else 100.0,
             }
         )
+    # 6 Conquistas Secretas (total 24 badges)
+    badges.extend(compute_secret_badges(cards_all, logs))
     return badges
 
 
@@ -2642,6 +2804,11 @@ def get_chadex_overview(maestri_db: MaestriDB) -> dict[str, Any]:
     )[:5]
 
     analytics = get_palate_analytics(maestri_db, cards=cards, jars=list(jars_map.values()), tasting_logs=tasting_logs)
+    streak = compute_tea_streak(tasting_logs)
+    method_seals = compute_method_seals(cards, tasting_logs)
+    flavor_wheel = compute_flavor_wheel_stats(cards)
+    cold_brews = list_cold_brews(maestri_db, active_only=True)
+    version_chains = list_version_chains(cards)
 
     return {
         "profile": profile,
@@ -2652,6 +2819,12 @@ def get_chadex_overview(maestri_db: MaestriDB) -> dict[str, Any]:
         "boss_blends": boss_cards,
         "quests": quests,
         "analytics": analytics,
+        "streak": streak,
+        "method_seals": method_seals,
+        "flavor_wheel": flavor_wheel,
+        "mood_filters": list(MOOD_FILTERS),
+        "cold_brews": cold_brews,
+        "version_chains": version_chains,
         "diet_guard": guard,
         "caffeine_cutoff_active": guard["caffeine_cutoff_active"],
         "caffeine_cutoff_hour": guard["caffeine_cutoff_hour"],
@@ -2664,7 +2837,9 @@ def get_chadex_overview(maestri_db: MaestriDB) -> dict[str, Any]:
 def _read_quests_readonly(maestri_db: MaestriDB) -> list[dict[str, Any]]:
     ensure_default_weekly_quests(maestri_db)
     with maestri_db.connect() as conn:
-        rows = conn.execute("SELECT * FROM tea_quests ORDER BY status ASC, created_at DESC LIMIT 12").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM tea_quests WHERE status IN ('ativa', 'concluida') ORDER BY CASE WHEN quest_type='diaria' THEN 0 ELSE 1 END, status ASC, created_at DESC LIMIT 12"
+        ).fetchall()
     out: list[dict[str, Any]] = []
     for r in rows:
         d = dict(r)
@@ -2691,6 +2866,8 @@ def query_blends(
     architecture: str | None = None,
     has_base: bool | None = None,
     prep_method: str | None = None,
+    flavor_family: str | None = None,
+    mood: str | None = None,
     only_in_stock: bool = False,
     high_stock_only: bool = False,
     sort: str = "id",
@@ -2785,6 +2962,25 @@ def query_blends(
 
     if high_stock_only:
         filtered = [c for c in filtered if c["in_stock"] and c["high_stock_score"] >= 65.0]
+
+    if flavor_family and flavor_family.strip():
+        ff = _norm_text(flavor_family)
+        fam_obj = next((f for f in AROMATIC_FAMILIES if _norm_text(f["id"]) == ff), None)
+        if fam_obj:
+            fam_jars = set(fam_obj["jars"])
+            filtered = [c for c in filtered if set(c["ingredient_ids"]) & fam_jars]
+
+    if mood and mood.strip():
+        md = _norm_text(mood)
+        mood_obj = next((m for m in MOOD_FILTERS if _norm_text(m["id"]) == md), None)
+        if mood_obj:
+            m_jars = set(mood_obj.get("jars") or [])
+            if mood_obj.get("zero_caffeine"):
+                filtered = [c for c in filtered if not c["has_caffeine"]]
+            elif mood_obj.get("with_caffeine"):
+                filtered = [c for c in filtered if c["has_caffeine"]]
+            if m_jars:
+                filtered = [c for c in filtered if set(c["ingredient_ids"]) & m_jars]
 
     sort_key = (sort or "id").lower()
     if sort_key == "affinity":

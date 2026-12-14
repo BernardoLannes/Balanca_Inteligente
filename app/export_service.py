@@ -37,6 +37,8 @@ EXPORT_TABLE_ORDER: tuple[str, ...] = (
     "tea_blend_logs",
     "tea_tasting_logs",
     "tea_quests",
+    "tea_jar_purchases",
+    "tea_cold_brews",
     "maestri_settings",
 )
 
@@ -82,7 +84,7 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "id", "name", "group_type", "caffeine", "temp_c", "steep_min",
         "bought_g", "consumed_g", "price_per_kg", "dose_g", "base_dose_g",
         "can_act_as_base", "decoction_mode", "decoction_min", "dose_base_free_g",
-        "low_stock_alert_g", "flavor_tags_json", "notes",
+        "low_stock_alert_g", "flavor_tags_json", "notes", "lot_code", "expires_at",
     ),
     "tea_custom_blends": (
         "id", "name", "rarity", "xp_rarity", "base_id", "ingredient_ids_json",
@@ -101,10 +103,19 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "actual_temp_c", "actual_steep_sec", "used_decoction",
         "overall_score", "aroma_score", "flavor_score", "satiety_score", "balance_score",
         "quick_tags_json", "notes", "xp_awarded",
+        "volume_ml", "infusion_number", "prep_style", "body_score", "sweetness_score", "acidity_score", "bitterness_score",
     ),
     "tea_quests": (
         "id", "title", "description", "quest_type", "criteria_json",
         "progress", "target", "xp_reward", "status", "expires_at", "created_at", "completed_at",
+    ),
+    "tea_jar_purchases": (
+        "id", "jar_id", "purchased_at", "grams_added", "price_per_kg",
+        "total_cost_brl", "source", "lot_code", "expires_at", "notes",
+    ),
+    "tea_cold_brews": (
+        "id", "blend_id", "blend_name", "volume_ml", "started_at",
+        "ready_at", "duration_hours", "status", "notes",
     ),
     "maestri_settings": ("key", "value"),
 }
@@ -128,6 +139,8 @@ TABLE_PK: dict[str, tuple[str, ...]] = {
     "tea_blend_logs": ("blend_id",),
     "tea_tasting_logs": ("id",),
     "tea_quests": ("id",),
+    "tea_jar_purchases": ("id",),
+    "tea_cold_brews": ("id",),
     "maestri_settings": ("key",),
 }
 

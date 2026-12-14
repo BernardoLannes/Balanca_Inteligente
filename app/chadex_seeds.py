@@ -372,3 +372,73 @@ BOSS_BASE_UPGRADE_META: dict[str, dict[str, Any]] = {
         "ideal_shift": "noite_zero",
     },
 }
+
+
+# 8 Famílias Aromáticas para a Roda de Sabores SVG & Maestria por Família
+AROMATIC_FAMILIES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "citrico",
+        "label": "Cítrico",
+        "icon": "🍋",
+        "color": "#facc15",
+        "jars": ("FRUT_LIMAO", "FRUT_LARANJA", "BASE_CAPIM", "FLOR_HIBISCO"),
+    },
+    {
+        "id": "doce_sobremesa",
+        "label": "Doce / Sobremesa",
+        "icon": "🥥",
+        "color": "#f472b6",
+        "jars": ("FRUT_COCO", "FRUT_MORANGO", "ESP_CANELA", "ESP_ANIS", "ESP_CACAU"),
+    },
+    {
+        "id": "picante",
+        "label": "Picante / Chai",
+        "icon": "🌶️",
+        "color": "#fb923c",
+        "jars": ("ESP_GENGIBRE", "ESP_CRAVO", "ESP_CANELA", "ESP_CARDAMOMO"),
+    },
+    {
+        "id": "floral",
+        "label": "Floral",
+        "icon": "🌸",
+        "color": "#c084fc",
+        "jars": ("FLOR_CAMOMILA", "FLOR_LAVANDA", "FLOR_HIBISCO"),
+    },
+    {
+        "id": "tostado_cacau",
+        "label": "Tostado / Cacau",
+        "icon": "🍫",
+        "color": "#a16207",
+        "jars": ("ESP_CACAU", "BASE_MATE", "BASE_PRETO"),
+    },
+    {
+        "id": "mentolado",
+        "label": "Mentolado",
+        "icon": "🌿",
+        "color": "#2dd4bf",
+        "jars": ("BASE_HORTELA",),
+    },
+    {
+        "id": "herbal",
+        "label": "Herbal / Verde",
+        "icon": "🍃",
+        "color": "#4ade80",
+        "jars": ("BASE_VERDE", "BASE_CAPIM", "BASE_HORTELA"),
+    },
+    {
+        "id": "digestivo",
+        "label": "Digestivo",
+        "icon": "✨",
+        "color": "#38bdf8",
+        "jars": ("ESP_ERVADOCE", "ESP_GENGIBRE", "BASE_HORTELA", "BASE_CAPIM", "FRUT_LIMAO"),
+    },
+)
+
+MOOD_FILTERS: tuple[dict[str, Any], ...] = (
+    {"id": "foco_manha", "label": "⚡ Foco / Manhã", "caffeine_pref": "com", "jars": ("BASE_PRETO", "BASE_MATE", "BASE_VERDE", "ESP_GENGIBRE")},
+    {"id": "pos_treino", "label": "🏋️ Pós-Treino", "caffeine_pref": "any", "jars": ("FLOR_HIBISCO", "BASE_HORTELA", "FRUT_LIMAO", "ESP_GENGIBRE")},
+    {"id": "fome_noturna", "label": "🍫 Fome Noturna / Doce", "caffeine_pref": "zero_or_low", "jars": ("FRUT_COCO", "ESP_CANELA", "ESP_CACAU", "FRUT_MORANGO", "ESP_ERVADOCE")},
+    {"id": "calor_gelado", "label": "🧊 Calor / Refrescante", "caffeine_pref": "any", "jars": ("FLOR_HIBISCO", "BASE_HORTELA", "FRUT_LIMAO", "FRUT_MORANGO", "BASE_CAPIM")},
+    {"id": "relaxar_dormir", "label": "🌙 Relaxar / Dormir", "caffeine_pref": "zero", "jars": ("FLOR_CAMOMILA", "FLOR_LAVANDA", "BASE_CAPIM", "ESP_ERVADOCE")},
+    {"id": "pos_refeicao", "label": "🛡️ Pós-Refeição (Sem Taninos)", "caffeine_pref": "zero", "jars": ("ESP_ERVADOCE", "ESP_GENGIBRE", "FRUT_LIMAO", "BASE_HORTELA", "BASE_CAPIM")},
+)

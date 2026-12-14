@@ -414,9 +414,10 @@ class MaestriEcosystemTests(unittest.TestCase):
         after2 = {j["id"]: j for j in list_tea_jars(self.maestri_db)}
         self.assertAlmostEqual(after2["FLOR_CAMOMILA"]["consumed_g"], 3.00, places=2)
 
-        # Overview verifica 18 badges, 10 Boss Blends e total_catalog = 1119 (1040 com base + 79 sem base)
+        # Overview verifica 24 badges (18 visíveis + 6 secretas), 10 Boss Blends e total_catalog = 1119
         ov = get_chadex_overview(self.maestri_db)
-        self.assertEqual(len(ov["badges"]), 18)
+        self.assertEqual(len(ov["badges"]), 24)
+        self.assertEqual(len([b for b in ov["badges"] if b.get("secret")]), 6)
         self.assertEqual(ov["profile"]["total_catalog"], 1119)
         self.assertEqual(ov["profile"]["total_base_catalog"], 1040)
         self.assertEqual(ov["profile"]["total_base_free_catalog"], 79)
@@ -1008,6 +1009,141 @@ class MaestriEcosystemTests(unittest.TestCase):
         tea_res = r_chat_tea.json()["results"]
         self.assertTrue(all(x["ok"] for x in tea_res))
         self.assertIn("já existia no álbum", tea_res[0]["summary"])
+
+        # CháDex 3.0: Sommelier Agora, Flavor Wheel, Mood, Comparador, Cold Brew, Restock, Volume, 2ª Infusão & Streak
+        r_som = client.get("/api/maestri/chadex/sommelier-now?weather=calor")
+        self.assertEqual(r_som.status_code, 200)
+        self.assertGreaterEqual(len(r_som.json()["picks"]), 2)
+
+        r_som_ai = client.post("/api/maestri/ai/chadex/sommelier-proactive", json={"weather": "frio"})
+        self.assertEqual(r_som_ai.status_code, 200)
+        self.assertIn("ritual_tip", r_som_ai.json()["data"])
+
+        r_wheel = client.get("/api/maestri/chadex/blends?flavor_family=citrico&mood=calor_gelado")
+        self.assertEqual(r_wheel.status_code, 200)
+        self.assertGreater(r_wheel.json()["total"], 0)
+
+        # Volume 1000ml (4x) + 2ª Infusão (0g extra!) + Flash Brew (1.35x)
+        jar_before = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}
+        r_1l = client.post(
+            "/api/maestri/chadex/blends/CHA-0001/drink",
+            json={"cups": 1, "volume_ml": 1000, "infusion_number": 1, "prep_style": "infusao"},
+        )
+        self.assertEqual(r_1l.status_code, 200)
+        jar_after_1l = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}
+        # CHA-0001 é Chá Verde puro (base_dose=1.50g) -> 1000ml = 4x = 6.00g
+        self.assertAlmostEqual(
+            jar_before["BASE_VERDE"]["remaining_g"] - jar_after_1l["BASE_VERDE"]["remaining_g"],
+            6.0,
+            places=2,
+        )
+
+        # 2ª Infusão: 0g debitado do estoque!
+        r_2nd = client.post(
+            "/api/maestri/chadex/blends/CHA-0001/drink",
+            json={"cups": 1, "volume_ml": 250, "infusion_number": 2, "prep_style": "infusao"},
+        )
+        self.assertEqual(r_2nd.status_code, 200)
+        self.assertEqual(r_2nd.json()["stock_deducted"], [])
+        jar_after_2nd = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}
+        self.assertAlmostEqual(
+            jar_after_1l["BASE_VERDE"]["remaining_g"],
+            jar_after_2nd["BASE_VERDE"]["remaining_g"],
+            places=2,
+        )
+
+        # Flash Brew 250ml: 1.50 * 1.35 = 2.025g
+        r_fb = client.post(
+            "/api/maestri/chadex/blends/CHA-0001/drink",
+            json={"cups": 1, "volume_ml": 250, "infusion_number": 1, "prep_style": "flash_brew"},
+        )
+        self.assertEqual(r_fb.status_code, 200)
+        self.assertAlmostEqual(r_fb.json()["stock_deducted"][0]["deducted_g"], 2.025, places=3)
+
+        # Cold Brew persistente: iniciar, listar e concluir
+        r_cb = client.post(
+            "/api/maestri/chadex/cold-brews/start",
+            json={"blend_id": "CHA-L009", "volume_ml": 500, "duration_hours": 8},
+        )
+        self.assertEqual(r_cb.status_code, 201)
+        cb_id = r_cb.json()["id"]
+        r_cb_list = client.get("/api/maestri/chadex/cold-brews?active_only=true")
+        self.assertEqual(r_cb_list.status_code, 200)
+        self.assertTrue(any(x["id"] == cb_id for x in r_cb_list.json()["cold_brews"]))
+        r_cb_fin = client.post(f"/api/maestri/chadex/cold-brews/{cb_id}/finish")
+        self.assertEqual(r_cb_fin.status_code, 200)
+        self.assertEqual(r_cb_fin.json()["status"], "concluido")
+
+        # Diário Sensorial (body/sweetness/acidity/bitterness) + Comparador Lado a Lado
+        r_sens = client.post(
+            "/api/maestri/chadex/blends/CHA-L007/rate",
+            json={
+                "rating": 9.2,
+                "aroma": 9.0,
+                "flavor": 9.5,
+                "satiety": 9.5,
+                "balance": 9.0,
+                "body_score": 8.5,
+                "sweetness_score": 8.0,
+                "acidity_score": 2.0,
+                "bitterness_score": 3.0,
+                "volume_ml": 350,
+                "prep_style": "decoccao_leve",
+            },
+        )
+        self.assertEqual(r_sens.status_code, 200)
+
+        r_cmp = client.post("/api/maestri/chadex/compare", json={"blend_ids": ["CHA-L007", "CHA-0001"]})
+        self.assertEqual(r_cmp.status_code, 200)
+        self.assertEqual(r_cmp.json()["count"], 2)
+        self.assertEqual(r_cmp.json()["blends"][0]["sensory_averages"]["body_score"], 8.5)
+
+        # Histórico de compras / reposição + alerta de validade + integração Compras da Nutrição
+        r_rs1 = client.post(
+            "/api/maestri/chadex/jars/ESP_CANELA/restock",
+            json={"grams_added": 50, "price_per_kg": 120.0, "lot_code": "CG-01", "expires_at": "2026-12-20"},
+        )
+        self.assertEqual(r_rs1.status_code, 200)
+        r_rs2 = client.post(
+            "/api/maestri/chadex/jars/ESP_CANELA/restock",
+            json={"grams_added": 50, "price_per_kg": 132.0, "lot_code": "CG-02"},
+        )
+        self.assertEqual(r_rs2.status_code, 200)
+        jars_after_rs = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}
+        self.assertAlmostEqual(jars_after_rs["ESP_CANELA"]["last_price_delta_pct"], 10.0, places=1)
+        self.assertEqual(len(jars_after_rs["ESP_CANELA"]["price_history"]), 2)
+
+        # Força estoque baixo em 1 potinho para conferir integração na Lista de Compras da Nutrição
+        client.put("/api/maestri/chadex/jars/ESP_CRAVO", json={"bought_g": 15.0, "consumed_g": 10.0})
+        r_shop = client.get("/api/maestri/nutrition/shopping?days=7")
+        self.assertEqual(r_shop.status_code, 200)
+        tea_restock = r_shop.json().get("tea_restock_items", [])
+        self.assertTrue(any(it["jar_id"] == "ESP_CRAVO" for it in tea_restock))
+
+        # Overview 3.0 confirma streak, 5 selos de método, 8 famílias aromáticas, conquista secreta Litragem desbloqueada e missão diária
+        ov3 = client.get("/api/maestri/chadex/overview").json()
+        self.assertGreaterEqual(ov3["streak"]["current_streak_days"], 1)
+        self.assertEqual(len(ov3["method_seals"]), 5)
+        self.assertEqual(len(ov3["flavor_wheel"]), 8)
+        b_map3 = {b["id"]: b for b in ov3["badges"]}
+        self.assertTrue(b_map3["secret_litragem"]["unlocked"])
+        self.assertEqual(b_map3["secret_litragem"]["name"], "Litragem Alquímica")
+        self.assertTrue(any(q["quest_type"] == "diaria" and q["status"] == "concluida" for q in ov3["quests"]))
+
+        # Verifica streak flexível com 1 dia de tolerância (grace day)
+        from app.chadex_v3 import compute_tea_streak
+        from datetime import date, timedelta
+        today = date.today()
+        # Hoje, ontem, [pulou -2], -3, -4 -> 4 dias ativos com 1 grace day = streak 4!
+        logs_grace = [
+            {"brewed_at": f"{today.isoformat()}T10:00:00"},
+            {"brewed_at": f"{(today - timedelta(days=1)).isoformat()}T10:00:00"},
+            {"brewed_at": f"{(today - timedelta(days=3)).isoformat()}T10:00:00"},
+            {"brewed_at": f"{(today - timedelta(days=4)).isoformat()}T10:00:00"},
+        ]
+        st_grace = compute_tea_streak(logs_grace)
+        self.assertEqual(st_grace["current_streak_days"], 4)
+        self.assertEqual(st_grace["grace_days_used_this_week"], 1)
 
 
 if __name__ == "__main__":
