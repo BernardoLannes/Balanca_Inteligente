@@ -13,6 +13,13 @@ from app.agent_copilot import (
     execute_agent_actions,
     list_chat_messages,
 )
+from app.bio_nutri_ai import (
+    analisar_biometria_tendencia,
+    auditar_plano_diario,
+    otimizar_lista_compras,
+    planejar_refeicao_ou_ajuste,
+    simular_estrategia_meta,
+)
 from app.chadex_ai import (
     analise_perfil_paladar,
     criar_blend_alquimico,
@@ -518,6 +525,76 @@ async def api_chadex_palate_profile():
 @router.post("/ai/chadex/restock-suggest")
 async def api_chadex_restock_suggest():
     return await sugerir_proxima_compra_granel(get_base_db(), get_maestri_db())
+
+
+# ---------- Biometria & Nutrição: 5 Fluxos Quíron AI ----------
+
+
+class BioGoalStrategyPayload(BaseModel):
+    target_weight_kg: float | None = Field(default=None, gt=25, lt=250)
+    goal_deadline: str | None = Field(default=None, max_length=20)
+    priority: str = Field(default="definicao_preservando_forca", max_length=120)
+
+
+class NutritionAuditPayload(BaseModel):
+    date: str | None = Field(default=None, max_length=20)
+
+
+class NutritionSmartMealPayload(BaseModel):
+    goal_prompt: str = Field(default="", max_length=600)
+    meal_key: str = Field(default="extra", max_length=40)
+    budget_max_brl: float | None = Field(default=None, gt=0, le=200)
+
+
+class NutritionOptimizeShoppingPayload(BaseModel):
+    days: int = Field(default=7, ge=1, le=90)
+    budget_brl: float | None = Field(default=None, gt=0, le=5000)
+
+
+@router.post("/ai/biometrics/analyze")
+async def api_bio_analyze():
+    return await analisar_biometria_tendencia(get_base_db(), get_maestri_db())
+
+
+@router.post("/ai/biometrics/goal-strategy")
+async def api_bio_goal_strategy(payload: BioGoalStrategyPayload | None = Body(default=None)):
+    p = payload or BioGoalStrategyPayload()
+    return await simular_estrategia_meta(
+        get_base_db(),
+        get_maestri_db(),
+        target_weight_kg=p.target_weight_kg,
+        goal_deadline=p.goal_deadline,
+        priority=p.priority,
+    )
+
+
+@router.post("/ai/nutrition/audit-day")
+async def api_nutrition_audit_day(payload: NutritionAuditPayload | None = Body(default=None)):
+    p = payload or NutritionAuditPayload()
+    return await auditar_plano_diario(get_base_db(), get_maestri_db(), date_str=p.date)
+
+
+@router.post("/ai/nutrition/smart-meal")
+async def api_nutrition_smart_meal(payload: NutritionSmartMealPayload | None = Body(default=None)):
+    p = payload or NutritionSmartMealPayload()
+    return await planejar_refeicao_ou_ajuste(
+        get_base_db(),
+        get_maestri_db(),
+        goal_prompt=p.goal_prompt,
+        meal_key=p.meal_key,
+        budget_max_brl=p.budget_max_brl,
+    )
+
+
+@router.post("/ai/nutrition/optimize-shopping")
+async def api_nutrition_optimize_shopping(payload: NutritionOptimizeShoppingPayload | None = Body(default=None)):
+    p = payload or NutritionOptimizeShoppingPayload()
+    return await otimizar_lista_compras(
+        get_base_db(),
+        get_maestri_db(),
+        days=p.days,
+        budget_brl=p.budget_brl,
+    )
 
 
 # ---------- Export & Import Routes ----------

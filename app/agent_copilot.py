@@ -24,12 +24,17 @@ from app.nutrition import (
     activate_diet_mode,
     create_food,
     create_meal_plan_item,
+    delete_food,
     delete_meal_plan_item,
     list_foods,
     list_meal_plan_items,
+    set_auto_scale,
     set_salad_item_availability,
+    update_bulk_stock,
+    update_diet_mode,
     update_food,
     update_meal_plan_item,
+    upsert_daily_meal_log,
 )
 from app.workout_ai import (
     VALID_WORKOUT_MODALITIES,
@@ -785,6 +790,81 @@ def execute_single_action(
                 "params": params,
             }
 
+        if atype == "delete_food":
+            fid = str(params.get("food_id") or params.get("id") or "").strip()
+            if not fid:
+                raise ValueError("Informe 'food_id' para remover o alimento.")
+            delete_food(maestri_db, fid)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": fid,
+                "summary": f"Alimento removido da base: {fid}",
+                "params": params,
+            }
+
+        if atype == "toggle_auto_scale":
+            enabled = bool(params.get("enabled", True))
+            set_auto_scale(maestri_db, enabled)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": "auto_scale",
+                "summary": f"Auto-escala nutricional {'ATIVADA' if enabled else 'DESATIVADA (Manual)'}.",
+                "params": params,
+            }
+
+        if atype == "mark_meal_completed":
+            mkey = str(params.get("meal_key") or "").strip()
+            if not mkey:
+                raise ValueError("Informe 'meal_key' (cafe, almoco, lanche, jantar).")
+            res = upsert_daily_meal_log(
+                maestri_db,
+                meal_key=mkey,
+                log_date=params.get("log_date"),
+                completed=params.get("completed") if "completed" in params else True,
+                swapped_pts=params.get("swapped_pts") if "swapped_pts" in params else None,
+                notes=params.get("notes"),
+            )
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": mkey,
+                "summary": f"Refeição '{mkey}' atualizada (concluída={bool(res.get('completed'))}, PTS={bool(res.get('swapped_pts'))}).",
+                "params": params,
+            }
+
+        if atype == "update_bulk_stock":
+            fid = str(params.get("food_id") or "").strip()
+            bought_g = float(params.get("bought_g") or 0.0)
+            res = update_bulk_stock(maestri_db, fid, bought_g)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": fid,
+                "summary": f"Estoque a granel de '{fid}' atualizado para {res['bought_g']}g.",
+                "params": params,
+            }
+
+        if atype == "update_diet_mode":
+            mid = str(params.get("mode_id") or params.get("id") or "").strip()
+            if not mid:
+                raise ValueError("Informe 'mode_id' para editar o modo de dieta.")
+            upd_data = {k: v for k, v in params.items() if k not in ("mode_id", "id")}
+            upd = update_diet_mode(maestri_db, mid, upd_data)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": upd["id"],
+                "summary": f"Modo de dieta '{upd['name']}' ajustado ({upd['cal_adjust_pct']:+.0f}%, P {upd['protein_g_per_kg']}g/kg).",
+                "params": params,
+            }
+
         # ---- BIOMETRIA & HIDRATAÇÃO ----
         if atype == "update_biometrics":
             update_biometrics(base_db, maestri_db, params)
@@ -1078,6 +1158,11 @@ AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary
 22. create_tea_jar: {"id?":"FRUT_MACA","name","group_type":"Base|Flor/Base|Flor|Fruta|Especiaria","caffeine":"Zero|Baixa|Média|Alta","bought_g":50,"price_per_kg":89.9,"dose_g":0.7,"dose_base_free_g?":1.5,"base_dose_g?":1.5,"can_act_as_base?":false,"decoction_mode?":"nao|opcional|sim","decoction_min?":3,"temp_c":95,"steep_min":5,"low_stock_alert_g?":10,"flavor_tags?":["doce_natural"],"notes?":""}
 23. update_tea_jar: {"jar_id":"ESP_CANELA","add_bought_g?":50,"bought_g?":80,"consumed_g?":0,"price_per_kg?":129.9,"dose_g?":0.3,"dose_base_free_g?":0.8,"decoction_mode?":"sim","low_stock_alert_g?":10,"notes?":""}
 24. delete_tea_jar: {"jar_id":"FRUT_MACA"}
+25. delete_food: {"food_id":"alimento_slug"}
+26. toggle_auto_scale: {"enabled":true|false}
+27. mark_meal_completed: {"meal_key":"cafe|almoco|lanche|jantar","completed":true|false,"swapped_pts?":true|false,"notes?":""}
+28. update_bulk_stock: {"food_id":"aveia|girassol|gergelim|linhaca","bought_g":500}
+29. update_diet_mode: {"mode_id":"cutting_padrao","cal_adjust_pct?":-25,"protein_g_per_kg?":2.1,"fat_g_per_kg?":0.75}
 
 REGRAS DE AUTONOMIA:
 - Se o usuário pedir para montar um treino agora, SEMPRE use `start_live_workout` com `exercise_id` reais do catálogo `catalog_ids.exercises` (e adicione `create_workout_template` se pedir para salvar como template).

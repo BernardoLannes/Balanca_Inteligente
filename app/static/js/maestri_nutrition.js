@@ -19,6 +19,10 @@
     aiNightResult: null,
     aiSwapResult: null,
     aiSaladResult: null,
+    aiAuditResult: null,
+    aiSmartMealResult: null,
+    aiShoppingResult: null,
+    aiBusy: "",
     aiSaladBusy: false,
     expandedSalads: {},
     prepTimerId: null,
@@ -121,7 +125,7 @@
   /* ---------- SUB-ABA 1: PLANO DIÁRIO ---------- */
 
   function renderPlanTab() {
-    const { esc, fmt } = MaestriAPI;
+    const { esc, fmt, aiBtnAttrs } = MaestriAPI;
     const ov = st.overview;
     const modes = ov.modes || [];
     const activeMode = ov.active_mode || {};
@@ -130,6 +134,9 @@
     const sf = ov.scale_factors || {};
     const meals = ov.meals || [];
     const autoOn = Boolean(ov.auto_scale_enabled);
+    const kcalDiff = Math.round(Number(totals.kcal || 0) - Number(targets.kcal || 0));
+    const protDiff = Number((Number(totals.protein || 0) - Number(targets.protein || 0)).toFixed(1));
+    const costPer100Prot = Number(totals.protein || 0) > 0 ? (Number(totals.cost_daily || 0) / Number(totals.protein)) * 100 : 0;
 
     const macroCards = [
       { label: "Calorias", cur: totals.kcal, tgt: targets.kcal, unit: "kcal", dec: 0, cls: "accent" },
@@ -149,6 +156,7 @@
             <span class="m-badge info">Peso base: ${fmt.num(ov.weight_kg, 2)} kg</span>
             <span class="m-badge ${ov.adherence_pct >= 75 ? "ok" : "warn"}">Adesão: ${fmt.pct(ov.adherence_pct, 0)}</span>
             <span class="m-badge">Custo/dia: ${fmt.currency(totals.cost_daily)}</span>
+            <span class="m-badge purple" title="Eficiência financeira proteica do plano">R$ ${fmt.num(costPer100Prot, 2)} / 100g Prot</span>
           </div>
           <div class="m-row">
             <label class="m-switch" title="Recalcula automaticamente as porções escaláveis sobre base_qty">
@@ -205,6 +213,34 @@
         ` : ""}
       </div>
 
+      <!-- Painel Quíron AI — Comando Nutricional do Dia -->
+      <div class="m-card" style="border-color:rgba(168,85,247,0.38)">
+        <div class="m-row-between" style="gap:8px;flex-wrap:wrap">
+          <div>
+            <strong style="font-size:0.95rem">🏹 Quíron AI — Comando Nutricional</strong>
+            <div class="m-xs" style="margin-top:2px">
+              Saldo hoje:
+              <span class="m-badge ${Math.abs(kcalDiff) <= 120 ? "ok" : "warn"}">${kcalDiff >= 0 ? "+" : ""}${kcalDiff} kcal</span>
+              <span class="m-badge ${protDiff >= -5 ? "ok" : "err"}">${protDiff >= 0 ? "+" : ""}${fmt.num(protDiff, 1)}g Prot</span>
+            </div>
+          </div>
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="small btn-ai" ${aiBtnAttrs("Auditar Plano Diário")} onclick="MaestriNutrition.runAiDailyAudit()">
+              ${st.aiBusy === "audit" ? "⏳ Auditando..." : "🔍 Auditar Dia (Nota & Ajustes)"}
+            </button>
+            <button type="button" class="small primary" onclick="MaestriNutrition.openSmartMealModal()">
+              🍽️ Montar Refeição / Fechar Macros IA
+            </button>
+            <button type="button" class="small" onclick="MaestriNutrition.openQuironNutriChat()">
+              💬 Chat Nutrição
+            </button>
+          </div>
+        </div>
+        ${st.aiAuditResult ? renderAiAuditBox(st.aiAuditResult) : ""}
+        ${st.aiSmartMealResult ? renderAiSmartMealBox(st.aiSmartMealResult) : ""}
+        ${st.aiSwapResult && st.subtab === "plan" ? `<div style="margin-top:10px">${MaestriAPI.renderAiResultHtml("Troca Econômica (Quíron AI)", st.aiSwapResult)}</div>` : ""}
+      </div>
+
       <!-- Cards por Refeição -->
       <div class="m-row-between">
         <h3 style="margin:0;font-size:0.98rem">Refeições do Dia</h3>
@@ -255,7 +291,7 @@
         </div>
         <span class="m-badge" style="font-size:0.66rem">${esc(it.scale_rule || "fixo")}</span>
         <div class="m-row" style="gap:4px">
-          ${!isOn ? `<button type="button" class="small btn-ai" title="Pedir ajuste/substituição ao Quíron AI" data-food="${esc(foodLabel)}" data-meal="${esc(it.meal_name || it.meal_key)}" data-qty="${fmt.num(effQty, unit === "un" ? 1 : 0)}${esc(unit)}" onclick="MaestriNutrition.askAiMissingItem(this.dataset.food, this.dataset.meal, this.dataset.qty)">🏹</button>` : ""}
+          ${!isOn ? `<button type="button" class="small btn-ai" title="Pedir ajuste/substituição ao Quíron AI" data-food="${esc(foodLabel)}" data-meal="${esc(it.meal_name || it.meal_key)}" data-qty="${fmt.num(effQty, unit === "un" ? 1 : 0)}${esc(unit)}" onclick="MaestriNutrition.askAiMissingItem(this.dataset.food, this.dataset.meal, this.dataset.qty)">🏹</button>` : `<button type="button" class="small" title="Sugerir troca econômica com Quíron AI" onclick="MaestriNutrition.runAiSwap('${esc(it.food_id)}')">🔄</button>`}
           <button type="button" class="small" title="Editar" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">✎</button>
           <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">✕</button>
         </div>
@@ -443,9 +479,14 @@
             <h2>🧪 13 Micronutrientes (Vinculados ao Peso Ativo: ${fmt.num(ov.weight_kg, 2)} kg)</h2>
             <div class="m-muted">ÓTIMO ≥95% • ADEQUADO ≥75% • ATENÇÃO &lt;75% • ACIMA UL &gt; Limite Superior</div>
           </div>
-          <button type="button" class="btn-ai" ${aiBtnAttrs("Otimizar Micronutrientes")} onclick="MaestriNutrition.runAiMicroOptimize()">
-            ✨ IA Otimizar Micros
-          </button>
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="btn-ai" ${aiBtnAttrs("Otimizar Micronutrientes")} onclick="MaestriNutrition.runAiMicroOptimize()">
+              ✨ IA Otimizar Micros
+            </button>
+            <button type="button" class="small" onclick="MaestriNutrition.askAiFixAttentionMicros()">
+              💬 Corrigir Déficits no Chat
+            </button>
+          </div>
         </div>
 
         ${alerts.length ? `
@@ -529,11 +570,15 @@
             <span class="m-badge info">Mercado: ${fmt.currency(sh.market_total_cost)}</span>
             <span class="m-badge purple">Granel: ${fmt.currency(sh.bulk_total_cost)}</span>
             <span class="m-badge ok">Total (${sh.days}d): ${fmt.currency(sh.grand_total_cost)}</span>
+            <button type="button" class="btn-ai small" ${aiBtnAttrs("Otimizar Compras IA")} onclick="MaestriNutrition.runAiOptimizeShopping()">
+              ${st.aiBusy === "shopping" ? "⏳ Analisando..." : "💸 IA Otimizar Compras & Prep"}
+            </button>
             <button type="button" class="btn-ai small" ${aiBtnAttrs("Importar Nota Fiscal")} onclick="MaestriCopilot && MaestriCopilot.openReceiptModal({ source: 'nutrition' })">
-              🧾 Importar Nota Fiscal (Foto)
+              🧾 Nota Fiscal (Foto)
             </button>
           </div>
         </div>
+        ${st.aiShoppingResult ? renderAiShoppingBox(st.aiShoppingResult) : ""}
       </div>
 
       <!-- Mercado / Feira -->
@@ -1524,6 +1569,270 @@
     }
   }
 
+  /* ---------- NOVOS FLUXOS QUÍRON AI (AUDITORIA, REFEIÇÃO IA, COMPRAS IA) ---------- */
+
+  function renderAiAuditBox(res) {
+    const { esc, fmt } = MaestriAPI;
+    const d = res?.data || {};
+    const actions = d.recommended_actions || [];
+    const sc = Number(d.day_score || 0);
+    return `
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(168,85,247,0.45);background:rgba(15,23,42,0.75)">
+        <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+          <div class="m-row" style="gap:6px">
+            <span class="m-badge ${sc >= 8.5 ? "ok" : sc >= 7 ? "info" : "warn"}">Nota do Dia: ${fmt.num(sc, 1)}/10</span>
+            <strong>${esc(d.headline || "Auditoria Diária Quíron AI")}</strong>
+          </div>
+          <span class="m-xs">${res.offline ? "Análise Local" : `✨ ${esc(res.model_used || "Quíron AI")}`}</span>
+        </div>
+        <div class="m-xs" style="color:#cbd5e1;margin-bottom:6px">
+          <strong>Macros:</strong> ${esc(d.macro_verdict || "")}<br/>
+          <strong>Proteína/Refeição:</strong> ${esc(d.protein_distribution_note || "")}<br/>
+          <strong>Custo-Benefício:</strong> ${esc(d.cost_efficiency_note || "")}
+        </div>
+        ${(d.gaps_and_risks || []).length ? `
+          <ul class="m-xs" style="margin:0 0 8px 18px;color:var(--m-gold)">
+            ${d.gaps_and_risks.map((g) => `<li>${esc(g)}</li>`).join("")}
+          </ul>
+        ` : ""}
+        ${actions.length ? `
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            ${actions.map((a, idx) => `
+              <button type="button" class="small primary" onclick="MaestriNutrition.applyAiAuditAction(${idx})">⚡ ${esc(a.label)}</button>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function renderAiSmartMealBox(res) {
+    const { esc, fmt } = MaestriAPI;
+    const d = res?.data || {};
+    const items = d.items || [];
+    const tot = d.totals || {};
+    return `
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(34,197,94,0.45);background:rgba(15,23,42,0.75)">
+        <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+          <div class="m-row" style="gap:6px">
+            <strong>🍽️ ${esc(d.meal_title || "Refeição Sugerida")}</strong>
+            <span class="m-badge info">${fmt.int(tot.kcal)} kcal</span>
+            <span class="m-badge ok">P ${fmt.num(tot.protein, 1)}g</span>
+            <span class="m-badge warn">C ${fmt.num(tot.carbs, 1)}g</span>
+            <span class="m-badge">💰 ${fmt.currency(tot.cost)}</span>
+          </div>
+          <button type="button" class="small btn-ok" onclick="MaestriNutrition.applySmartMealToPlan()">➕ Adicionar direto na Refeição (${esc(d.target_meal_key || "extra")})</button>
+        </div>
+        <div class="m-xs" style="color:#cbd5e1;margin-bottom:6px">${esc(d.rationale || "")}</div>
+        <div class="m-row" style="gap:5px;flex-wrap:wrap;margin-bottom:6px">
+          ${items.map((it) => `
+            <span class="m-badge">${esc(it.food_name)}: <strong>${fmt.num(it.qty, it.qty_unit === "un" ? 1 : 0)} ${esc(it.qty_unit)}</strong> (${fmt.num(it.protein, 1)}g P • ${fmt.currency(it.cost)})</span>
+          `).join("")}
+        </div>
+        <div class="m-xs"><strong>Preparo:</strong> ${esc(d.prep_instructions || "")}</div>
+      </div>
+    `;
+  }
+
+  function renderAiShoppingBox(res) {
+    const { esc, fmt } = MaestriAPI;
+    const d = res?.data || {};
+    return `
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(56,189,248,0.45);background:rgba(15,23,42,0.75)">
+        <div class="m-row-between" style="margin-bottom:6px">
+          <strong>💸 ${esc(d.headline || "Otimização de Compras (Quíron AI)")}</strong>
+          ${d.estimated_savings_brl ? `<span class="m-badge ok">Economia est.: ~${fmt.currency(d.estimated_savings_brl)}</span>` : ""}
+        </div>
+        <div class="m-grid-2" style="gap:10px">
+          <div class="m-xs">
+            <strong>Maiores custos &amp; Dicas de Economia:</strong>
+            <ul style="margin:4px 0 0 16px;color:#cbd5e1">
+              ${(d.top_cost_drivers || []).map((x) => `<li>${esc(x)}</li>`).join("")}
+              ${(d.saving_tips || []).map((x) => `<li style="color:#86efac">${esc(x)}</li>`).join("")}
+            </ul>
+          </div>
+          <div class="m-xs">
+            <strong>Alertas Granel &amp; Roteiro Meal Prep:</strong>
+            <ul style="margin:4px 0 0 16px;color:#cbd5e1">
+              ${(d.bulk_stock_alerts || []).map((x) => `<li style="color:var(--m-gold)">${esc(x)}</li>`).join("")}
+              ${(d.meal_prep_plan || []).map((x) => `<li>${esc(x)}</li>`).join("")}
+            </ul>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  async function runAiDailyAudit() {
+    st.aiBusy = "audit";
+    render();
+    try {
+      st.aiAuditResult = await MaestriAPI.fetchJson("/api/maestri/ai/nutrition/audit-day", {
+        method: "POST",
+        body: { date: st.date },
+      });
+      MaestriAPI.showToast("Auditoria do dia concluída!", "ok");
+    } catch (err) {
+      MaestriAPI.showToast(`Auditoria IA: ${err.message}`, "err");
+    } finally {
+      st.aiBusy = "";
+      render();
+    }
+  }
+
+  async function applyAiAuditAction(idx) {
+    const act = (st.aiAuditResult?.data?.recommended_actions || [])[idx];
+    if (!act) return;
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
+        method: "POST",
+        body: { actions: [{ type: act.type, params: act.params }] },
+      });
+      MaestriAPI.markAllStale();
+      MaestriAPI.showToast(`Ajuste aplicado: ${act.label}`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao aplicar ajuste: ${err.message}`, "err");
+    }
+  }
+
+  function openSmartMealModal() {
+    MaestriAPI.openModal({
+      title: "🍽️ Montar Refeição / Fechar Macros (Quíron AI)",
+      size: "sm",
+      html: `
+        <form id="smartMealForm">
+          <div class="form-grid">
+            <div class="field full">
+              <label>O que você precisa?</label>
+              <input type="text" id="smPrompt" placeholder="Ex.: Fechar 30g de proteína gastando até R$ 4,00..." />
+            </div>
+            <div class="field">
+              <label>Refeição destino</label>
+              <select id="smMealKey">
+                <option value="extra">Refeição Extra / Pré-Pós Treino</option>
+                <option value="lanche">Lanche / Cuscuz</option>
+                <option value="cafe">Café da Manhã</option>
+                <option value="almoco">Almoço</option>
+                <option value="jantar">Jantar</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Orçamento máximo (R$, opcional)</label>
+              <input type="number" step="0.5" min="1" id="smBudget" placeholder="Ex.: 5.00" />
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="btn-ai">✨ Montar com Base Real</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#smartMealForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const bRaw = body.querySelector("#smBudget").value.trim();
+          const payload = {
+            goal_prompt: body.querySelector("#smPrompt").value.trim(),
+            meal_key: body.querySelector("#smMealKey").value,
+            budget_max_brl: bRaw ? Number(bRaw) : null,
+          };
+          close();
+          st.aiBusy = "smart_meal";
+          render();
+          try {
+            st.aiSmartMealResult = await MaestriAPI.fetchJson("/api/maestri/ai/nutrition/smart-meal", {
+              method: "POST",
+              body: payload,
+            });
+            MaestriAPI.showToast("Refeição montada com sua base real!", "ok");
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          } finally {
+            st.aiBusy = "";
+            render();
+          }
+        });
+      },
+    });
+  }
+
+  async function applySmartMealToPlan() {
+    const d = st.aiSmartMealResult?.data;
+    if (!d || !Array.isArray(d.items) || !d.items.length) return;
+    const mkey = d.target_meal_key || "extra";
+    const mealNameMap = {
+      cafe: "Café da Manhã",
+      almoco: "Almoço",
+      lanche: "Lanche / Cuscuz",
+      jantar: "Jantar",
+      extra: d.meal_title || "Extra Quíron AI",
+    };
+    const actions = d.items.map((it) => ({
+      type: "add_meal_item",
+      params: {
+        meal_key: mkey,
+        meal_name: mealNameMap[mkey] || mkey,
+        food_id: it.food_id,
+        base_qty: it.qty,
+        qty_unit: it.qty_unit || "g",
+        scale_rule: "fixo",
+        is_extra: mkey === "extra",
+      },
+    }));
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
+        method: "POST",
+        body: { actions },
+      });
+      MaestriAPI.markAllStale();
+      MaestriAPI.showToast(`${actions.length} item(ns) adicionados ao plano alimentar!`, "ok");
+      st.aiSmartMealResult = null;
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao adicionar refeição: ${err.message}`, "err");
+    }
+  }
+
+  async function runAiOptimizeShopping() {
+    st.aiBusy = "shopping";
+    render();
+    try {
+      st.aiShoppingResult = await MaestriAPI.fetchJson("/api/maestri/ai/nutrition/optimize-shopping", {
+        method: "POST",
+        body: { days: st.shoppingDays },
+      });
+      MaestriAPI.showToast("Lista de compras analisada pelo Quíron AI!", "ok");
+    } catch (err) {
+      MaestriAPI.showToast(`Compras IA: ${err.message}`, "err");
+    } finally {
+      st.aiBusy = "";
+      render();
+    }
+  }
+
+  function openQuironNutriChat() {
+    const ov = st.overview || {};
+    const prompt = `Estou no modo ${ov.active_mode?.name || "atual"} com ${Math.round(ov.totals?.kcal || 0)}/${Math.round(ov.targets?.kcal || 0)} kcal e ${Number(ov.totals?.protein || 0).toFixed(1)}/${Number(ov.targets?.protein || 0).toFixed(1)}g de proteína (R$ ${Number(ov.totals?.cost_daily || 0).toFixed(2)}/dia). Como posso otimizar meu plano hoje?`;
+    if (window.MaestriFab) {
+      window.MaestriFab.open({ mode: "nutricao", prompt });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
+  }
+
+  function askAiFixAttentionMicros() {
+    const micros = (st.overview && st.overview.micros) || [];
+    const low = micros.filter((m) => String(m.status || "").toUpperCase().includes("ATEN"));
+    const listStr = low.map((m) => `${m.name} (${Math.round(m.pct || 0)}%)`).join(", ") || "micronutrientes abaixo da meta";
+    const prompt = `Meus micronutrientes em ATENÇÃO hoje são: ${listStr}. Sugira ajustes baratos (ou cadastre e adicione alimentos econômicos da feira/granel) sem estourar minhas calorias.`;
+    if (window.MaestriFab) {
+      window.MaestriFab.open({ mode: "nutricao", prompt });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
+  }
+
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "nutrition" && st.overview) render();
   });
@@ -1559,5 +1868,12 @@
     runAiMicroOptimize,
     runAiSwap,
     runAiNightHunger,
+    runAiDailyAudit,
+    applyAiAuditAction,
+    openSmartMealModal,
+    applySmartMealToPlan,
+    runAiOptimizeShopping,
+    openQuironNutriChat,
+    askAiFixAttentionMicros,
   };
 })();

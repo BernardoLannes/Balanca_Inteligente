@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.database import Database
@@ -158,6 +158,34 @@ def resolve_active_weight(base_db: Database, maestri_db: MaestriDB) -> dict[str,
         except Exception:
             pass
 
+    # Série cronológica com EMA ponto-a-ponto e spread manhã vs noite
+    ema_running: float | None = None
+    series_with_ema: list[dict[str, Any]] = []
+    morning_vals: list[float] = []
+    evening_vals: list[float] = []
+    for r in rows:
+        w_val = float(r["weight_kg"])
+        ema_running = w_val if ema_running is None else (0.2 * w_val + 0.8 * ema_running)
+        tp = r.get("time_period") or ""
+        if tp == "morning":
+            morning_vals.append(w_val)
+        elif tp == "evening":
+            evening_vals.append(w_val)
+        series_with_ema.append(
+            {
+                "measured_at": r["measured_at"],
+                "weight_kg": round(w_val, 2),
+                "ema_kg": round(ema_running, 2),
+                "time_period": tp,
+            }
+        )
+
+    morning_evening_spread = (
+        round((sum(evening_vals[-10:]) / len(evening_vals[-10:])) - (sum(morning_vals[-10:]) / len(morning_vals[-10:])), 2)
+        if (morning_vals and evening_vals)
+        else None
+    )
+
     return {
         "active_weight_kg": active_weight,
         "selected_source": source,
@@ -169,14 +197,8 @@ def resolve_active_weight(base_db: Database, maestri_db: MaestriDB) -> dict[str,
         "scale_min_kg": round(min(weights), 2) if weights else None,
         "scale_max_kg": round(max(weights), 2) if weights else None,
         "scale_weekly_delta_kg": scale_weekly_delta,
-        "history_tail": [
-            {
-                "measured_at": r["measured_at"],
-                "weight_kg": round(float(r["weight_kg"]), 2),
-                "time_period": r["time_period"],
-            }
-            for r in rows[-30:]
-        ],
+        "morning_evening_spread_kg": morning_evening_spread,
+        "history_tail": series_with_ema[-30:],
     }
 
 
@@ -212,17 +234,36 @@ def get_biometrics_summary(base_db: Database, maestri_db: MaestriDB) -> dict[str
         lean_mass_kg = round(active_w * (1.0 - bf_frac), 2)
         fat_mass_kg = round(active_w * bf_frac, 2)
 
-    # Modo de dieta ativo para calcular delta calórico e ritmo estimado
+    # Modo de dieta ativo + histórico de hidratação 7d
+    now_local = datetime.now(timezone.utc).astimezone()
+    today = now_local.strftime("%Y-%m-%d")
+    last_7_dates = [(now_local - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
     with maestri_db.connect() as conn:
         mode_row = conn.execute(
             "SELECT * FROM diet_modes WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 1"
         ).fetchone()
         if not mode_row:
             mode_row = conn.execute("SELECT * FROM diet_modes ORDER BY sort_order ASC LIMIT 1").fetchone()
-        today = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
         hyd = conn.execute(
             "SELECT water_ml FROM daily_hydration_logs WHERE log_date = ?", (today,)
         ).fetchone()
+        hyd_rows = conn.execute(
+            "SELECT log_date, water_ml FROM daily_hydration_logs WHERE log_date >= ?",
+            (last_7_dates[0],),
+        ).fetchall()
+
+    hyd_map = {r["log_date"]: int(r["water_ml"] or 0) for r in hyd_rows}
+    water_target_ml = max(500, int(round(water_l * 1000)))
+    hydration_history_7d = [
+        {
+            "date": d,
+            "water_ml": hyd_map.get(d, 0),
+            "pct": round(min(150.0, (hyd_map.get(d, 0) / water_target_ml) * 100.0), 1),
+        }
+        for d in last_7_dates
+    ]
+    logged_hyd = [h["water_ml"] for h in hydration_history_7d if h["water_ml"] > 0]
+    hydration_avg_7d_ml = int(round(sum(logged_hyd) / len(logged_hyd))) if logged_hyd else 0
 
     active_mode = dict(mode_row) if mode_row else {
         "id": "cutting_padrao",
@@ -252,6 +293,32 @@ def get_biometrics_summary(base_db: Database, maestri_db: MaestriDB) -> dict[str
     ideal_min_kg = round(18.5 * height_m * height_m, 1)
     ideal_max_kg = round(24.9 * height_m * height_m, 1)
 
+    # Progresso % até a meta, projeção ETA e TDEE adaptativo estimado
+    total_journey = target_w - ref_w
+    done_journey = active_w - ref_w
+    if abs(total_journey) >= 0.1:
+        goal_progress_pct = round(max(0.0, min(100.0, (done_journey / total_journey) * 100.0)), 1)
+    else:
+        goal_progress_pct = 100.0
+
+    rem_kg = round(target_w - active_w, 2)
+    projected_eta_date = None
+    projected_weeks_to_goal = None
+    if abs(rem_kg) >= 0.05 and estimated_weekly_kg != 0 and ((rem_kg < 0 and estimated_weekly_kg < 0) or (rem_kg > 0 and estimated_weekly_kg > 0)):
+        wks = abs(rem_kg / estimated_weekly_kg)
+        if wks <= 260:
+            projected_weeks_to_goal = round(wks, 1)
+            projected_eta_date = (now_local.date() + timedelta(days=int(round(wks * 7)))).isoformat()
+
+    adaptive_tdee_kcal = None
+    real_wk = weight_info.get("scale_weekly_delta_kg")
+    if real_wk is not None and weight_info.get("records_count", 0) >= 4:
+        # TDEE real estimado = calorias planejadas - (delta_kg_sem * 7700 / 7)
+        implied_daily_balance = (float(real_wk) * 7700.0) / 7.0
+        est_tdee = round(target_kcal - implied_daily_balance, 0)
+        if 1200 <= est_tdee <= 4800:
+            adaptive_tdee_kcal = int(est_tdee)
+
     return {
         "profile": {
             **bio,
@@ -268,6 +335,7 @@ def get_biometrics_summary(base_db: Database, maestri_db: MaestriDB) -> dict[str
             "activity_factor": af,
             "activity_label": ACTIVITY_FACTORS.get(activity_level, {}).get("label", activity_level),
             "get_kcal": get_kcal,
+            "adaptive_tdee_kcal": adaptive_tdee_kcal,
             "active_diet_mode": active_mode,
             "target_kcal": target_kcal,
             "delta_kcal_daily": delta_kcal,
@@ -276,9 +344,14 @@ def get_biometrics_summary(base_db: Database, maestri_db: MaestriDB) -> dict[str
             "fat_mass_kg": fat_mass_kg,
             "water_target_l": water_l,
             "water_today_ml": int(hyd["water_ml"]) if hyd else 0,
+            "hydration_avg_7d_ml": hydration_avg_7d_ml,
+            "hydration_history_7d": hydration_history_7d,
             "delta_from_reference_kg": round(active_w - ref_w, 2),
-            "remaining_to_target_kg": round(target_w - active_w, 2),
+            "remaining_to_target_kg": rem_kg,
+            "goal_progress_pct": goal_progress_pct,
             "days_to_deadline": days_to_deadline,
+            "projected_eta_date": projected_eta_date,
+            "projected_weeks_to_goal": projected_weeks_to_goal,
         },
         "options": {
             "weight_sources": WEIGHT_SOURCES,

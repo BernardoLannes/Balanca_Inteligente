@@ -1,5 +1,6 @@
 /* ==========================================================================
-   Módulo 1: Biometria (Single Source of Truth = Balança), Hidratação,
+   Módulo 1: Biometria 2.0 (Single Source of Truth = Balança), Curva 30d + EMA,
+   Hidratação 7d, Central Quíron AI Biométrica (TDEE Real & Simulador de Meta),
    Painel Semanal Cruzado & Exportação/Importação
    ========================================================================== */
 (function () {
@@ -7,6 +8,10 @@
 
   let _bio = null;
   let _weekly = null;
+  let _bioChart = null;
+  let _aiTrendResult = null;
+  let _aiStrategyResult = null;
+  let _busyAi = "";
 
   function container() {
     return document.getElementById("view-biometrics");
@@ -42,7 +47,7 @@
     const el = container();
     if (!el || !_bio) return;
 
-    const { esc, fmt } = MaestriAPI;
+    const { esc, fmt, aiBtnAttrs } = MaestriAPI;
     const p = _bio.profile || {};
     const w = _bio.weight || {};
     const m = _bio.metrics || {};
@@ -59,6 +64,7 @@
     const waterTargetMl = Math.round((Number(m.water_target_l) || 3.5) * 1000);
     const waterTodayMl = Number(m.water_today_ml) || 0;
     const waterPct = Math.min(100, Math.round((waterTodayMl / Math.max(1, waterTargetMl)) * 100));
+    const hyd7d = Array.isArray(m.hydration_history_7d) ? m.hydration_history_7d : [];
 
     const remKg = Number(m.remaining_to_target_kg);
     const remLabel = Number.isFinite(remKg)
@@ -68,13 +74,57 @@
     const neededWeekly = (Number.isFinite(remKg) && daysLeft && daysLeft > 0)
       ? (remKg / (daysLeft / 7))
       : null;
+    const goalPct = Number(m.goal_progress_pct ?? 0);
 
     const activeMode = m.active_diet_mode || {};
     const humanProfiles = opts.human_profiles || [];
     const activityFactors = opts.activity_factors || {};
+    const hasChartPoints = Array.isArray(w.history_tail) && w.history_tail.length >= 2;
 
     el.innerHTML = `
       <div class="m-stack">
+        <!-- Central Quíron AI Biométrica & Estratégia -->
+        <div class="m-card" style="border-color:rgba(56,189,248,0.4);background:linear-gradient(135deg, rgba(15,23,42,0.96), rgba(30,41,59,0.92))">
+          <div class="m-card-head" style="margin-bottom:10px">
+            <div>
+              <h2>🏹 Quíron AI — Inteligência Biométrica &amp; TDEE Real</h2>
+              <div class="m-muted">Cruza suas pesagens (7d / EMA), TMB, GET, dieta e treinos para calibrar calorias, detectar platô e projetar sua meta.</div>
+            </div>
+            <div class="m-row" style="gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn-ai small" ${aiBtnAttrs("Analisar Tendência Biométrica")} onclick="MaestriBiometrics.runAiTrendAnalysis()">
+                ${_busyAi === "trend" ? "⏳ Analisando..." : "🧠 Analisar Tendência & TDEE Real"}
+              </button>
+              <button type="button" class="small primary" onclick="MaestriBiometrics.openGoalStrategyModal()">
+                🎯 Simular Estratégia de Meta
+              </button>
+              <button type="button" class="small" onclick="MaestriBiometrics.openQuironBioChat()">
+                💬 Conversar (Executivo)
+              </button>
+            </div>
+          </div>
+
+          <!-- Barra de Progresso até a Meta -->
+          <div class="m-card-tight" style="margin-bottom:${(_aiTrendResult || _aiStrategyResult) ? "12px" : "0"}">
+            <div class="m-row-between" style="margin-bottom:5px;gap:6px;flex-wrap:wrap">
+              <span class="m-xs">
+                <strong>${esc(p.goal_title || "Meta")}</strong> •
+                Ref: <strong>${fmt.num(p.reference_weight_kg, 2)} kg</strong> → Atual: <strong style="color:var(--accent)">${fmt.num(m.active_weight_kg, 2)} kg</strong> → Meta: <strong style="color:var(--green)">${fmt.num(p.target_weight_kg, 2)} kg</strong>
+              </span>
+              <div class="m-row" style="gap:6px">
+                <span class="m-badge info">${fmt.num(goalPct, 0)}% concluído</span>
+                ${m.projected_eta_date ? `<span class="m-badge ok">ETA modo atual: ${fmt.date(m.projected_eta_date)} (~${fmt.num(m.projected_weeks_to_goal, 1)} sem)</span>` : ""}
+                ${m.adaptive_tdee_kcal ? `<span class="m-badge purple" title="Gasto calórico real estimado pela variação da balança vs dieta">TDEE Real Est.: ~${fmt.int(m.adaptive_tdee_kcal)} kcal</span>` : ""}
+              </div>
+            </div>
+            <div class="m-progress tall">
+              <div class="m-progress-bar ok" style="width:${Math.max(2, Math.min(100, goalPct))}%"></div>
+            </div>
+          </div>
+
+          ${_aiTrendResult ? renderAiTrendBox(_aiTrendResult) : ""}
+          ${_aiStrategyResult ? renderAiStrategyBox(_aiStrategyResult) : ""}
+        </div>
+
         <!-- Seletor da Fonte do Peso Ativo -->
         <div class="m-card">
           <div class="m-card-head">
@@ -82,8 +132,11 @@
               <h2>⚖️ Fonte do Peso Ativo (Single Source of Truth)</h2>
               <div class="m-muted">Todas as fórmulas de TMB, GET, Auto-Escala e Micronutrientes usam o peso selecionado abaixo.</div>
             </div>
-            <div class="m-row">
-              <span class="m-badge info">${w.records_count || 0} registros na balança</span>
+            <div class="m-row" style="gap:6px">
+              <span class="m-badge info">${w.records_count || 0} pesagens</span>
+              ${w.morning_evening_spread_kg !== null && w.morning_evening_spread_kg !== undefined
+                ? `<span class="m-badge" title="Diferença média entre pesagens da noite e da manhã">Manhã↔Noite: ${fmt.signed(w.morning_evening_spread_kg, 2, " kg")}</span>`
+                : ""}
               ${w.fallback_used ? `<span class="m-badge warn">Fallback Manual ativo</span>` : ""}
               <button type="button" class="small" onclick="MaestriBiometrics.load()">↻ Atualizar</button>
             </div>
@@ -129,7 +182,7 @@
           <div class="m-kpi">
             <span class="k-label">GET (Gasto Diário)</span>
             <span class="k-val">${fmt.int(m.get_kcal)} kcal</span>
-            <span class="k-sub">Fator ${fmt.num(m.activity_factor, 3)} (${esc(m.activity_label)})</span>
+            <span class="k-sub">Fator ${fmt.num(m.activity_factor, 3)} (${esc(m.activity_label)})${m.adaptive_tdee_kcal ? ` • Real ~${fmt.int(m.adaptive_tdee_kcal)}` : ""}</span>
           </div>
 
           <div class="m-kpi">
@@ -139,7 +192,7 @@
           </div>
 
           <div class="m-kpi">
-            <span class="k-label">${esc(p.goal_title || "Meta Carnaval 2027")}</span>
+            <span class="k-label">${esc(p.goal_title || "Meta")}</span>
             <span class="k-val">${daysLeft !== null && daysLeft !== undefined ? `${daysLeft} dias` : "--"}</span>
             <span class="k-sub">${esc(remLabel)}${neededWeekly !== null ? ` • Nec.: ${fmt.signed(neededWeekly, 2, " kg/sem")}` : ""}</span>
           </div>
@@ -159,10 +212,51 @@
             <div class="m-progress" style="margin:4px 0 6px">
               <div class="m-progress-bar water" style="width:${waterPct}%"></div>
             </div>
-            <div class="m-row" style="gap:5px">
-              <button type="button" class="small primary" onclick="MaestriBiometrics.addWater(250)">+250 ml</button>
-              <button type="button" class="small primary" onclick="MaestriBiometrics.addWater(500)">+500 ml</button>
+            <div class="m-row" style="gap:4px">
+              <button type="button" class="small primary" onclick="MaestriBiometrics.addWater(250)">+250</button>
+              <button type="button" class="small primary" onclick="MaestriBiometrics.addWater(500)">+500</button>
+              <button type="button" class="small" onclick="MaestriBiometrics.addWater(750)">+750</button>
               <button type="button" class="small" onclick="MaestriBiometrics.addWater(-250)" title="Corrigir">-250</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Curva Peso + EMA vs Meta & Hidratação 7d -->
+        <div class="m-grid-2">
+          <div class="m-card">
+            <div class="m-card-head">
+              <div>
+                <h2>📈 Curva de Peso Real × EMA (α=0,2) × Meta</h2>
+                <div class="m-xs">Últimas ${w.history_tail?.length || 0} pesagens • Ritmo real balança: <strong>${w.scale_weekly_delta_kg !== null && w.scale_weekly_delta_kg !== undefined ? fmt.signed(w.scale_weekly_delta_kg, 2, " kg/sem") : "--"}</strong></div>
+              </div>
+              <span class="m-badge">${fmt.num(w.scale_min_kg, 1)}–${fmt.num(w.scale_max_kg, 1)} kg</span>
+            </div>
+            ${hasChartPoints
+              ? `<div style="position:relative;height:210px"><canvas id="bioWeightChart"></canvas></div>`
+              : `<div class="m-muted">Registre ao menos 2 pesagens na balança para visualizar a curva EMA.</div>`}
+          </div>
+
+          <div class="m-card">
+            <div class="m-card-head">
+              <div>
+                <h2>💧 Histórico de Hidratação (7 dias)</h2>
+                <div class="m-xs">Média 7d: <strong>${fmt.num((m.hydration_avg_7d_ml || 0) / 1000, 2)} L/dia</strong> • Alvo: ${fmt.num(m.water_target_l, 2)} L</div>
+              </div>
+            </div>
+            <div class="m-hyd-bars">
+              ${hyd7d.map((d) => {
+                const hPct = Math.min(100, Math.round(d.pct || 0));
+                const lbl = String(d.date || "").slice(5);
+                return `
+                  <div class="m-hyd-col" title="${esc(d.date)}: ${d.water_ml} ml (${Math.round(d.pct || 0)}%)">
+                    <div class="m-hyd-track">
+                      <div class="m-hyd-fill ${d.pct >= 100 ? "ok" : ""}" style="height:${Math.max(4, hPct)}%"></div>
+                    </div>
+                    <span class="m-xs m-num">${d.water_ml > 0 ? `${(d.water_ml / 1000).toFixed(1)}L` : "–"}</span>
+                    <span class="m-xs" style="color:var(--muted)">${esc(lbl)}</span>
+                  </div>
+                `;
+              }).join("")}
             </div>
           </div>
         </div>
@@ -270,7 +364,7 @@
               <option value="shopping">CSV: Compras (7d)</option>
               <option value="workouts">CSV: Treinos</option>
               <option value="tea_jars">CSV: Estoque Chás</option>
-              <option value="chadex">CSV: ChaDex</option>
+              <option value="chadex">CSV: CháDex</option>
             </select>
             <button type="button" onclick="MaestriBiometrics.downloadCsv()">⬇️ Baixar CSV</button>
             <label class="btn" style="cursor:pointer;margin:0">
@@ -281,6 +375,138 @@
         </div>
       </div>
     `;
+
+    if (hasChartPoints) {
+      requestAnimationFrame(drawBioWeightChart);
+    }
+  }
+
+  function renderAiTrendBox(res) {
+    const { esc } = MaestriAPI;
+    const d = res?.data || {};
+    const actions = d.recommended_actions || [];
+    return `
+      <div class="m-card-tight" style="border-color:rgba(168,85,247,0.45);background:rgba(15,23,42,0.75);margin-bottom:8px">
+        <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+          <div class="m-row" style="gap:6px">
+            <span class="m-badge purple">${esc(d.status_badge || "Diagnóstico")}</span>
+            <strong>${esc(d.headline || "Análise Biométrica Quíron AI")}</strong>
+          </div>
+          <span class="m-xs">${res.offline ? "Análise Local" : `✨ ${esc(res.model_used || "Quíron AI")}`}</span>
+        </div>
+        <div class="m-grid-2" style="gap:8px;margin-bottom:8px">
+          <div class="m-xs" style="color:#cbd5e1"><strong>📈 Tendência:</strong> ${esc(d.trend_diagnosis || "")}</div>
+          <div class="m-xs" style="color:#cbd5e1"><strong>🔥 TDEE / GET:</strong> ${esc(d.tdee_assessment || "")}</div>
+          <div class="m-xs" style="color:#cbd5e1"><strong>🎯 Viabilidade:</strong> ${esc(d.goal_feasibility || "")}</div>
+          <div class="m-xs" style="color:#cbd5e1"><strong>💧 Hidratação:</strong> ${esc(d.hydration_note || "")}</div>
+        </div>
+        ${(d.practical_recommendations || []).length ? `
+          <ul class="m-xs" style="margin:0 0 8px 18px;color:#e2e8f0">
+            ${d.practical_recommendations.map((r) => `<li>${esc(r)}</li>`).join("")}
+          </ul>
+        ` : ""}
+        ${actions.length ? `
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            ${actions.map((a, idx) => `
+              <button type="button" class="small primary" onclick="MaestriBiometrics.applyAiTrendAction(${idx})">⚡ ${esc(a.label)}</button>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function renderAiStrategyBox(res) {
+    const { esc, fmt } = MaestriAPI;
+    const d = res?.data || {};
+    const phases = d.phases || [];
+    return `
+      <div class="m-card-tight" style="border-color:rgba(34,197,94,0.45);background:rgba(15,23,42,0.75)">
+        <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+          <strong>🎯 ${esc(d.strategy_name || "Estratégia Simulada")}</strong>
+          <div class="m-row" style="gap:6px">
+            <span class="m-badge info">Ritmo: ${fmt.signed(d.required_weekly_kg, 2, " kg/sem")}</span>
+            <button type="button" class="small btn-ok" onclick="MaestriBiometrics.applySimulatedStrategy()">⚡ Aplicar na Biometria &amp; Dieta</button>
+          </div>
+        </div>
+        <div class="m-xs" style="color:#cbd5e1;margin-bottom:8px">${esc(d.verdict || "")}</div>
+        <div class="m-grid-2" style="gap:8px;margin-bottom:6px">
+          ${phases.map((ph) => `
+            <div class="m-card-tight" style="padding:8px 10px">
+              <div class="m-row-between m-xs">
+                <strong>${esc(ph.phase_name)}</strong>
+                <span class="m-badge purple">${ph.duration_weeks} sem • ${esc(ph.mode_id)}</span>
+              </div>
+              <div class="m-xs" style="margin-top:4px;color:#cbd5e1">${esc(ph.focus)}</div>
+            </div>
+          `).join("")}
+        </div>
+        ${(d.risk_warnings || []).length ? `<div class="m-xs" style="color:var(--m-gold)">⚠️ ${d.risk_warnings.map((w) => esc(w)).join(" • ")}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function drawBioWeightChart() {
+    const canvas = document.getElementById("bioWeightChart");
+    if (!canvas || typeof Chart === "undefined" || !_bio) return;
+    if (_bioChart) {
+      _bioChart.destroy();
+      _bioChart = null;
+    }
+    const tail = _bio.weight?.history_tail || [];
+    const targetW = Number(_bio.profile?.target_weight_kg || 0);
+    const labels = tail.map((pt) => {
+      const d = new Date(pt.measured_at);
+      return Number.isNaN(d.getTime()) ? String(pt.measured_at).slice(5, 10) : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+    });
+    const rawVals = tail.map((pt) => pt.weight_kg);
+    const emaVals = tail.map((pt) => pt.ema_kg ?? pt.weight_kg);
+    const datasets = [
+      {
+        label: "Peso Bruto (kg)",
+        data: rawVals,
+        borderColor: "rgba(148, 163, 184, 0.55)",
+        backgroundColor: "rgba(148, 163, 184, 0.12)",
+        pointRadius: 3,
+        borderWidth: 1.5,
+        tension: 0.25,
+      },
+      {
+        label: "Tendência EMA α=0,2",
+        data: emaVals,
+        borderColor: "#38bdf8",
+        backgroundColor: "rgba(56, 189, 248, 0.14)",
+        pointRadius: 2,
+        borderWidth: 2.6,
+        tension: 0.35,
+        fill: true,
+      },
+    ];
+    if (targetW > 20) {
+      datasets.push({
+        label: `Meta (${targetW} kg)`,
+        data: tail.map(() => targetW),
+        borderColor: "#22c55e",
+        borderDash: [6, 5],
+        pointRadius: 0,
+        borderWidth: 1.6,
+      });
+    }
+    _bioChart = new Chart(canvas.getContext("2d"), {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
+        },
+        scales: {
+          x: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.08)" } },
+          y: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } },
+        },
+      },
+    });
   }
 
   function renderWeeklyCrossPanel() {
@@ -292,7 +518,7 @@
             <h2>📊 Painel Semanal Cruzado (Treinos × Dieta × Peso)</h2>
             <span class="m-badge">Aguardando dados de treino</span>
           </div>
-          <div class="m-muted">Assim que o módulo de treinos estiver ativo e houver registros, o cruzamento de 7 dias aparecerá aqui.</div>
+          <div class="m-muted">Assim que houver registros de treino, o cruzamento de 7 dias aparecerá aqui.</div>
         </div>
       `;
     }
@@ -328,7 +554,7 @@
             <div class="m-xs">Variação 7d: ${fmt.signed(_weekly.weight_delta_7d, 2, " kg")}</div>
           </div>
           <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Maestria P/E</div>
+            <div class="m-xs" style="text-transform:uppercase">Qualidade P/E</div>
             <div class="m-num" style="font-size:1.35rem;font-weight:700;margin-top:3px">${progs.length} prog. • ${alerts.length} alert.</div>
             <div class="m-xs">${alerts.length ? "Atenção técnica em séries recentes" : "Execução técnica consistente"}</div>
           </div>
@@ -340,6 +566,132 @@
         ` : ""}
       </div>
     `;
+  }
+
+  /* ---------- AÇÕES QUÍRON AI BIOMETRIA ---------- */
+
+  async function runAiTrendAnalysis() {
+    _busyAi = "trend";
+    render();
+    try {
+      _aiTrendResult = await MaestriAPI.fetchJson("/api/maestri/ai/biometrics/analyze", { method: "POST" });
+      MaestriAPI.showToast("Diagnóstico biométrico concluído!", "ok");
+    } catch (err) {
+      MaestriAPI.showToast(`Análise IA: ${err.message}`, "err");
+    } finally {
+      _busyAi = "";
+      render();
+    }
+  }
+
+  async function applyAiTrendAction(idx) {
+    const act = (_aiTrendResult?.data?.recommended_actions || [])[idx];
+    if (!act) return;
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
+        method: "POST",
+        body: { actions: [{ type: act.type, params: act.params }] },
+      });
+      MaestriAPI.markAllStale();
+      MaestriAPI.showToast(`Ajuste aplicado: ${act.label}`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao aplicar ajuste: ${err.message}`, "err");
+    }
+  }
+
+  function openGoalStrategyModal() {
+    const { esc } = MaestriAPI;
+    const p = _bio?.profile || {};
+    MaestriAPI.openModal({
+      title: "🎯 Simulador de Estratégia de Meta (Quíron AI)",
+      size: "sm",
+      html: `
+        <form id="bioStrategyForm">
+          <div class="form-grid">
+            <div class="field">
+              <label>Peso Meta (kg)</label>
+              <input type="number" step="0.1" id="stTargetW" required value="${p.target_weight_kg ?? 73.0}" />
+            </div>
+            <div class="field">
+              <label>Prazo (YYYY-MM-DD)</label>
+              <input type="date" id="stDeadline" required value="${esc(p.goal_deadline || "2027-02-09")}" />
+            </div>
+            <div class="field full">
+              <label>Prioridade Estratégica</label>
+              <select id="stPriority">
+                <option value="definicao_preservando_forca">Definição máxima preservando força &amp; massa magra</option>
+                <option value="perda_rapida_controlada">Secar mais rápido dentro do limite seguro</option>
+                <option value="recomposicao_corporal">Recomposição corporal (perder gordura ganhando força)</option>
+                <option value="ganho_limpo_massa">Ganho limpo de massa magra (Lean Bulking)</option>
+              </select>
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="btn-ai">✨ Simular Plano em Fases</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#bioStrategyForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const payload = {
+            target_weight_kg: Number(body.querySelector("#stTargetW").value),
+            goal_deadline: body.querySelector("#stDeadline").value,
+            priority: body.querySelector("#stPriority").value,
+          };
+          close();
+          _busyAi = "strategy";
+          render();
+          try {
+            _aiStrategyResult = await MaestriAPI.fetchJson("/api/maestri/ai/biometrics/goal-strategy", {
+              method: "POST",
+              body: payload,
+            });
+            MaestriAPI.showToast("Estratégia em fases simulada!", "ok");
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          } finally {
+            _busyAi = "";
+            render();
+          }
+        });
+      },
+    });
+  }
+
+  async function applySimulatedStrategy() {
+    const d = _aiStrategyResult?.data;
+    if (!d) return;
+    const actions = [];
+    if (d.apply_biometrics_patch) {
+      actions.push({ type: "update_biometrics", params: d.apply_biometrics_patch });
+    }
+    if (d.recommended_mode_id) {
+      actions.push({ type: "activate_diet_mode", params: { mode_id: d.recommended_mode_id } });
+    }
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
+        method: "POST",
+        body: { actions },
+      });
+      MaestriAPI.markAllStale();
+      MaestriAPI.showToast("Estratégia aplicada na Biometria e no Modo de Dieta!", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(`Erro ao aplicar estratégia: ${err.message}`, "err");
+    }
+  }
+
+  function openQuironBioChat() {
+    const m = _bio?.metrics || {};
+    const prompt = `Analise minha biometria atual: peso ativo ${m.active_weight_kg} kg, GET ${Math.round(m.get_kcal || 0)} kcal, modo ${m.active_diet_mode?.name || "atual"} (${Math.round(m.target_kcal || 0)} kcal) e me diga se devo ajustar algo para atingir minha meta com qualidade.`;
+    if (window.MaestriFab) {
+      window.MaestriFab.open({ mode: "executivo", prompt });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
   }
 
   async function selectWeightSource(source) {
@@ -366,7 +718,7 @@
         _bio.metrics.water_today_ml = res.water_ml;
       }
       MaestriAPI.showToast(`Hidratação atualizada: ${res.water_ml} ml`, "ok");
-      render();
+      await load();
     } catch (err) {
       MaestriAPI.showToast(err.message, "err");
     }
@@ -435,6 +787,10 @@
     }
   }
 
+  window.addEventListener("maestri:ai-status", () => {
+    if (MaestriAPI.state.activeTab === "biometrics" && _bio) render();
+  });
+
   window.MaestriBiometrics = {
     load,
     selectWeightSource,
@@ -442,5 +798,10 @@
     saveProfile,
     downloadCsv,
     importJson,
+    runAiTrendAnalysis,
+    applyAiTrendAction,
+    openGoalStrategyModal,
+    applySimulatedStrategy,
+    openQuironBioChat,
   };
 })();

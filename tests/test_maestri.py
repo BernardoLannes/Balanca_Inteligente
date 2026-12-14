@@ -895,6 +895,46 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertTrue(all(x["ok"] for x in jar_res))
         self.assertIn("80.0g", jar_res[1]["summary"])
 
+        # Biometria & Nutrição 2.0: 5 fluxos IA + novas ações autônomas
+        self.assertEqual(client.post("/api/maestri/ai/biometrics/analyze").status_code, 200)
+        r_strat = client.post(
+            "/api/maestri/ai/biometrics/goal-strategy",
+            json={"target_weight_kg": 73.0, "goal_deadline": "2027-02-09"},
+        )
+        self.assertEqual(r_strat.status_code, 200)
+        self.assertIn("phases", r_strat.json()["data"])
+
+        r_audit = client.post("/api/maestri/ai/nutrition/audit-day", json={})
+        self.assertEqual(r_audit.status_code, 200)
+        self.assertIn("day_score", r_audit.json()["data"])
+
+        r_smeal = client.post(
+            "/api/maestri/ai/nutrition/smart-meal",
+            json={"goal_prompt": "Fechar 30g de proteína barato", "meal_key": "lanche"},
+        )
+        self.assertEqual(r_smeal.status_code, 200)
+        self.assertGreaterEqual(len(r_smeal.json()["data"]["items"]), 1)
+
+        r_shop_opt = client.post("/api/maestri/ai/nutrition/optimize-shopping", json={"days": 7})
+        self.assertEqual(r_shop_opt.status_code, 200)
+        self.assertIn("meal_prep_plan", r_shop_opt.json()["data"])
+
+        # Novas ações autônomas de nutrição no chat Quíron AI
+        r_nut_ops = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {"type": "toggle_auto_scale", "params": {"enabled": False}},
+                    {"type": "toggle_auto_scale", "params": {"enabled": True}},
+                    {"type": "mark_meal_completed", "params": {"meal_key": "almoco", "completed": True, "swapped_pts": True}},
+                    {"type": "update_bulk_stock", "params": {"food_id": "aveia", "bought_g": 450}},
+                    {"type": "update_diet_mode", "params": {"mode_id": "cutting_padrao", "cal_adjust_pct": -26}},
+                ]
+            },
+        )
+        self.assertEqual(r_nut_ops.status_code, 200)
+        self.assertTrue(all(x["ok"] for x in r_nut_ops.json()["results"]))
+
 
 if __name__ == "__main__":
     unittest.main()

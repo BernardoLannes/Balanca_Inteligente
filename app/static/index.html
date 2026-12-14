@@ -698,6 +698,7 @@
       settings: {},
       unassignedCount: 0,
       filterMode: "all", // "all" (só com perfil) | "unassigned" | number
+      initialProfileApplied: false,
       period: "all",     // "all" | "morning" | "afternoon" | "evening"
       days: 30,
       chart: null,
@@ -760,6 +761,24 @@
       ]);
       state.profiles = profiles;
       state.settings = settings;
+      if (!state.initialProfileApplied && Array.isArray(profiles) && profiles.length > 0) {
+        let primaryId = null;
+        try {
+          const bio = await api("/api/maestri/biometrics");
+          if (bio && bio.profile && bio.profile.profile_id != null) {
+            const linked = profiles.find((p) => Number(p.id) === Number(bio.profile.profile_id));
+            if (linked) primaryId = Number(linked.id);
+          }
+        } catch (_) {}
+        if (primaryId === null) {
+          const firstHuman = profiles.find((p) => p.profile_type !== "pet") || profiles[0];
+          if (firstHuman) primaryId = Number(firstHuman.id);
+        }
+        if (primaryId !== null) {
+          state.filterMode = primaryId;
+        }
+        state.initialProfileApplied = true;
+      }
       renderStatus(status);
       renderProfileBar();
       if (status.recent_packets && state.rawLogs.length === 0) {
