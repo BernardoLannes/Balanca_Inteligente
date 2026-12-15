@@ -2122,3 +2122,184 @@ button.m-salad-head:hover {
   border-color: rgba(212, 163, 89, 0.38);
   color: var(--text);
 }
+
+/* ---------- Chat Tea Blend Cards & Inline Album Links ---------- */
+
+.m-chat-tea-ref {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin: 0 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 163, 89, 0.42);
+  background: rgba(212, 163, 89, 0.12);
+  color: var(--accent);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.m-chat-tea-ref:hover {
+  background: rgba(212, 163, 89, 0.24);
+  border-color: var(--accent);
+}
+.m-chat-tea-cards {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(14, 17, 22, 0.85);
+  border: 1px solid rgba(212, 163, 89, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.m-chat-tea-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+/* ---------- CháDex: Clickable Album Cards + Persistent Brew HUD ---------- */
+
+.m-blend-card.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.14s ease, background 0.15s ease;
+}
+.m-blend-card.is-clickable:hover {
+  border-color: rgba(212, 163, 89, 0.55);
+  transform: translateY(-2px);
+}
+
+.m-brew-hud {
+  position: sticky;
+  top: 64px;
+  z-index: 44;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 11px 15px;
+  border-radius: var(--radius);
+  background: rgba(14, 17, 22, 0.95);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(212, 163, 89, 0.45);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+}
+.m-brew-hud.is-finished {
+  border-color: rgba(78, 163, 120, 0.65);
+  box-shadow: 0 12px 28px rgba(78, 163, 120, 0.16);
+}
+.m-brew-clock-sm {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+.m-brew-hud.is-finished .m-brew-clock-sm {
+  color: var(--green);
+}
+
+.m-brew-live-pill {
+  position: fixed;
+  left: 18px;
+  bottom: 20px;
+  z-index: 882;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(16, 20, 26, 0.96);
+  border: 1px solid rgba(212, 163, 89, 0.58);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.m-brew-live-pill:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+.m-brew-live-pill.has-workout-pill {
+  bottom: 66px;
+}
+.m-brew-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(212, 163, 89, 0.85);
+  flex-shrink: 0;
+}
+.m-brew-live-pill.is-finished .m-brew-live-dot {
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(78, 163, 120, 0.9);
+}
+
+.m-brew-ing-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.m-brew-ing-check.done {
+  border-color: rgba(78, 163, 120, 0.55);
+  background: rgba(78, 163, 120, 0.14);
+  color: #9be5be;
+}
+.m-brew-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--m-surface-deep);
+  font-size: 0.79rem;
+}
+.m-brew-step-row.active {
+  border-color: rgba(212, 163, 89, 0.55);
+  background: rgba(212, 163, 89, 0.08);
+}
+.m-brew-step-row.done {
+  border-color: rgba(78, 163, 120, 0.4);
+  background: rgba(78, 163, 120, 0.08);
+  opacity: 0.85;
+}
+
+@media (max-width: 780px) {
+  .m-brew-hud {
+    top: 6px;
+    padding: 8px 10px;
+    gap: 6px 10px;
+  }
+  .m-brew-clock-sm { font-size: 1.1rem; }
+  .m-brew-live-pill {
+    left: 12px;
+    bottom: 78px;
+    font-size: 0.75rem;
+    padding: 8px 12px;
+  }
+  .m-brew-live-pill.has-workout-pill {
+    bottom: 122px;
+  }
+}

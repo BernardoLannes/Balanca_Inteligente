@@ -1223,6 +1223,25 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(lw_data["avg_rest_sec"], 125)
         self.assertEqual(lw_data["sets"][1]["actual_rest_sec"], 120)
 
+        # Motor inteligente de recomendação do álbum completo (1.119+ blends)
+        from app.chadex_v3 import select_smart_album_candidates
+        smart_all = select_smart_album_candidates(self.maestri_db, weather="ameno", limit=28)
+        self.assertGreaterEqual(smart_all["total_album"], 1119)
+        archs = {c.get("architecture") for c in smart_all["candidates"]}
+        self.assertIn("estruturado_com_base", archs)
+        self.assertIn("tisana_sem_base", archs)
+
+        smart_q = select_smart_album_candidates(self.maestri_db, query_text="laranja com gengibre", limit=15)
+        self.assertTrue(
+            any("FRUT_LARANJA" in c["ingredient_ids"] and "ESP_GENGIBRE" in c["ingredient_ids"] for c in smart_q["candidates"][:5])
+        )
+
+        r_som_ai2 = client.post("/api/maestri/ai/chadex/sommelier-proactive", json={"weather": "ameno"})
+        self.assertEqual(r_som_ai2.status_code, 200)
+        sd2 = r_som_ai2.json()["data"]
+        self.assertTrue(bool(sd2.get("top_pick_blend_id")))
+        self.assertIsInstance(sd2.get("alternative_picks"), list)
+
 
 if __name__ == "__main__":
     unittest.main()

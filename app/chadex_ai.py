@@ -689,6 +689,15 @@ async def desafio_do_dia_inteligente(
     cfg = get_ai_config(maestri_db)
     jars_map = get_tea_jars_map(maestri_db)
 
+    from app.chadex_v3 import select_smart_album_candidates
+
+    smart = select_smart_album_candidates(
+        maestri_db,
+        query_text=goal,
+        only_locked=True,
+        limit=24,
+    )
+    smart_cands = smart["candidates"]
     local_pick = spin_roulette(
         maestri_db,
         goal=goal,
@@ -697,42 +706,48 @@ async def desafio_do_dia_inteligente(
         allow_base_free=permitir_sem_base,
         only_base_free=(permitir_sem_base and payload["corte_cafeina_ativo"] and not goal),
     )
-    picked_blend = local_pick.get("blend")
+    picked_blend = (smart_cands[0] if smart_cands else None) or local_pick.get("blend")
     fallback = {
         "challenge_type": "catalog_card" if picked_blend else "alquimia_inedita",
         "headline": f"Desafio do Dia: {picked_blend['name']}" if picked_blend else "Desafio Alquímico Sem Base",
-        "rationale": local_pick.get("message") or "Blend bloqueado alinhado ao seu horário e estoque atual.",
+        "rationale": local_pick.get("message") or "Blend ainda bloqueado no seu álbum, alinhado ao horário, paladar e estoque atual.",
         "catalog_blend_id": picked_blend["id"] if picked_blend else "",
         "blend": picked_blend,
-        "alternatives": local_pick.get("alternatives") or [],
+        "alternatives": (smart_cands[1:4] if len(smart_cands) > 1 else (local_pick.get("alternatives") or [])),
         "caffeine_cutoff_active": payload["corte_cafeina_ativo"],
         "tannin_guard_active": payload["guardiao_ferro_ativo"],
     }
 
-    candidates = [picked_blend] if picked_blend else []
-    candidates.extend(local_pick.get("alternatives") or [])
+    seen_cids: set[str] = set()
+    candidates: list[dict[str, Any]] = []
+    for c in smart_cands + ([local_pick.get("blend")] if local_pick.get("blend") else []) + (local_pick.get("alternatives") or []):
+        if c and c["id"] not in seen_cids:
+            seen_cids.add(c["id"])
+            candidates.append(c)
     compact_cands = [
         {
             "id": c["id"],
             "name": c["name"],
+            "architecture": c.get("architecture"),
             "has_base": c["has_base"],
             "rarity": c["rarity"],
             "caffeine": c["caffeine"],
             "prep_method": c["prep_method"],
+            "affinity": c["sommelier_affinity"],
             "high_stock_score": c["high_stock_score"],
+            "ingredients": [i["short_name"] for i in (c.get("ingredients") or [])],
         }
-        for c in candidates if c
+        for c in candidates[:24]
     ]
 
     user_prompt = json.dumps(
         {
             "task": (
-                "Propor o melhor Desafio do Dia para o usuário agora. "
-                "Você pode escolher 1 card de `candidatos_bloqueados` (`challenge_type: 'catalog_card'`) "
-                "OU inventar uma alquimia inédita (`challenge_type: 'alquimia_inedita'`, inclusive sem base) "
-                "preenchendo `custom_alchemy`."
+                "Propor o melhor Desafio do Dia a partir dos blends REAIS ainda bloqueados do álbum do usuário. "
+                "PRIORIZE escolher 1 card de `candidatos_bloqueados` (`challenge_type: 'catalog_card'`, preenchendo `catalog_blend_id` com o ID exato — pode ser CHA-xxxx, CHA-SBxxx ou CHA-Lxxx). "
+                "Só use `challenge_type: 'alquimia_inedita'` se nenhum candidato do álbum atender ao pedido específico."
             ),
-            "objetivo": goal or "surpreender respeitando horário, estoque alto e missões ativas",
+            "objetivo": goal or "surpreender explorando todo o álbum de 1.119+ blends conforme horário, paladar e estoque alto",
             "permitir_sem_base": permitir_sem_base,
             "candidatos_bloqueados": compact_cands,
             "contexto": payload,
@@ -755,22 +770,42 @@ async def desafio_do_dia_inteligente(
     if res["ok"] and isinstance(res.get("data"), dict):
         d = res["data"]
         cid = str(d.get("catalog_blend_id") or "").strip()
-        if d.get("challenge_type") == "catalog_card" and cid:
+        resolved_blend = None
+        if cid:
             try:
-                d["blend"] = get_blend_by_id(maestri_db, cid)
+                resolved_blend = get_blend_by_id(maestri_db, cid)
             except KeyError:
-                d["blend"] = picked_blend
+                resolved_blend = None
+
+        if d.get("challenge_type") == "catalog_card" and resolved_blend:
+            d["blend"] = resolved_blend
+            d["catalog_blend_id"] = resolved_blend["id"]
         elif d.get("custom_alchemy"):
-            d["custom_alchemy"] = validate_and_ground_tea_recipe(
+            grounded = validate_and_ground_tea_recipe(
                 d["custom_alchemy"],
                 jars_map,
                 force_zero_caffeine=bool(payload["corte_cafeina_ativo"]),
                 modo_base="livre" if permitir_sem_base else "com_base",
                 maestri_db=maestri_db,
             )
-            d["blend"] = picked_blend
+            # Se a alquimia proposta JÁ existe no álbum, aponta diretamente pro card oficial!
+            if grounded.get("already_in_album") and grounded.get("duplicate_existing"):
+                ex_id = grounded["duplicate_existing"]["id"]
+                try:
+                    d["blend"] = get_blend_by_id(maestri_db, ex_id)
+                    d["catalog_blend_id"] = ex_id
+                    d["challenge_type"] = "catalog_card"
+                    d["custom_alchemy"] = None
+                except KeyError:
+                    d["custom_alchemy"] = grounded
+                    d["blend"] = resolved_blend or picked_blend
+            else:
+                d["custom_alchemy"] = grounded
+                d["blend"] = resolved_blend or picked_blend
         else:
-            d["blend"] = picked_blend
+            d["blend"] = resolved_blend or picked_blend
+            if d["blend"]:
+                d["catalog_blend_id"] = d["blend"]["id"]
         d["caffeine_cutoff_active"] = payload["corte_cafeina_ativo"]
         d["tannin_guard_active"] = payload["guardiao_ferro_ativo"]
 
@@ -1309,6 +1344,17 @@ SOMMELIER_PROACTIVE_SCHEMA: dict[str, Any] = {
         "recommended_style": {"type": "STRING"},
         "ritual_tip": {"type": "STRING"},
         "second_infusion_tip": {"type": "STRING"},
+        "alternative_picks": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "blend_id": {"type": "STRING"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["blend_id", "reason"],
+            },
+        },
     },
     "required": [
         "greeting_headline",
@@ -1318,6 +1364,7 @@ SOMMELIER_PROACTIVE_SCHEMA: dict[str, Any] = {
         "recommended_style",
         "ritual_tip",
         "second_infusion_tip",
+        "alternative_picks",
     ],
 }
 
@@ -1329,23 +1376,37 @@ async def sommelier_proativo_ia(
     room_temp_c: float | None = None,
 ) -> dict[str, Any]:
     """
-    Fluxo 8: Aprofunda sob demanda o card 'Sommelier Agora' com justificativa personalizada
-    cruzando horário, clima, treino do dia, dieta, taninos e paladar histórico.
+    Fluxo 8: Sommelier IA que avalia 28 candidatos diversificados de TODO o álbum (1.119+ blends)
+    cruzando horário, clima, treino do dia, dieta, taninos, estoque e paladar histórico —
+    devolvendo 1 escolha principal + 2 alternativas reais do álbum com links diretos.
     """
-    from app.chadex_v3 import get_sommelier_now
+    from app.chadex_v3 import get_sommelier_now, select_smart_album_candidates
 
     local_now = get_sommelier_now(maestri_db, weather=weather, room_temp_c=room_temp_c)
+    smart = select_smart_album_candidates(
+        maestri_db,
+        weather=weather,
+        room_temp_c=room_temp_c,
+        limit=28,
+    )
+    album_pool = smart["candidates"]
     payload = _build_chadex_ai_payload(base_db, maestri_db)
     cfg = get_ai_config(maestri_db)
 
     picks = local_now.get("picks") or []
-    top_pick = picks[0]["blend"] if picks else None
-    top_style = picks[0]["suggested_style"] if picks else "infusao"
+    top_pick = (picks[0]["blend"] if picks else None) or (album_pool[0] if album_pool else None)
+    top_style = picks[0]["suggested_style"] if picks else (top_pick["prep_method"] if top_pick else "infusao")
+
+    alt_fallback = [
+        {"blend_id": p["blend"]["id"], "reason": p["slot_label"], "blend": p["blend"]}
+        for p in picks[1:3]
+    ]
 
     fallback = {
         "greeting_headline": local_now["headline"],
         "top_pick_blend_id": top_pick["id"] if top_pick else "",
         "top_pick_name": top_pick["name"] if top_pick else "Tisana Livre",
+        "top_pick_blend": top_pick,
         "why_now": " • ".join(local_now.get("signals") or []) or "Recomendação calibrada para seu momento atual.",
         "recommended_volume_ml": 350 if local_now["weather"] == "calor" else 250,
         "recommended_style": top_style,
@@ -1355,36 +1416,41 @@ async def sommelier_proativo_ia(
             else "Tampe durante toda a extração e sinta o aroma antes do primeiro gole para calibrar sua avaliação sensorial."
         ),
         "second_infusion_tip": "Se usar folhas inteiras ou especiarias em pedaços, aproveite a 2ª infusão adicionando +45s (0g extra de estoque).",
+        "alternative_picks": alt_fallback,
         "local_context": local_now,
     }
 
-    compact_picks = [
+    compact_album_pool = [
         {
-            "slot": p["slot_label"],
-            "style": p["suggested_style"],
-            "id": p["blend"]["id"],
-            "name": p["blend"]["name"],
-            "has_base": p["blend"]["has_base"],
-            "caffeine": p["blend"]["caffeine"],
-            "prep_method": p["blend"]["prep_method"],
-            "ingredients": [i["short_name"] for i in p["blend"]["ingredients"]],
+            "id": c["id"],
+            "name": c["name"],
+            "architecture": c.get("architecture"),
+            "has_base": c["has_base"],
+            "rarity": c["rarity"],
+            "caffeine": c["caffeine"],
+            "prep_method": c["prep_method"],
+            "affinity": c["sommelier_affinity"],
+            "unlocked": c["unlocked"],
+            "rating": c.get("rating"),
+            "high_stock_score": c["high_stock_score"],
+            "ingredients": [i["short_name"] for i in (c.get("ingredients") or [])],
         }
-        for p in picks
+        for c in album_pool
     ]
 
     user_prompt = json.dumps(
         {
             "task": (
-                "Atue como Sommelier Proativo do CháDex para o momento EXATO do usuário. "
-                "Escolha 1 blend entre `opcoes_contextuais` (`top_pick_blend_id`), justifique por que ele faz sentido "
-                "agora (clima, hora, treino, dieta, taninos, paladar) e dê dica prática de volume (250/350/500ml), "
-                "estilo (infusao/decoccao_leve/infusao_dupla/flash_brew/cold_brew) e se vale 2ª infusão."
+                "Atue como Sommelier Proativo do CháDex analisando o álbum completo do usuário (1.119+ blends). "
+                "Escolha a MELHOR opção principal (`top_pick_blend_id`) + 2 boas alternativas (`alternative_picks`) "
+                "usando EXCLUSIVAMENTE IDs reais de `candidatos_do_album` (explore tanto CHA-xxxx com base quanto CHA-SBxxx sem base e CHA-Lxxx Boss — evite repetir sempre só Boss). "
+                "Justifique com precisão usando clima, horário, treino de hoje, dieta/taninos, estoque alto e histórico de paladar."
             ),
             "clima": local_now["weather"],
             "temperatura_ambiente_c": room_temp_c,
             "sinais": local_now["signals"],
             "treino_hoje": local_now["trained_today"],
-            "opcoes_contextuais": compact_picks,
+            "candidatos_do_album": compact_album_pool,
             "paladar": payload["perfil_paladar"],
         },
         ensure_ascii=False,
@@ -1399,17 +1465,46 @@ async def sommelier_proativo_ia(
         response_schema=SOMMELIER_PROACTIVE_SCHEMA,
         use_cache=False,
         fallback_data=fallback,
-        temperature=0.5,
+        temperature=0.55,
     )
 
     if res["ok"] and isinstance(res.get("data"), dict):
         d = res["data"]
-        valid_ids = {p["blend"]["id"]: p["blend"]["name"] for p in picks}
         chosen_id = str(d.get("top_pick_blend_id") or "").strip()
-        if chosen_id not in valid_ids and top_pick:
-            chosen_id = top_pick["id"]
-            d["top_pick_blend_id"] = chosen_id
-        d["top_pick_name"] = valid_ids.get(chosen_id, top_pick["name"] if top_pick else "")
+        resolved_top = None
+        if chosen_id:
+            try:
+                resolved_top = get_blend_by_id(maestri_db, chosen_id)
+            except KeyError:
+                resolved_top = None
+        if not resolved_top and top_pick:
+            resolved_top = top_pick
+        if resolved_top:
+            d["top_pick_blend_id"] = resolved_top["id"]
+            d["top_pick_name"] = resolved_top["name"]
+            d["top_pick_blend"] = resolved_top
+
+        hydrated_alts: list[dict[str, Any]] = []
+        seen_alt = {d.get("top_pick_blend_id")}
+        for item in (d.get("alternative_picks") or [])[:4]:
+            if not isinstance(item, dict):
+                continue
+            aid = str(item.get("blend_id") or "").strip()
+            if not aid or aid in seen_alt:
+                continue
+            try:
+                ab = get_blend_by_id(maestri_db, aid)
+                seen_alt.add(aid)
+                hydrated_alts.append({
+                    "blend_id": ab["id"],
+                    "reason": str(item.get("reason") or ab.get("ideal_shift") or "Opção do álbum"),
+                    "blend": ab,
+                })
+            except KeyError:
+                continue
+            if len(hydrated_alts) >= 2:
+                break
+        d["alternative_picks"] = hydrated_alts or alt_fallback
         d["local_context"] = local_now
 
     return res

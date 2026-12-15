@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 
 from app.biometrics import log_hydration, update_biometrics
@@ -12,6 +13,7 @@ from app.chadex import (
     delete_custom_blend,
     delete_tea_jar,
     drink_blend,
+    get_blend_by_id,
     get_chadex_overview,
     list_tea_jars,
     update_tea_blend,
@@ -145,6 +147,10 @@ AGENT_CHAT_SCHEMA: dict[str, Any] = {
                 },
                 "required": ["type", "summary", "params_json"],
             },
+        },
+        "recommended_blend_ids": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
         },
         "follow_ups": {
             "type": "ARRAY",
@@ -1059,6 +1065,7 @@ def _build_agent_context(
     mode: str,
     active_tab: str = "",
     focus_context: dict[str, Any] | None = None,
+    user_message: str = "",
 ) -> dict[str, Any]:
     ctx = build_maestri_context(base_db, maestri_db)
     exercises = list_exercises(maestri_db)
@@ -1176,6 +1183,8 @@ def _build_agent_context(
         ctx["all_equipment"] = all_eq
 
     try:
+        from app.chadex_v3 import select_smart_album_candidates
+
         ch_ov = get_chadex_overview(maestri_db)
         ctx["chadex_live"] = {
             "level": ch_ov["profile"]["level"],
@@ -1189,6 +1198,42 @@ def _build_agent_context(
                 for cb in (ch_ov.get("cold_brews") or [])
             ],
         }
+        msg_low = (user_message or "").lower()
+        wants_tea = (
+            mode == "chadex"
+            or active_tab == "chadex"
+            or any(
+                k in msg_low
+                for k in (
+                    "cha", "chá", "tisana", "infus", "blend", "chadex", "decoc",
+                    "camomila", "hibisco", "hortela", "hortelã", "mate", "lavanda",
+                    "cardamomo", "gengibre", "canela", "laranja", "cacau", "coco",
+                )
+            )
+        )
+        if wants_tea:
+            smart_tea = select_smart_album_candidates(
+                maestri_db,
+                query_text=user_message,
+                limit=26,
+            )
+            ctx["catalog_ids"]["tea_album_candidates"] = [
+                {
+                    "id": b["id"],
+                    "name": b["name"],
+                    "arch": b.get("architecture"),
+                    "has_base": b["has_base"],
+                    "rarity": b["rarity"],
+                    "caffeine": b["caffeine"],
+                    "prep": b["prep_method"],
+                    "temp_c": b["temp_c"],
+                    "cost": b["cost_per_cup"],
+                    "unlocked": b["unlocked"],
+                    "rating": b.get("rating"),
+                    "ing": [i["short_name"] for i in (b.get("ingredients") or [])],
+                }
+                for b in smart_tea["candidates"]
+            ]
     except Exception:
         pass
     return ctx
@@ -1206,11 +1251,13 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
             "Analise o consumo real do dia, micros em atenção (<75%) e custo/dia. Ao propor cadastro de alimento (`create_food`), use macros/micros TACO/TBCA realistas e preço BR plausível."
         ),
         "chadex": (
-            "FOCO ATUAL: SOMMELIER E ALQUIMISTA DO CHÁDEX. "
-            "Antes de propor um chá novo, verifique se ele já existe no álbum (1.040 com base, 79 sem base e `catalog_ids.tea_blends_custom_and_boss`). "
-            "Se já existir, cite o `blend_id` real e proponha `update_tea_blend` para gravar `prep_tips`/ajustes sem duplicar. "
-            "Tisanas SEM BASE são primeira classe (2,5g–4,5g/250ml com `decoccao_leve` ou `infusao_dupla`). "
-            "Respeite `caffeine_cutoff_active` e `tannin_guard_active`, e sempre detalhe temperatura, tempo, método e dicas práticas."
+            "FOCO ATUAL: SOMMELIER E ALQUIMISTA DO CHÁDEX (ÁLBUM DE 1.119+ BLENDS). "
+            "REGRA DE OURO DO ÁLBUM: Sempre que recomendar chás/tisanas, escolha EXCLUSIVAMENTE blends reais em "
+            "`catalog_ids.tea_album_candidates` (que cobre 1.040 com base CHA-xxxx, 79 sem base CHA-SBxxx, 10 Boss CHA-Lxxx e custom) "
+            "OU `catalog_ids.tea_blends_custom_and_boss`. Cite SEMPRE o código real entre colchetes ou backticks (ex.: `CHA-0412`, `CHA-SB023`, `CHA-L007`) "
+            "E preencha `recommended_blend_ids` com esses IDs exatos para o app renderizar cartões clicáveis que abrem o chá direto no álbum e iniciam o preparo! "
+            "Só proponha `create_custom_tea_blend` se o usuário pedir explicitamente uma receita inédita fora do álbum; se já existir, use `update_tea_blend` para gravar `prep_tips`/ajustes. "
+            "Respeite `caffeine_cutoff_active` e `tannin_guard_active`, e sempre dê temperatura, tempo, método e dicas práticas."
         ),
         "executivo": (
             "FOCO ATUAL: ESTRATÉGIA, BIOMETRIA E REVISÃO CRUZADA. "
@@ -1285,6 +1332,7 @@ async def chat_with_copilot(
         mode=clean_mode,
         active_tab=active_tab,
         focus_context=focus_context,
+        user_message=clean_msg,
     )
 
     bio = ctx["biometrics"]
@@ -1338,6 +1386,39 @@ async def chat_with_copilot(
     follow_ups = [str(x) for x in (data.get("follow_ups") or []) if str(x).strip()][:3]
     proposed_actions = data.get("actions") or []
 
+    # Resolve quaisquer blend_ids reais do álbum recomendados (no campo estruturado ou citados no texto)
+    raw_rec_ids: list[str] = [str(x).strip() for x in (data.get("recommended_blend_ids") or []) if str(x).strip()]
+    for m_id in re.findall(r"\b(?:CHA-(?:SB\d{3}|L\d{3}|AI-[A-Z0-9-]+|USR-[A-Z0-9-]+|\d{4})|BOSS-\d{2})\b", reply_text, flags=re.IGNORECASE):
+        raw_rec_ids.append(m_id.upper())
+    recommended_blends: list[dict[str, Any]] = []
+    seen_bids: set[str] = set()
+    for bid in raw_rec_ids:
+        if not bid or bid in seen_bids:
+            continue
+        try:
+            b = get_blend_by_id(maestri_db, bid)
+            seen_bids.add(b["id"])
+            recommended_blends.append(
+                {
+                    "id": b["id"],
+                    "name": b["name"],
+                    "rarity": b["rarity"],
+                    "has_base": b["has_base"],
+                    "prep_method": b["prep_method"],
+                    "prep_method_label": b.get("prep_method_label") or b["prep_method"],
+                    "caffeine": b["caffeine"],
+                    "cost_per_cup": b["cost_per_cup"],
+                    "temp_c": b["temp_c"],
+                    "unlocked": b["unlocked"],
+                    "rating": b.get("rating"),
+                    "ingredients_summary": " + ".join(i.get("short_name") or i.get("name") or i["id"] for i in (b.get("ingredients") or [])),
+                }
+            )
+            if len(recommended_blends) >= 5:
+                break
+        except Exception:
+            continue
+
     action_results: list[dict[str, Any]] = []
     mutated = False
     live_workout: dict[str, Any] | None = None
@@ -1382,5 +1463,6 @@ async def chat_with_copilot(
         "mode": clean_mode,
         "mutated": mutated,
         "live_workout": live_workout,
+        "recommended_blends": recommended_blends,
         "message": saved_ai,
     }

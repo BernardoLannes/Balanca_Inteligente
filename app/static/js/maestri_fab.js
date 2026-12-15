@@ -268,6 +268,46 @@
     }
   }
 
+  async function openTeaInAlbum(blendId) {
+    if (!blendId) return;
+    close();
+    if (window.MaestriAPI) MaestriAPI.switchTab("chadex");
+    const openNow = async () => {
+      if (window.MaestriChadex && typeof window.MaestriChadex.openBlendDetailModal === "function") {
+        await window.MaestriChadex.openBlendDetailModal(blendId);
+      }
+    };
+    setTimeout(openNow, 150);
+  }
+
+  async function brewTeaFromChat(blendId, prepStyle = "") {
+    if (!blendId) return;
+    close();
+    if (window.MaestriAPI) MaestriAPI.switchTab("chadex");
+    const startNow = async () => {
+      if (window.MaestriChadex && typeof window.MaestriChadex.openTimerModal === "function") {
+        await window.MaestriChadex.openTimerModal(blendId, prepStyle ? { prepStyle } : {});
+      }
+    };
+    setTimeout(startNow, 150);
+  }
+
+  function extractMentionedBlendIds(text) {
+    const out = [];
+    const seen = new Set();
+    const re = /\b(?:CHA-(?:SB\d{3}|L\d{3}|AI-[A-Z0-9-]+|USR-[A-Z0-9-]+|\d{4})|BOSS-\d{2})\b/gi;
+    let match;
+    while ((match = re.exec(String(text || ""))) !== null) {
+      const id = match[0].toUpperCase();
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
   async function launchLiveWorkout(msgIdx) {
     const msgs = currentMessages();
     const msg = msgs[msgIdx];
@@ -368,6 +408,9 @@
       if (res && res.message) {
         if (res.error) res.message._error = res.error;
         if (res.offline) res.message._offline = true;
+        if (Array.isArray(res.recommended_blends) && res.recommended_blends.length) {
+          res.message._recommended_blends = res.recommended_blends;
+        }
         const lw = extractLiveWorkout(res, res.message);
         if (lw) res.message._live_workout = lw;
         st.messagesByMode[targetMode].push(res.message);
@@ -387,7 +430,41 @@
   function formatChatText(raw) {
     return MaestriAPI.esc(raw || "")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>");
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\b(CHA-(?:SB\d{3}|L\d{3}|AI-[A-Z0-9-]+|USR-[A-Z0-9-]+|\d{4})|BOSS-\d{2})\b/gi, (m) => {
+        const id = m.toUpperCase();
+        return `<button type="button" class="m-chat-tea-ref" onclick="MaestriFab.openTeaInAlbum('${id}')">${id}</button>`;
+      });
+  }
+
+  function renderRecommendedTeasCard(blends, fallbackIds = []) {
+    const { esc, fmt } = MaestriAPI;
+    const list = Array.isArray(blends) && blends.length
+      ? blends
+      : (fallbackIds || []).map((id) => ({ id, name: id }));
+    if (!list.length) return "";
+    return `
+      <div class="m-chat-tea-cards">
+        <div class="m-xs" style="font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.04em">Chás do seu Álbum</div>
+        ${list.map((b) => `
+          <div class="m-chat-tea-item">
+            <div style="min-width:0;flex:1">
+              <div class="m-row" style="gap:5px;flex-wrap:wrap">
+                <strong style="font-size:0.83rem">${esc(b.name || b.id)}</strong>
+                <span class="m-xs mono">${esc(b.id)}</span>
+                ${b.rarity ? `<span class="m-badge">${esc(b.rarity)}</span>` : ""}
+              </div>
+              ${b.ingredients_summary ? `<div class="m-xs" style="margin-top:2px">${esc(b.ingredients_summary)}</div>` : ""}
+              ${b.cost_per_cup !== undefined ? `<div class="m-xs" style="margin-top:2px">${esc(b.prep_method_label || b.prep_method || "Infusão")} • ${fmt.currency(b.cost_per_cup)} • Caf: ${esc(b.caffeine || "Zero")}</div>` : ""}
+            </div>
+            <div class="m-row" style="gap:5px;flex-shrink:0">
+              <button type="button" class="small" onclick="MaestriFab.openTeaInAlbum('${esc(b.id)}')">Abrir no Álbum</button>
+              <button type="button" class="small primary" onclick="MaestriFab.brewTeaFromChat('${esc(b.id)}', '${esc(b.prep_method || "")}')">Preparar</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
   }
 
   function renderLiveWorkoutCard(lw, idx) {
@@ -425,6 +502,9 @@
     const followUps = Array.isArray(m.follow_ups) ? m.follow_ups : [];
     const hasPending = actions.some((a) => a.pending && !a.executed);
     const liveWorkout = !hasPending ? (m._live_workout || extractLiveWorkout(null, m)) : null;
+    const recBlends = Array.isArray(m._recommended_blends) ? m._recommended_blends : [];
+    const fallbackTeaIds = recBlends.length ? [] : extractMentionedBlendIds(m.content);
+    const teaCardsHtml = renderRecommendedTeasCard(recBlends, fallbackTeaIds);
 
     const actionsHtml = actions.length ? `
       <div class="m-chat-actions-box">
@@ -493,6 +573,7 @@
           ${m._error ? `<div class="m-ai-notice" style="margin-bottom:6px">${esc(m._error)}</div>` : ""}
           <div style="white-space:pre-wrap;line-height:1.5">${formatChatText(m.content)}</div>
           ${hlHtml}
+          ${teaCardsHtml}
           ${liveWorkout ? renderLiveWorkoutCard(liveWorkout, idx) : ""}
           ${actionsHtml}
           ${m.model_used ? `<div class="m-xs" style="margin-top:6px;opacity:0.65">${esc(m.model_used)}</div>` : ""}
@@ -593,5 +674,7 @@
     executePendingActions,
     cancelPendingActions,
     launchLiveWorkout,
+    openTeaInAlbum,
+    brewTeaFromChat,
   };
 })();

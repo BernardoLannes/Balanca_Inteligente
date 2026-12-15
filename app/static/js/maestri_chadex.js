@@ -68,21 +68,285 @@
     questsBusy: false,
     busyAction: "",
     searchDebounce: null,
-    // Timer Interativo
+    // Timer Interativo & Sessão de Preparo Persistente (localStorage + timestamps reais)
     timer: {
-      intervalId: null,
+      tickerId: null,
       blend: null,
       steps: [],
       stepIdx: 0,
       remainingSec: 0,
+      stepEndsAt: null,
+      startedAt: null,
+      accumulatedSec: 0,
       running: false,
       finished: false,
       volumeMl: 250,
       prepStyle: "infusao",
       infusionNumber: 1,
       coldBrewHours: 8,
+      ingredientsChecked: {},
+      draftRestored: false,
     },
   };
+
+  const BREW_DRAFT_KEY = "quiron_active_brew_v1";
+
+  function getBrewRemainingSec() {
+    if (st.timer.finished) return 0;
+    if (st.timer.running && st.timer.stepEndsAt) {
+      return Math.max(0, Math.ceil((st.timer.stepEndsAt - Date.now()) / 1000));
+    }
+    return Math.max(0, Math.floor(Number(st.timer.remainingSec) || 0));
+  }
+
+  function getBrewElapsedSec() {
+    const step = st.timer.steps[st.timer.stepIdx];
+    const stepElapsed = step ? Math.max(0, Number(step.seconds || 0) - getBrewRemainingSec()) : 0;
+    const prevDone = st.timer.steps.slice(0, st.timer.stepIdx).reduce((acc, s) => acc + Number(s.actualSec || s.seconds || 0), 0);
+    return Math.max(10, Math.round(prevDone + stepElapsed));
+  }
+
+  function saveBrewDraft() {
+    try {
+      if (!st.timer.blend) {
+        localStorage.removeItem(BREW_DRAFT_KEY);
+        syncGlobalBrewPill();
+        return;
+      }
+      const payload = {
+        savedAt: Date.now(),
+        blend: st.timer.blend,
+        steps: st.timer.steps,
+        stepIdx: st.timer.stepIdx,
+        remainingSec: getBrewRemainingSec(),
+        stepEndsAt: st.timer.stepEndsAt,
+        startedAt: st.timer.startedAt,
+        accumulatedSec: st.timer.accumulatedSec,
+        running: st.timer.running,
+        finished: st.timer.finished,
+        volumeMl: st.timer.volumeMl,
+        prepStyle: st.timer.prepStyle,
+        infusionNumber: st.timer.infusionNumber,
+        coldBrewHours: st.timer.coldBrewHours,
+        ingredientsChecked: st.timer.ingredientsChecked || {},
+      };
+      localStorage.setItem(BREW_DRAFT_KEY, JSON.stringify(payload));
+    } catch (_) {}
+    syncGlobalBrewPill();
+  }
+
+  function clearBrewDraft() {
+    if (st.timer.tickerId) {
+      clearInterval(st.timer.tickerId);
+      st.timer.tickerId = null;
+    }
+    st.timer = {
+      tickerId: null,
+      blend: null,
+      steps: [],
+      stepIdx: 0,
+      remainingSec: 0,
+      stepEndsAt: null,
+      startedAt: null,
+      accumulatedSec: 0,
+      running: false,
+      finished: false,
+      volumeMl: 250,
+      prepStyle: "infusao",
+      infusionNumber: 1,
+      coldBrewHours: 8,
+      ingredientsChecked: {},
+      draftRestored: false,
+    };
+    try { localStorage.removeItem(BREW_DRAFT_KEY); } catch (_) {}
+    syncGlobalBrewPill();
+  }
+
+  function loadBrewDraftIfAny() {
+    try {
+      const raw = localStorage.getItem(BREW_DRAFT_KEY);
+      if (!raw) return false;
+      const d = JSON.parse(raw);
+      if (!d || !d.blend || !Array.isArray(d.steps) || !d.steps.length) return false;
+      if (d.savedAt && (Date.now() - Number(d.savedAt)) > 12 * 3600 * 1000) {
+        localStorage.removeItem(BREW_DRAFT_KEY);
+        return false;
+      }
+      st.timer.blend = d.blend;
+      st.timer.steps = d.steps;
+      st.timer.stepIdx = Math.min(Number(d.stepIdx) || 0, d.steps.length - 1);
+      st.timer.stepEndsAt = d.stepEndsAt ? Number(d.stepEndsAt) : null;
+      st.timer.startedAt = d.startedAt ? Number(d.startedAt) : null;
+      st.timer.accumulatedSec = Number(d.accumulatedSec) || 0;
+      st.timer.running = Boolean(d.running && st.timer.stepEndsAt);
+      st.timer.finished = Boolean(d.finished);
+      st.timer.remainingSec = getBrewRemainingSec();
+      st.timer.volumeMl = Number(d.volumeMl || d.blend.water_ml || 250);
+      st.timer.prepStyle = d.prepStyle || d.blend.prep_method || "infusao";
+      st.timer.infusionNumber = Number(d.infusionNumber || 1);
+      st.timer.coldBrewHours = Number(d.coldBrewHours || 8);
+      st.timer.ingredientsChecked = d.ingredientsChecked || {};
+      st.timer.draftRestored = true;
+
+      // Se terminou enquanto a página estava fechada/recarregada, avança/finaliza certinho
+      if (st.timer.running && st.timer.remainingSec <= 0) {
+        _handleBrewStepComplete(false);
+      } else if (st.timer.running) {
+        ensureBrewTicker();
+      }
+      syncGlobalBrewPill();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function _handleBrewStepComplete(notify = true) {
+    const curStep = st.timer.steps[st.timer.stepIdx];
+    if (curStep) {
+      curStep.completed = true;
+      curStep.completedAt = new Date().toISOString();
+      curStep.actualSec = curStep.seconds;
+    }
+    if (notify) _playSoftBeep();
+    if (st.timer.stepIdx + 1 < st.timer.steps.length) {
+      st.timer.stepIdx += 1;
+      const nextStep = st.timer.steps[st.timer.stepIdx];
+      st.timer.remainingSec = nextStep.seconds;
+      st.timer.stepEndsAt = Date.now() + nextStep.seconds * 1000;
+      st.timer.running = true;
+      if (notify) MaestriAPI.showToast(`Próxima etapa: ${nextStep.title}`, "ok");
+    } else {
+      st.timer.running = false;
+      st.timer.stepEndsAt = null;
+      st.timer.remainingSec = 0;
+      st.timer.finished = true;
+      if (st.timer.tickerId) { clearInterval(st.timer.tickerId); st.timer.tickerId = null; }
+      if (notify) MaestriAPI.showToast(`${st.timer.blend?.name || "Chá"} pronto! Coe e avalie para registrar.`, "ok");
+    }
+    saveBrewDraft();
+    _syncBrewHudDom();
+    if (document.getElementById("chadexTimerBody")) _renderTimerModalContent();
+  }
+
+  function ensureBrewTicker() {
+    if (st.timer.tickerId) return;
+    st.timer.tickerId = setInterval(() => {
+      if (!st.timer.blend || !st.timer.running) {
+        clearInterval(st.timer.tickerId);
+        st.timer.tickerId = null;
+        return;
+      }
+      const rem = getBrewRemainingSec();
+      st.timer.remainingSec = rem;
+      if (rem <= 0) {
+        _handleBrewStepComplete(true);
+        return;
+      }
+      _syncBrewHudDom();
+      const modalClock = document.getElementById("chadexModalBrewClock");
+      if (modalClock) modalClock.textContent = _formatTimerClock(rem);
+      const modalBar = document.getElementById("chadexModalBrewBar");
+      const curStep = st.timer.steps[st.timer.stepIdx];
+      if (modalBar && curStep) {
+        const pct = Math.min(100, Math.round(((Math.max(1, curStep.seconds) - rem) / Math.max(1, curStep.seconds)) * 100));
+        modalBar.style.width = `${pct}%`;
+      }
+      syncGlobalBrewPill();
+    }, 500);
+  }
+
+  function _syncBrewHudDom() {
+    const hud = document.getElementById("chadexBrewHud");
+    if (!hud || !st.timer.blend) return;
+    const rem = getBrewRemainingSec();
+    const clk = document.getElementById("chadexHudClock");
+    if (clk) clk.textContent = st.timer.finished ? "PRONTO" : _formatTimerClock(rem);
+    const bar = document.getElementById("chadexHudBar");
+    const step = st.timer.steps[st.timer.stepIdx];
+    if (bar && step) {
+      const pct = st.timer.finished ? 100 : Math.min(100, Math.round(((Math.max(1, step.seconds) - rem) / Math.max(1, step.seconds)) * 100));
+      bar.style.width = `${pct}%`;
+    }
+    hud.classList.toggle("is-finished", Boolean(st.timer.finished));
+  }
+
+  function syncGlobalBrewPill() {
+    const active = Boolean(st.timer.blend);
+    const onChadex = window.MaestriAPI && MaestriAPI.state.activeTab === "chadex";
+    let pill = document.getElementById("quironBrewLivePill");
+    if (!active || onChadex) {
+      if (pill) pill.style.display = "none";
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement("button");
+      pill.id = "quironBrewLivePill";
+      pill.type = "button";
+      pill.className = "m-brew-live-pill";
+      pill.addEventListener("click", () => {
+        if (window.MaestriAPI) MaestriAPI.switchTab("chadex");
+        setTimeout(() => {
+          reopenActiveBrewModal();
+          syncGlobalBrewPill();
+        }, 80);
+      });
+      document.body.appendChild(pill);
+    }
+    const wkPill = document.getElementById("quironWorkoutLivePill");
+    const hasWkPill = Boolean(wkPill && wkPill.style.display !== "none");
+    pill.classList.toggle("has-workout-pill", hasWkPill);
+    pill.classList.toggle("is-finished", Boolean(st.timer.finished));
+    const rem = getBrewRemainingSec();
+    const clk = st.timer.finished ? "Pronto!" : _formatTimerClock(rem);
+    const shortName = String(st.timer.blend?.name || "Chá").slice(0, 22);
+    pill.innerHTML = `<span class="m-brew-live-dot"></span><span>Chá: ${MaestriAPI.esc(shortName)} • ${clk} (${st.timer.stepIdx + 1}/${st.timer.steps.length})</span>`;
+    pill.style.display = "inline-flex";
+  }
+
+  function renderActiveBrewHud() {
+    if (!st.timer.blend) return "";
+    const { esc } = MaestriAPI;
+    const b = st.timer.blend;
+    const step = st.timer.steps[st.timer.stepIdx] || st.timer.steps[0] || { title: "Preparo", seconds: 180 };
+    const rem = getBrewRemainingSec();
+    const pct = st.timer.finished ? 100 : Math.min(100, Math.round(((Math.max(1, step.seconds) - rem) / Math.max(1, step.seconds)) * 100));
+    const totalIngs = (b.ingredients || []).length;
+    const checkedIngs = (b.ingredients || []).filter((i) => st.timer.ingredientsChecked[i.id]).length;
+    const usedDec = st.timer.steps.some((s) => s.isDecoction);
+
+    return `
+      <div class="m-brew-hud ${st.timer.finished ? "is-finished" : ""}" id="chadexBrewHud">
+        <div style="min-width:180px;flex:1">
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            <span class="m-badge ${st.timer.finished ? "ok" : "warn"}">${st.timer.finished ? "Pronto para coar" : `Etapa ${st.timer.stepIdx + 1}/${st.timer.steps.length}`}</span>
+            <strong style="font-size:0.9rem;cursor:pointer" onclick="MaestriChadex.reopenActiveBrewModal()">${esc(b.name)}</strong>
+            <span class="m-xs mono">${st.timer.volumeMl}ml • ${st.timer.infusionNumber >= 2 ? `${st.timer.infusionNumber}ª inf.` : `${b.temp_c || 95}°C`}</span>
+            ${totalIngs ? `<span class="m-xs">• ${checkedIngs}/${totalIngs} pesados</span>` : ""}
+          </div>
+          <div class="m-xs" style="margin-top:3px">${esc(step.title)}</div>
+          <div class="m-progress slim" style="margin-top:5px">
+            <div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" id="chadexHudBar" style="width:${pct}%"></div>
+          </div>
+        </div>
+
+        <div class="m-row" style="gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="m-brew-clock-sm" id="chadexHudClock">${st.timer.finished ? "PRONTO" : _formatTimerClock(rem)}</span>
+          ${!st.timer.finished ? `
+            <button type="button" class="small ${st.timer.running ? "btn-warn" : "primary"}" onclick="MaestriChadex.toggleTimerRun()">
+              ${st.timer.running ? "Pausar" : "Iniciar"}
+            </button>
+            <button type="button" class="small" onclick="MaestriChadex.adjustBrewTimer(-30)">-30s</button>
+            <button type="button" class="small" onclick="MaestriChadex.adjustBrewTimer(30)">+30s</button>
+            <button type="button" class="small" onclick="MaestriChadex.advanceTimerStep()">${st.timer.stepIdx + 1 < st.timer.steps.length ? "Próx. etapa" : "Concluir"}</button>
+          ` : ""}
+          <button type="button" class="small" onclick="MaestriChadex.reopenActiveBrewModal()">Checklist</button>
+          <button type="button" class="small btn-ok" onclick="MaestriChadex.finishTimerAndRate('${esc(b.id)}', ${usedDec})">Coar e Avaliar</button>
+          <button type="button" class="small danger" title="Descartar preparo" onclick="MaestriChadex.discardBrewSession()">✕</button>
+        </div>
+      </div>
+    `;
+  }
 
   let _lastReviewData = null;
 
@@ -236,7 +500,7 @@
 
     const tabs = [
       { id: "today", label: "Hoje" },
-      { id: "catalog", label: `Catálogo (${fmt.int(prof.total_catalog || 1119)})` },
+      { id: "catalog", label: `Álbum (${fmt.int(prof.total_catalog || 1119)})` },
       { id: "lab", label: "Laboratório" },
       { id: "bar", label: `Bar & Progresso${lowStockCount ? ` (${lowStockCount} alerta)` : ""}` },
     ];
@@ -249,6 +513,8 @@
 
     el.innerHTML = `
       <div class="m-stack">
+        ${renderActiveBrewHud()}
+
         <!-- Cabeçalho compacto e limpo -->
         <div class="m-chadex-hero">
           <div class="m-row-between" style="margin-bottom:10px;gap:10px">
@@ -393,21 +659,50 @@
 
         ${aiData ? `
           <div class="m-card-tight" style="margin-top:12px;border-color:rgba(212,163,89,0.4)">
-            <div class="m-row-between" style="margin-bottom:5px">
-              <strong class="m-xs" style="color:var(--accent)">Recomendação Quíron: ${esc(aiData.top_pick_name || aiData.top_pick_blend_id)}</strong>
+            <div class="m-row-between" style="margin-bottom:5px;gap:6px;flex-wrap:wrap">
+              <div class="m-row" style="gap:6px;flex-wrap:wrap">
+                <strong class="m-xs" style="color:var(--accent)">Recomendação Quíron: ${esc(aiData.top_pick_name || aiData.top_pick_blend_id)}</strong>
+                ${aiData.top_pick_blend_id ? `<span class="m-xs mono">${esc(aiData.top_pick_blend_id)}</span>` : ""}
+              </div>
               <span class="m-xs">${st.sommelierAiResult.offline ? "Modo local" : esc(st.sommelierAiResult.model_used || "")}</span>
             </div>
+            ${aiData.top_pick_blend ? `<div class="m-xs" style="margin-bottom:5px">${esc(formatIngredients(aiData.top_pick_blend, false))} • ${fmt.currency(aiData.top_pick_blend.cost_per_cup)}</div>` : ""}
             <div class="m-xs" style="color:var(--text);line-height:1.5">
               ${esc(aiData.why_now || "")}<br/>
               <strong>Ritual (${aiData.recommended_volume_ml || 250} ml):</strong> ${esc(aiData.ritual_tip || "")}<br/>
               <strong>2ª Infusão:</strong> ${esc(aiData.second_infusion_tip || "")}
             </div>
             ${aiData.top_pick_blend_id ? `
-              <div class="m-row" style="justify-content:flex-end;margin-top:8px;gap:6px">
-                <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(aiData.top_pick_blend_id)}')">Ver ficha</button>
+              <div class="m-row" style="justify-content:flex-end;margin-top:8px;gap:6px;flex-wrap:wrap">
+                <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(aiData.top_pick_blend_id)}')">Abrir no Álbum</button>
                 <button type="button" class="small primary" onclick="MaestriChadex.openTimerModal('${esc(aiData.top_pick_blend_id)}', { volumeMl: ${Number(aiData.recommended_volume_ml || 250)}, prepStyle: '${esc(aiData.recommended_style || "infusao")}' })">
                   Preparar (${aiData.recommended_volume_ml || 250} ml)
                 </button>
+              </div>
+            ` : ""}
+            ${Array.isArray(aiData.alternative_picks) && aiData.alternative_picks.length ? `
+              <div style="margin-top:10px;padding-top:9px;border-top:1px solid var(--border)">
+                <div class="m-xs" style="font-weight:700;margin-bottom:6px">Outras escolhas inteligentes do Álbum:</div>
+                <div class="m-grid-2" style="gap:8px">
+                  ${aiData.alternative_picks.map((alt) => {
+                    const ab = alt.blend || {};
+                    const aid = alt.blend_id || ab.id || "";
+                    if (!aid) return "";
+                    return `
+                      <div class="m-card-tight m-clickable-row" onclick="MaestriChadex.openBlendDetailModal('${esc(aid)}')">
+                        <div class="m-row-between" style="gap:5px">
+                          <strong class="m-xs" style="color:var(--text)">${esc(ab.name || aid)}</strong>
+                          <span class="m-xs mono">${esc(aid)}</span>
+                        </div>
+                        <div class="m-xs" style="margin-top:3px">${esc(alt.reason || formatIngredients(ab, false))}</div>
+                        <div class="m-row" style="gap:5px;margin-top:6px">
+                          <button type="button" class="small" onclick="event.stopPropagation(); MaestriChadex.openBlendDetailModal('${esc(aid)}')">Abrir</button>
+                          <button type="button" class="small primary" onclick="event.stopPropagation(); MaestriChadex.openTimerModal('${esc(aid)}')">Preparar</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
               </div>
             ` : ""}
           </div>
@@ -704,7 +999,8 @@
 
     if (isCollector && !unlocked) {
       return `
-        <div class="m-blend-card collector-mode collector-locked ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""}">
+        <div class="m-blend-card is-clickable collector-mode collector-locked ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""}"
+          onclick="MaestriChadex.openBlendDetailModal('${esc(b.id)}')">
           <div class="m-row-between">
             <span class="m-rarity ${rarityClass(b.rarity)}">${esc(b.rarity || "Comum")}</span>
             <span class="m-xs m-num">+${b.xp_rarity} XP</span>
@@ -715,8 +1011,8 @@
           </div>
           <div class="m-row" style="gap:6px">
             <button type="button" class="small primary" style="flex:1;justify-content:center" ${!inStock ? "disabled" : ""}
-              onclick="MaestriChadex.openTimerModal('${esc(b.id)}')">Preparar</button>
-            <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(b.id)}')">Detalhes</button>
+              onclick="event.stopPropagation(); MaestriChadex.openTimerModal('${esc(b.id)}')">Preparar</button>
+            <button type="button" class="small" onclick="event.stopPropagation(); MaestriChadex.openBlendDetailModal('${esc(b.id)}')">Abrir</button>
           </div>
         </div>
       `;
@@ -727,27 +1023,29 @@
       : "";
 
     return `
-      <div class="m-blend-card ${unlocked ? "unlocked" : ""} ${isBoss ? "boss" : ""} ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""} ${rankCls}">
+      <div class="m-blend-card is-clickable ${unlocked ? "unlocked" : ""} ${isBoss ? "boss" : ""} ${!hasBase ? "base-free" : ""} ${!inStock ? "out-of-stock" : ""} ${rankCls}"
+        onclick="MaestriChadex.openBlendDetailModal('${esc(b.id)}')">
         <div>
           <div class="m-row-between" style="margin-bottom:6px;gap:6px">
             <div class="m-row" style="gap:5px;flex-wrap:wrap">
               <span class="m-rarity ${rarityClass(b.rarity)}">${esc(b.rarity || "Comum")}</span>
+              <span class="m-xs mono">${esc(b.id)}</span>
               ${!hasBase ? `<span class="m-badge purple">Sem Base</span>` : ""}
               ${(b.version || 1) > 1 ? `<span class="m-badge ok">v${b.version}</span>` : ""}
               ${b.rating !== null && b.rating !== undefined ? rankBadgeHtml(b.rating) : ""}
             </div>
             <div class="m-row" style="gap:4px">
               <button type="button" class="small ${isCompared ? "primary" : ""}" style="padding:2px 6px" title="Comparar (até 3)"
-                onclick="MaestriChadex.toggleCompare('${esc(b.id)}')">Cmp</button>
+                onclick="event.stopPropagation(); MaestriChadex.toggleCompare('${esc(b.id)}')">Cmp</button>
               <button type="button" class="small" style="padding:2px 6px;border:none;background:transparent;font-size:0.95rem"
                 title="${b.is_favorite ? "Remover dos favoritos" : "Favoritar"}"
-                onclick="MaestriChadex.toggleFavorite('${esc(b.id)}', ${!b.is_favorite})">
+                onclick="event.stopPropagation(); MaestriChadex.toggleFavorite('${esc(b.id)}', ${!b.is_favorite})">
                 ${b.is_favorite ? "★" : "☆"}
               </button>
             </div>
           </div>
 
-          <div style="font-weight:700;font-size:0.92rem;line-height:1.25;cursor:pointer" onclick="MaestriChadex.openBlendDetailModal('${esc(b.id)}')">
+          <div style="font-weight:700;font-size:0.92rem;line-height:1.25">
             ${esc(b.name)}
           </div>
           <div class="m-xs" style="margin-top:4px;line-height:1.4">${esc(formatIngredients(b, false))}</div>
@@ -762,9 +1060,9 @@
 
           <div class="m-row" style="gap:6px">
             <button type="button" class="small primary" style="flex:1;justify-content:center" ${!inStock ? "disabled" : ""}
-              onclick="MaestriChadex.openTimerModal('${esc(b.id)}')">Preparar</button>
+              onclick="event.stopPropagation(); MaestriChadex.openTimerModal('${esc(b.id)}')">Preparar</button>
             <button type="button" class="small" style="flex:1;justify-content:center"
-              onclick="MaestriChadex.openBlendDetailModal('${esc(b.id)}')">Detalhes</button>
+              onclick="event.stopPropagation(); MaestriChadex.openBlendDetailModal('${esc(b.id)}')">Abrir</button>
           </div>
         </div>
       </div>
@@ -787,11 +1085,23 @@
     const guide = b.prep_guide || {};
     const hist = Array.isArray(b.tasting_history) ? b.tasting_history : [];
 
+    const pageItems = st.blendsPage.items || [];
+    const curIdx = pageItems.findIndex((x) => x.id === b.id);
+    const prevId = curIdx > 0 ? pageItems[curIdx - 1].id : null;
+    const nextId = (curIdx >= 0 && curIdx + 1 < pageItems.length) ? pageItems[curIdx + 1].id : null;
+
     MaestriAPI.openModal({
       title: `${b.name}`,
       size: "md",
       html: `
         <div class="m-stack" style="gap:12px">
+          ${curIdx >= 0 ? `
+            <div class="m-row-between m-xs" style="padding-bottom:6px;border-bottom:1px solid var(--border)">
+              <button type="button" class="small" ${!prevId ? "disabled" : ""} onclick="MaestriChadex.openBlendDetailModal('${esc(prevId || "")}')">← Anterior</button>
+              <span class="m-num">Card ${curIdx + 1} de ${pageItems.length} nesta página</span>
+              <button type="button" class="small" ${!nextId ? "disabled" : ""} onclick="MaestriChadex.openBlendDetailModal('${esc(nextId || "")}')">Próximo →</button>
+            </div>
+          ` : ""}
           <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
             <div class="m-row" style="gap:6px;flex-wrap:wrap">
               <span class="m-xs mono">${esc(b.id)}</span>
@@ -1295,11 +1605,11 @@
         </div>
         <div class="m-xs" style="margin-bottom:8px">${esc(d.rationale || "")}</div>
         ${alc ? renderAlchemyRecipePreviewCard(alc, "smart_challenge") : (blend ? `
-          <div class="m-row-between">
-            <span class="m-xs"><strong>${esc(blend.name)}</strong> • ${fmt.currency(blend.cost_per_cup)}</span>
+          <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
+            <span class="m-xs"><strong>${esc(blend.name)}</strong> <span class="mono">${esc(blend.id)}</span> • ${fmt.currency(blend.cost_per_cup)}</span>
             <div class="m-row" style="gap:5px">
               <button type="button" class="small primary" onclick="MaestriChadex.openTimerModal('${esc(blend.id)}')">Preparar</button>
-              <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(blend.id)}')">Detalhes</button>
+              <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(blend.id)}')">Abrir no Álbum</button>
             </div>
           </div>
         ` : "")}
@@ -1506,8 +1816,12 @@
   }
 
   function _stopTimerInterval() {
-    if (st.timer.intervalId) { clearInterval(st.timer.intervalId); st.timer.intervalId = null; }
-    st.timer.running = false;
+    if (st.timer.tickerId) { clearInterval(st.timer.tickerId); st.timer.tickerId = null; }
+    if (st.timer.running) {
+      st.timer.remainingSec = getBrewRemainingSec();
+      st.timer.stepEndsAt = null;
+      st.timer.running = false;
+    }
   }
 
   function _playSoftBeep() {
@@ -1542,15 +1856,18 @@
     const { esc, fmt } = MaestriAPI;
     const b = st.timer.blend;
     const step = st.timer.steps[st.timer.stepIdx] || st.timer.steps[0];
+    const rem = getBrewRemainingSec();
     const totalStep = Math.max(1, step.seconds);
-    const pct = Math.round(((totalStep - st.timer.remainingSec) / totalStep) * 100);
+    const pct = st.timer.finished ? 100 : Math.min(100, Math.round(((totalStep - rem) / totalStep) * 100));
     const usedDec = st.timer.steps.some((s) => s.isDecoction);
     const mult = _timerDoseMultiplier();
     const scaledCost = Number(b.cost_per_cup || 0) * mult;
     const baseStyle = b.prep_method || "infusao";
+    const ings = b.ingredients || [];
+    const checkedCount = ings.filter((i) => st.timer.ingredientsChecked[i.id]).length;
 
     box.innerHTML = `
-      <div class="m-stack" style="gap:10px">
+      <div class="m-stack" style="gap:11px">
         <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
           <div class="m-seg-bar">
             ${[250, 350, 500, 1000].map((v) => `
@@ -1573,17 +1890,31 @@
           <span class="m-xs m-num">${mult === 0 ? "R$ 0,00 (reuso)" : fmt.currency(scaledCost)}</span>
         </div>
 
-        <div class="m-row" style="gap:5px;flex-wrap:wrap">
-          ${(b.ingredients || []).map((i) => {
-            const gScaled = mult === 0 ? 0 : Number((Number(i.dose_g || 0) * mult).toFixed(2));
-            return `<span class="m-badge">${esc(i.short_name || i.name)}: ${mult === 0 ? "0g" : `${fmt.num(gScaled, 2)}g`}</span>`;
-          }).join("")}
+        <!-- Checklist tátil de pesagem dos ingredientes -->
+        <div class="m-card-tight">
+          <div class="m-row-between m-xs" style="margin-bottom:6px">
+            <strong>Pesagem dos ingredientes (${checkedCount}/${ings.length})</strong>
+            <span class="m-xs">Toque ao pesar na balança</span>
+          </div>
+          <div class="m-row" style="gap:6px;flex-wrap:wrap">
+            ${ings.map((i) => {
+              const gScaled = mult === 0 ? 0 : Number((Number(i.dose_g || 0) * mult).toFixed(2));
+              const isDone = Boolean(st.timer.ingredientsChecked[i.id]);
+              return `
+                <button type="button" class="m-brew-ing-check ${isDone ? "done" : ""}"
+                  onclick="MaestriChadex.toggleBrewIngredient('${esc(i.id)}')">
+                  <span>${isDone ? "✓" : "○"}</span>
+                  <span>${esc(i.short_name || i.name)}: <strong>${mult === 0 ? "mesmas folhas" : `${fmt.num(gScaled, 2)}g`}</strong></span>
+                </button>
+              `;
+            }).join("")}
+          </div>
         </div>
 
         ${st.timer.prepStyle === "cold_brew" ? `
           <div class="m-card-tight" style="text-align:center;border-color:rgba(108,155,194,0.45)">
             <div style="font-weight:700;margin-bottom:6px">Cold Brew na Geladeira</div>
-            <div class="m-xs" style="margin-bottom:10px">O cronômetro continua contando mesmo após fechar o aplicativo.</div>
+            <div class="m-xs" style="margin-bottom:10px">O cronômetro continua contando no servidor mesmo após fechar o aplicativo.</div>
             <div class="m-row" style="justify-content:center;gap:6px;margin-bottom:10px">
               ${[6, 8, 10, 12].map((h) => `
                 <button type="button" class="small ${st.timer.coldBrewHours === h ? "primary" : ""}"
@@ -1597,22 +1928,63 @@
         ` : `
           <div class="m-timer-stage ${st.timer.finished ? "done" : ""}">
             <div class="m-xs" style="text-transform:uppercase;letter-spacing:0.06em;color:var(--accent)">${esc(step.title)}</div>
-            <div class="m-timer-clock">${st.timer.finished ? "PRONTO" : _formatTimerClock(st.timer.remainingSec)}</div>
-            <div class="m-xs" style="max-width:420px;margin:0 auto 10px">${esc(step.instruction)}</div>
-            <div class="m-progress"><div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" style="width:${st.timer.finished ? 100 : pct}%"></div></div>
+            <div class="m-timer-clock" id="chadexModalBrewClock">${st.timer.finished ? "PRONTO" : _formatTimerClock(rem)}</div>
+            <div class="m-xs" style="max-width:440px;margin:0 auto 10px">${esc(step.instruction)}</div>
+            <div class="m-progress"><div class="m-progress-bar ${st.timer.finished ? "ok" : "xp"}" id="chadexModalBrewBar" style="width:${pct}%"></div></div>
           </div>
 
-          <div class="m-row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+          <!-- Timeline das etapas -->
+          <div class="m-stack" style="gap:5px">
+            ${st.timer.steps.map((sItem, idx) => {
+              const isCur = !st.timer.finished && idx === st.timer.stepIdx;
+              const isDone = Boolean(sItem.completed) || st.timer.finished || idx < st.timer.stepIdx;
+              return `
+                <div class="m-brew-step-row ${isCur ? "active" : ""} ${isDone ? "done" : ""}">
+                  <div>
+                    <strong>${isDone ? "✓ " : isCur ? "▶ " : `${idx + 1}. `}${esc(sItem.title)}</strong>
+                    <div class="m-xs">${esc(sItem.instruction)}</div>
+                  </div>
+                  <span class="m-xs mono">${_formatTimerClock(sItem.seconds)}</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+
+          <div class="m-row" style="justify-content:center;gap:6px;flex-wrap:wrap">
             ${!st.timer.finished ? `
-              <button type="button" class="primary" onclick="MaestriChadex.toggleTimerRun()">${st.timer.running ? "Pausar" : "Iniciar"}</button>
-              <button type="button" class="small" onclick="MaestriChadex.advanceTimerStep()">${st.timer.stepIdx + 1 < st.timer.steps.length ? "Próxima etapa" : "Pular"}</button>
+              <button type="button" class="${st.timer.running ? "btn-warn" : "primary"}" onclick="MaestriChadex.toggleTimerRun()">${st.timer.running ? "Pausar" : "Iniciar"}</button>
+              <button type="button" class="small" onclick="MaestriChadex.adjustBrewTimer(-30)">-30s</button>
+              <button type="button" class="small" onclick="MaestriChadex.adjustBrewTimer(30)">+30s</button>
+              <button type="button" class="small" onclick="MaestriChadex.advanceTimerStep()">${st.timer.stepIdx + 1 < st.timer.steps.length ? "Próxima etapa" : "Concluir etapa"}</button>
             ` : ""}
             <button type="button" class="btn-ok" onclick="MaestriChadex.finishTimerAndRate('${esc(b.id)}', ${usedDec})">Coar e Avaliar</button>
             <button type="button" class="small" onclick="MaestriChadex.finishTimerQuickDrink('${esc(b.id)}', ${usedDec})">Só Registrar</button>
+            <button type="button" class="small danger" onclick="MaestriChadex.discardBrewSession()">Descartar</button>
           </div>
+          <div class="m-xs" style="text-align:center">Você pode fechar esta janela ou trocar de aba — o preparo continua salvo e ativo no topo.</div>
         `}
       </div>
     `;
+  }
+
+  function toggleBrewIngredient(ingId) {
+    if (!st.timer.blend) return;
+    st.timer.ingredientsChecked[ingId] = !st.timer.ingredientsChecked[ingId];
+    saveBrewDraft();
+    _renderTimerModalContent();
+    if (MaestriAPI.state.activeTab === "chadex") render();
+  }
+
+  function adjustBrewTimer(deltaSec) {
+    if (!st.timer.blend || st.timer.finished) return;
+    const next = Math.max(5, getBrewRemainingSec() + Number(deltaSec || 0));
+    st.timer.remainingSec = next;
+    if (st.timer.running) {
+      st.timer.stepEndsAt = Date.now() + next * 1000;
+    }
+    saveBrewDraft();
+    _syncBrewHudDom();
+    _renderTimerModalContent();
   }
 
   function setTimerOption(key, val) {
@@ -1623,27 +1995,70 @@
       st.timer.steps = steps;
       st.timer.stepIdx = 0;
       st.timer.remainingSec = steps[0].seconds;
+      st.timer.stepEndsAt = null;
       st.timer.finished = false;
     }
+    saveBrewDraft();
     _renderTimerModalContent();
+    if (MaestriAPI.state.activeTab === "chadex") render();
+  }
+
+  function reopenActiveBrewModal() {
+    if (!st.timer.blend) return;
+    MaestriAPI.openModal({
+      title: `Preparo: ${st.timer.blend.name}`,
+      size: "md",
+      html: `<div id="chadexTimerBody"></div>`,
+      onMount() { _renderTimerModalContent(); },
+    });
   }
 
   async function openTimerModal(blendId, opts = {}) {
-    _stopTimerInterval();
+    // Se já está preparando o MESMO chá, apenas reabre o painel sem zerar!
+    if (st.timer.blend && st.timer.blend.id === blendId && !opts.forceReset) {
+      reopenActiveBrewModal();
+      return;
+    }
+    // Se há outro chá em preparo ativo, pede confirmação antes de substituir
+    if (st.timer.blend && st.timer.blend.id !== blendId) {
+      if (!confirm(`Você já tem "${st.timer.blend.name}" em preparo. Deseja substituir pelo novo chá?`)) {
+        return;
+      }
+      clearBrewDraft();
+    }
+
     let b = null;
     try {
       b = await MaestriAPI.fetchJson(`/api/maestri/chadex/blends/${encodeURIComponent(blendId)}`);
-    } catch (_) { return; }
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+      return;
+    }
     const vol = Number(opts.volumeMl || b.water_ml || 250);
     const style = opts.prepStyle || b.prep_method || "infusao";
     const infNum = Number(opts.infusionNumber || 1);
-    st.timer = {
-      intervalId: null, blend: b, steps: [], stepIdx: 0, remainingSec: 0,
-      running: false, finished: false, volumeMl: vol, prepStyle: style, infusionNumber: infNum, coldBrewHours: 8,
-    };
     const steps = _buildPrepSteps(b, { volumeMl: vol, prepStyle: style, infusionNumber: infNum });
-    st.timer.steps = steps;
-    st.timer.remainingSec = steps[0].seconds;
+
+    st.timer = {
+      tickerId: null,
+      blend: b,
+      steps,
+      stepIdx: 0,
+      remainingSec: steps[0].seconds,
+      stepEndsAt: null,
+      startedAt: Date.now(),
+      accumulatedSec: 0,
+      running: false,
+      finished: false,
+      volumeMl: vol,
+      prepStyle: style,
+      infusionNumber: infNum,
+      coldBrewHours: 8,
+      ingredientsChecked: {},
+      draftRestored: false,
+    };
+    saveBrewDraft();
+    if (MaestriAPI.state.activeTab === "chadex" && st.overview) render();
 
     MaestriAPI.openModal({
       title: `Preparo: ${b.name}`,
@@ -1654,39 +2069,50 @@
   }
 
   function toggleTimerRun() {
-    if (st.timer.finished) return;
-    if (st.timer.running) { _stopTimerInterval(); _renderTimerModalContent(); return; }
-    st.timer.running = true;
-    st.timer.intervalId = setInterval(() => {
-      st.timer.remainingSec -= 1;
-      if (st.timer.remainingSec <= 0) {
-        _playSoftBeep();
-        if (st.timer.stepIdx + 1 < st.timer.steps.length) {
-          st.timer.stepIdx += 1;
-          st.timer.remainingSec = st.timer.steps[st.timer.stepIdx].seconds;
-          MaestriAPI.showToast(st.timer.steps[st.timer.stepIdx].title, "ok");
-        } else {
-          _stopTimerInterval();
-          st.timer.remainingSec = 0;
-          st.timer.finished = true;
-          MaestriAPI.showToast("Infusão pronta. Coe e avalie para registrar.", "ok");
-        }
-      }
-      _renderTimerModalContent();
-    }, 1000);
+    if (!st.timer.blend || st.timer.finished) return;
+    if (st.timer.running) {
+      _stopTimerInterval();
+    } else {
+      const rem = Math.max(1, getBrewRemainingSec());
+      st.timer.running = true;
+      st.timer.stepEndsAt = Date.now() + rem * 1000;
+      ensureBrewTicker();
+    }
+    saveBrewDraft();
     _renderTimerModalContent();
+    if (MaestriAPI.state.activeTab === "chadex" && st.overview) render();
   }
 
   function advanceTimerStep() {
+    if (!st.timer.blend) return;
+    const curStep = st.timer.steps[st.timer.stepIdx];
+    if (curStep) {
+      curStep.completed = true;
+      curStep.completedAt = new Date().toISOString();
+      curStep.actualSec = Math.max(5, Number(curStep.seconds || 0) - getBrewRemainingSec());
+    }
     _stopTimerInterval();
     if (st.timer.stepIdx + 1 < st.timer.steps.length) {
       st.timer.stepIdx += 1;
       st.timer.remainingSec = st.timer.steps[st.timer.stepIdx].seconds;
+      st.timer.stepEndsAt = null;
     } else {
       st.timer.remainingSec = 0;
+      st.timer.stepEndsAt = null;
       st.timer.finished = true;
     }
+    saveBrewDraft();
     _renderTimerModalContent();
+    if (MaestriAPI.state.activeTab === "chadex" && st.overview) render();
+  }
+
+  function discardBrewSession() {
+    if (!st.timer.blend) return;
+    if (!confirm(`Descartar o preparo atual de "${st.timer.blend.name}"?`)) return;
+    clearBrewDraft();
+    MaestriAPI.closeModal();
+    if (MaestriAPI.state.activeTab === "chadex" && st.overview) render();
+    MaestriAPI.showToast("Preparo descartado.", "info");
   }
 
   function finishTimerAndRate(blendId, usedDecoction) {
@@ -1695,10 +2121,13 @@
       volumeMl: st.timer.volumeMl || 250,
       infusionNumber: st.timer.infusionNumber || 1,
       prepStyle: st.timer.prepStyle || "infusao",
+      actualSteepSec: getBrewElapsedSec(),
+      actualTempC: st.timer.blend?.temp_c || 95,
       mode: (st.timer.prepStyle === "flash_brew" || st.timer.prepStyle === "cold_brew") ? "Gelado" : "Quente",
     };
-    _stopTimerInterval();
+    clearBrewDraft();
     MaestriAPI.closeModal();
+    if (MaestriAPI.state.activeTab === "chadex" && st.overview) render();
     openRateModal(blendId, opts);
   }
 
@@ -1710,7 +2139,7 @@
       prepStyle: st.timer.prepStyle || "infusao",
       servedMode: (st.timer.prepStyle === "flash_brew" || st.timer.prepStyle === "cold_brew") ? "Gelado" : "Quente",
     };
-    _stopTimerInterval();
+    clearBrewDraft();
     MaestriAPI.closeModal();
     await drinkBlend(blendId, opts);
   }
@@ -1721,10 +2150,12 @@
         method: "POST",
         body: { blend_id: blendId, volume_ml: st.timer.volumeMl || 500, duration_hours: st.timer.coldBrewHours || 8 },
       });
-      _stopTimerInterval();
+      const volDone = st.timer.volumeMl || 500;
+      const hrsDone = st.timer.coldBrewHours || 8;
+      clearBrewDraft();
       MaestriAPI.closeModal();
       st.subtab = "today";
-      MaestriAPI.showToast(`Cold Brew (${st.timer.volumeMl}ml • ${st.timer.coldBrewHours}h) iniciado!`, "ok");
+      MaestriAPI.showToast(`Cold Brew (${volDone}ml • ${hrsDone}h) iniciado!`, "ok");
       await load();
     } catch (err) {
       MaestriAPI.showToast(`Cold Brew: ${err.message}`, "err");
@@ -2227,6 +2658,8 @@
                 notes: body.querySelector("#rtNotes").value.trim(),
                 quick_tags: quickTags,
                 used_decoction: body.querySelector("#rtDecoction").checked,
+                actual_steep_sec: opts.actualSteepSec ? Number(opts.actualSteepSec) : null,
+                actual_temp_c: opts.actualTempC ? Number(opts.actualTempC) : null,
                 is_favorite: body.querySelector("#rtFav").checked,
                 log_cup: body.querySelector("#rtLogCup").checked,
               },
@@ -2501,6 +2934,16 @@
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "chadex") render();
   });
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-maestri-tab], .maestri-tab-btn[data-tab], .maestri-bnav-btn[data-tab]")) {
+      setTimeout(syncGlobalBrewPill, 45);
+    }
+  });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => { loadBrewDraftIfAny(); });
+  } else {
+    setTimeout(() => { loadBrewDraftIfAny(); }, 90);
+  }
 
   window.MaestriChadex = {
     load,
@@ -2525,6 +2968,10 @@
     openCompareModal,
     openRestockModal,
     setTimerOption,
+    toggleBrewIngredient,
+    adjustBrewTimer,
+    reopenActiveBrewModal,
+    discardBrewSession,
     startColdBrewFromTimer,
     finishColdBrew,
     setRouletteGoal,

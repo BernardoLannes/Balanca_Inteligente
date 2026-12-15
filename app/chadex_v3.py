@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
+import unicodedata
 from typing import Any
 
 from app.chadex_seeds import AROMATIC_FAMILIES, MOOD_FILTERS
@@ -614,7 +616,254 @@ def list_version_chains(all_cards: list[dict[str, Any]]) -> list[dict[str, Any]]
     return chains
 
 
-# ---------- 7. Proactive Local Contextual Sommelier ("Sommelier Agora") ----------
+# ---------- 7. Smart Album Candidate Selector & Proactive Contextual Sommelier ----------
+
+
+def _norm_ascii(text: str) -> str:
+    raw = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(ch for ch in raw if not unicodedata.combining(ch))
+
+
+_INGREDIENT_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "BASE_VERDE": ("verde", "cha verde", "green"),
+    "BASE_PRETO": ("preto", "cha preto", "black", "chai"),
+    "BASE_MATE": ("mate", "tostado"),
+    "BASE_CAPIM": ("capim", "cidreira", "lemongrass"),
+    "BASE_HORTELA": ("hortela", "menta", "mint"),
+    "FLOR_CAMOMILA": ("camomila", "sono", "dormir", "calma"),
+    "FLOR_HIBISCO": ("hibisco", "vermelho", "vermelhas"),
+    "FLOR_LAVANDA": ("lavanda", "alfazema"),
+    "FRUT_MORANGO": ("morango", "vermelhas"),
+    "FRUT_LARANJA": ("laranja", "citrico", "citrica"),
+    "FRUT_LIMAO": ("limao", "citrico", "citrica"),
+    "FRUT_COCO": ("coco", "cremoso", "sobremesa"),
+    "ESP_CANELA": ("canela", "quentao", "doce", "sobremesa"),
+    "ESP_CRAVO": ("cravo", "quentao", "chai"),
+    "ESP_ANIS": ("anis", "estrelado", "alcacuz"),
+    "ESP_CARDAMOMO": ("cardamomo", "chai", "indiano"),
+    "ESP_GENGIBRE": ("gengibre", "picante", "termogenico", "quentao"),
+    "ESP_ERVADOCE": ("erva doce", "erva-doce", "digestivo", "funcho"),
+    "ESP_CACAU": ("cacau", "chocolate", "nibs", "sobremesa"),
+}
+
+
+def select_smart_album_candidates(
+    maestri_db: MaestriDB,
+    *,
+    query_text: str = "",
+    weather: str = "ameno",
+    room_temp_c: float | None = None,
+    only_locked: bool = False,
+    respect_caffeine_cutoff: bool = True,
+    respect_tannin_guard: bool = True,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """
+    Motor inteligente que vasculha TODOS os 1.119+ blends do álbum (1.040 com base,
+    79 sem base, 10 Boss e alquimias/custom) cruzando:
+    - pedido livre do usuário (ingredientes, famílias, humor, método, sem base)
+    - horário / corte de cafeína / Guardião de Ferro (taninos)
+    - clima / temperatura / treino hoje / dieta concluída
+    - histórico de paladar (top ingredientes vs ingredientes evitados)
+    - anti-repetição (penaliza chás bebidos nos últimos 3 dias)
+    - estoque alto & variedade estratificada por arquitetura
+    """
+    from app.chadex import _all_hydrated_cards, get_palate_analytics, list_tasting_logs
+
+    cards, _, guard = _all_hydrated_cards(maestri_db)
+    now = _now_dt()
+    today_str = now.strftime("%Y-%m-%d")
+    hour_bucket = now.hour // 3  # rotaciona suavemente a cada 3h
+    q_norm = _norm_ascii(query_text)
+
+    w_norm = (weather or "ameno").strip().lower()
+    if room_temp_c is not None and w_norm == "ameno":
+        if room_temp_c >= 27.0:
+            w_norm = "calor"
+        elif room_temp_c <= 19.0:
+            w_norm = "frio"
+
+    # Verifica treino de hoje e degustações recentes (anti-repetição)
+    with maestri_db.connect() as conn:
+        wk_row = conn.execute(
+            "SELECT modality, title, duration_min FROM workout_sessions WHERE session_date = ? ORDER BY id DESC LIMIT 1",
+            (today_str,),
+        ).fetchone()
+    trained_today = dict(wk_row) if wk_row else None
+
+    recent_logs = list_tasting_logs(maestri_db, limit=25)
+    cutoff_recent = (now - timedelta(days=3)).isoformat()
+    recent_blend_ids = {
+        str(lg.get("blend_id") or "")
+        for lg in recent_logs
+        if str(lg.get("brewed_at") or "") >= cutoff_recent
+    }
+
+    # Paladar histórico do usuário
+    try:
+        analytics = get_palate_analytics(maestri_db)
+    except Exception:
+        analytics = {}
+    top_ing_ids = {
+        x["id"] for x in (analytics.get("top_ingredients") or [])[:5]
+        if (x.get("avg_rating") or 0) >= 7.5
+    }
+    avoid_ing_ids = {
+        x["id"] for x in (analytics.get("critical_ingredients") or [])[:4]
+        if x.get("avg_rating") is not None and float(x["avg_rating"]) < 6.5
+    }
+
+    # Detecta intenções na query
+    explicit_caffeine = any(k in q_norm for k in ("cafeina", "pre-treino", "pre treino", "foco", "energia", "mate", "cha preto", "cha verde", "acordar"))
+    explicit_base_free = any(k in q_norm for k in ("sem base", "tisana", "frutas e especiarias", "decoccao", "sobremesa", "fome noturna"))
+    explicit_cold = any(k in q_norm for k in ("gelado", "frio", "calor", "refrescante", "flash", "cold brew", "gelo"))
+    explicit_warm = any(k in q_norm for k in ("quente", "aquecer", "chuva", "inverno", "quentao", "aconcheg"))
+    explicit_sweet = any(k in q_norm for k in ("doce", "sobremesa", "fome", "cutting", "chocolate", "cacau", "coco"))
+    explicit_relax = any(k in q_norm for k in ("relax", "sono", "dormir", "calma", "ansied", "noite"))
+    explicit_digest = any(k in q_norm for k in ("digest", "estomago", "pos-almoco", "pos almoco", "pos-jantar", "refeicao"))
+    explicit_locked = only_locked or any(k in q_norm for k in ("novo", "inedito", "desbloquear", "descobrir", "nunca tomei", "diferente"))
+
+    matched_ing_ids: set[str] = set()
+    for jid, kws in _INGREDIENT_KEYWORDS.items():
+        if any(kw in q_norm for kw in kws):
+            matched_ing_ids.add(jid)
+
+    # Filtro base de elegibilidade
+    pool = [c for c in cards if c["in_stock"]] or list(cards)
+    if explicit_locked:
+        locked_pool = [c for c in pool if not c["unlocked"]]
+        if locked_pool:
+            pool = locked_pool
+    if respect_caffeine_cutoff and guard["caffeine_cutoff_active"] and not explicit_caffeine:
+        zero_pool = [c for c in pool if not c["has_caffeine"]]
+        if zero_pool:
+            pool = zero_pool
+    if respect_tannin_guard and guard["tannin_guard_active"] and not any(k in q_norm for k in ("cha verde", "cha preto")):
+        no_tan = [c for c in pool if not c["tannin_warning"]]
+        if no_tan:
+            pool = no_tan
+
+    # Preferências contextuais por clima/momento
+    context_pref_jars: set[str] = set()
+    if explicit_cold or w_norm == "calor":
+        context_pref_jars |= {"FLOR_HIBISCO", "BASE_HORTELA", "FRUT_LIMAO", "FRUT_MORANGO", "BASE_CAPIM"}
+    elif explicit_warm or w_norm in ("frio", "chuva"):
+        context_pref_jars |= {"FRUT_LARANJA", "ESP_GENGIBRE", "ESP_CANELA", "ESP_CRAVO", "ESP_CARDAMOMO"}
+    if explicit_sweet or guard["all_meals_done_today"]:
+        context_pref_jars |= {"FRUT_COCO", "ESP_CANELA", "ESP_CACAU", "ESP_ERVADOCE", "FRUT_MORANGO"}
+    if explicit_relax or (guard["caffeine_cutoff_active"] and not explicit_caffeine):
+        context_pref_jars |= {"FLOR_CAMOMILA", "FLOR_LAVANDA", "BASE_CAPIM", "ESP_ERVADOCE"}
+    if explicit_digest or guard["tannin_guard_active"]:
+        context_pref_jars |= {"ESP_ERVADOCE", "ESP_GENGIBRE", "BASE_HORTELA", "FRUT_LIMAO"}
+    if explicit_caffeine or (trained_today and not guard["caffeine_cutoff_active"]):
+        context_pref_jars |= {"BASE_MATE", "BASE_VERDE", "BASE_PRETO", "ESP_GENGIBRE", "FRUT_LIMAO"}
+
+    def _variety_jitter(blend_id: str) -> float:
+        h = hashlib.md5(f"{today_str}:{hour_bucket}:{blend_id}".encode("utf-8")).hexdigest()
+        return (int(h[:6], 16) % 1000) / 1000.0 * 3.2
+
+    scored_rows: list[tuple[float, dict[str, Any]]] = []
+    for c in pool:
+        score = float(c.get("sommelier_affinity") or 3) * 1.4
+        ing_set = set(c.get("ingredient_ids") or [])
+        c_name_norm = _norm_ascii(c.get("name") or "")
+        c_id_norm = _norm_ascii(c.get("id") or "")
+
+        # Match direto da query do usuário
+        if q_norm:
+            if c_id_norm and c_id_norm in q_norm:
+                score += 40.0
+            if matched_ing_ids:
+                hits = len(ing_set & matched_ing_ids)
+                score += hits * 11.5
+            for tok in q_norm.split():
+                if len(tok) >= 4 and tok in c_name_norm:
+                    score += 5.5
+            if explicit_base_free and not c["has_base"]:
+                score += 6.5
+            if explicit_cold and c["prep_method"] in ("cold_brew", "infusao"):
+                score += 2.5
+            if explicit_warm and c["prep_method"] in ("decoccao_leve", "infusao_dupla"):
+                score += 3.5
+
+        # Afinidade contextual (clima, hora, dieta, treino)
+        score += len(ing_set & context_pref_jars) * 2.2
+
+        # Paladar histórico aprendido
+        score += len(ing_set & top_ing_ids) * 2.4
+        score -= len(ing_set & avoid_ing_ids) * 4.5
+
+        # Estoque alto (evita desperdício) + frescor/anti-repetição
+        score += float(c.get("high_stock_score") or 0.0) * 2.0
+        if c["id"] in recent_blend_ids:
+            score -= 6.5
+        if not c["unlocked"]:
+            score += 1.8
+        elif (c.get("rating") or 0) >= 8.5:
+            score += 1.6
+        elif c.get("rating") is not None and float(c["rating"]) < 6.0:
+            score -= 5.0
+
+        # Pequeno bônus suave para Boss/Alquimia (sem dominar o catálogo inteiro!)
+        if c.get("is_boss"):
+            score += 0.9
+
+        # Rotação diária determinística para explorar TODO o álbum de 1.119+ blends
+        score += _variety_jitter(c["id"])
+        scored_rows.append((score, c))
+
+    scored_rows.sort(key=lambda pair: (-pair[0], pair[1]["cost_per_cup"], pair[1]["id"]))
+
+    # Seleção estratificada garantindo cobertura real de TODAS as arquiteturas do álbum
+    selected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    def _take(predicate, count: int) -> None:
+        taken = 0
+        for _, card in scored_rows:
+            if card["id"] in seen_ids:
+                continue
+            if predicate(card):
+                selected.append(card)
+                seen_ids.add(card["id"])
+                taken += 1
+                if taken >= count or len(selected) >= limit:
+                    break
+
+    # 1) Se houve pedido específico, garante os melhores matches diretos primeiro
+    if q_norm:
+        _take(lambda c: True, min(10, limit))
+    # 2) Estruturados com base (1.040 blends: CHA-0001..CHA-1040) — garante variedade real de bases!
+    used_bases: set[str] = set()
+    for _, card in scored_rows:
+        if len(selected) >= limit or len(used_bases) >= 5:
+            break
+        if card["id"] in seen_ids or card.get("architecture") != "estruturado_com_base":
+            continue
+        bid_base = card.get("base_id") or ""
+        if bid_base and bid_base not in used_bases:
+            selected.append(card)
+            seen_ids.add(card["id"])
+            used_bases.add(bid_base)
+    _take(lambda c: c.get("architecture") == "estruturado_com_base", max(6, limit // 3))
+    # 3) Tisanas estruturadas sem base (79 blends: CHA-SB001..CHA-SB079)
+    _take(lambda c: c.get("architecture") == "tisana_sem_base", max(5, limit // 4))
+    # 4) Boss Blends & Alquimias IA/Custom
+    _take(lambda c: c.get("architecture") in ("boss_blend", "alquimia_ia", "custom_usuario"), 5)
+    # 5) Favoritos já comprovados (se houver)
+    _take(lambda c: (c.get("rating") or 0) >= 8.5, 3)
+    # 6) Completa até `limit` com o topo geral restante
+    _take(lambda c: True, limit)
+
+    return {
+        "candidates": selected[:limit],
+        "weather": w_norm,
+        "room_temp_c": room_temp_c,
+        "trained_today": trained_today,
+        "guard": guard,
+        "total_eligible": len(pool),
+        "total_album": len(cards),
+    }
 
 
 def get_sommelier_now(
@@ -623,126 +872,80 @@ def get_sommelier_now(
     room_temp_c: float | None = None,
 ) -> dict[str, Any]:
     """
-    Motor 100% local (zero tokens!) para o card "Sommelier Agora" no topo do CháDex:
-    Cruza horário + corte cafeína + Guardião de Ferro (última refeição) + treino de hoje + clima.
+    Motor 100% local (zero tokens!) para o card 'Sugestão para agora' no topo do CháDex:
+    Usa select_smart_album_candidates para explorar os 1.119+ blends do álbum com
+    rotação inteligente (sem ficar travado sempre nos mesmos 2 Boss Blends).
     """
-    from app.chadex import _all_hydrated_cards
+    smart = select_smart_album_candidates(
+        maestri_db,
+        weather=weather,
+        room_temp_c=room_temp_c,
+        limit=40,
+    )
+    pool = smart["candidates"]
+    guard = smart["guard"]
+    w_norm = smart["weather"]
+    trained_today = smart["trained_today"]
 
-    cards, _, guard = _all_hydrated_cards(maestri_db)
-    now = _now_dt()
-    today_str = now.strftime("%Y-%m-%d")
-    w_norm = (weather or "ameno").strip().lower()
-    if room_temp_c is not None:
-        if room_temp_c >= 27.0 and w_norm == "ameno":
-            w_norm = "calor"
-        elif room_temp_c <= 19.0 and w_norm == "ameno":
-            w_norm = "frio"
-
-    # Verifica se houve treino hoje
-    with maestri_db.connect() as conn:
-        wk_row = conn.execute(
-            "SELECT modality, title, duration_min FROM workout_sessions WHERE session_date = ? ORDER BY id DESC LIMIT 1",
-            (today_str,),
-        ).fetchone()
-    trained_today = dict(wk_row) if wk_row else None
-
-    pool = [c for c in cards if c["in_stock"]]
-    if not pool:
-        pool = list(cards)
-    if guard["caffeine_cutoff_active"]:
-        zero_pool = [c for c in pool if not c["has_caffeine"]]
-        if zero_pool:
-            pool = zero_pool
-    if guard["tannin_guard_active"]:
-        no_tan = [c for c in pool if not c["tannin_warning"]]
-        if no_tan:
-            pool = no_tan
-
-    # Constrói sinais contextuais legíveis
     signals: list[str] = []
     if guard["caffeine_cutoff_active"]:
-        signals.append(f"🌙 Pós-corte ({guard['current_hour']}h ≥ {guard['caffeine_cutoff_hour']}h): Zero Cafeína")
+        signals.append(f"Pós-corte ({guard['current_hour']}h ≥ {guard['caffeine_cutoff_hour']}h): Zero Cafeína")
     else:
-        signals.append(f"☀️ {guard['current_hour']}h: Cafeína liberada")
+        signals.append(f"{guard['current_hour']}h: Cafeína liberada")
     if guard["tannin_guard_active"]:
-        signals.append(f"🛡️ {guard['minutes_since_main_meal']}m pós-refeição: Sem Taninos")
+        signals.append(f"{guard['minutes_since_main_meal']}m pós-refeição: Sem Taninos")
     if trained_today:
-        signals.append(f"🏋️ Treinou hoje ({trained_today['title'] or trained_today['modality']})")
+        signals.append(f"Treino hoje: {trained_today['title'] or trained_today['modality']}")
     if guard["all_meals_done_today"]:
-        signals.append("🍽️ Dieta do dia concluída (foco anti-fome)")
-    weather_lbls = {"calor": "☀️ Calor", "ameno": "🌤️ Ameno", "frio": "❄️ Frio", "chuva": "🌧️ Chuva"}
-    signals.append(weather_lbls.get(w_norm, "🌤️ Ameno") + (f" ({room_temp_c:.1f}°C)" if room_temp_c is not None else ""))
-
-    def _pick_best(subpool: list[dict[str, Any]], pref_jars: set[str], prefer_base_free: bool = False) -> dict[str, Any] | None:
-        if not subpool:
-            return None
-        scored = sorted(
-            subpool,
-            key=lambda c: (
-                -(3 if c["is_boss"] else 0)
-                - (2 if (prefer_base_free and not c["has_base"]) else 0)
-                - len(set(c["ingredient_ids"]) & pref_jars) * 2
-                - c["sommelier_affinity"]
-                - (1 if not c["unlocked"] else 0),
-                c["cost_per_cup"],
-                c["id"],
-            ),
-        )
-        return scored[0]
+        signals.append("Dieta do dia concluída (foco anti-fome)")
+    weather_lbls = {"calor": "Clima quente", "ameno": "Clima ameno", "frio": "Clima frio", "chuva": "Dia de chuva"}
+    signals.append(weather_lbls.get(w_norm, "Clima ameno") + (f" ({room_temp_c:.1f}°C)" if room_temp_c is not None else ""))
 
     picks: list[dict[str, Any]] = []
     used_ids: set[str] = set()
 
-    def _add_pick(slot_label: str, style_hint: str, pref: set[str], base_free: bool = False) -> None:
-        cand_pool = [c for c in pool if c["id"] not in used_ids and (not base_free or not c["has_base"])]
-        if not cand_pool:
-            cand_pool = [c for c in pool if c["id"] not in used_ids]
-        chosen = _pick_best(cand_pool, pref, prefer_base_free=base_free)
+    def _pick_slot(slot_label: str, style_hint: str, predicate) -> None:
+        chosen = next((c for c in pool if c["id"] not in used_ids and predicate(c)), None)
+        if not chosen:
+            chosen = next((c for c in pool if c["id"] not in used_ids), None)
         if chosen:
             used_ids.add(chosen["id"])
             picks.append(
                 {
                     "slot_label": slot_label,
-                    "suggested_style": style_hint,
+                    "suggested_style": style_hint if style_hint else chosen.get("prep_method", "infusao"),
                     "blend": chosen,
                 }
             )
 
     if w_norm == "calor":
-        _add_pick("🧊 Flash Brew Refrescante", "flash_brew", {"FLOR_HIBISCO", "BASE_HORTELA", "FRUT_LIMAO", "FRUT_MORANGO"}, base_free=False)
-        _add_pick("🧪 Tisana Cítrica Sem Base", "flash_brew", {"FRUT_LIMAO", "FRUT_LARANJA", "ESP_GENGIBRE", "ESP_ERVADOCE"}, base_free=True)
+        _pick_slot("Flash Brew do Álbum", "flash_brew", lambda c: c.get("has_base"))
+        _pick_slot("Tisana Cítrica Sem Base", "flash_brew", lambda c: not c.get("has_base"))
     elif w_norm in ("frio", "chuva"):
-        _add_pick("🔥 Decocção Aquecedora Sem Base", "decoccao_leve", {"FRUT_LARANJA", "ESP_GENGIBRE", "ESP_CANELA", "ESP_CRAVO", "ESP_CARDAMOMO"}, base_free=True)
-        _add_pick("🍫 Sobremesa Quente Anti-Fome", "decoccao_leve", {"FRUT_COCO", "ESP_CANELA", "ESP_CACAU", "FLOR_CAMOMILA"}, base_free=False)
+        _pick_slot("Decocção Sem Base", "decoccao_leve", lambda c: not c.get("has_base"))
+        _pick_slot("Blend Aquecedor", "infusao", lambda c: c.get("has_base"))
     elif guard["all_meals_done_today"] or guard["caffeine_cutoff_active"]:
-        _add_pick("🌙 Sobremesa Anti-Fome Sem Base", "decoccao_leve", {"FRUT_COCO", "ESP_CANELA", "ESP_ERVADOCE", "FRUT_MORANGO"}, base_free=True)
-        _add_pick("🧘 Relaxante Noturno", "infusao", {"FLOR_CAMOMILA", "FLOR_LAVANDA", "BASE_CAPIM", "ESP_ERVADOCE"}, base_free=False)
+        _pick_slot("Anti-Fome Sem Base", "decoccao_leve", lambda c: not c.get("has_base"))
+        _pick_slot("Relaxante do Álbum", "infusao", lambda c: c.get("architecture") == "estruturado_com_base")
     else:
-        _add_pick("⚡ Energia & Foco Agora", "infusao", {"BASE_MATE", "BASE_PRETO", "BASE_VERDE", "ESP_GENGIBRE"}, base_free=False)
-        _add_pick("🧪 Tisana Sem Base do Momento", "decoccao_leve", {"FRUT_LARANJA", "ESP_CARDAMOMO", "ESP_CANELA", "FRUT_COCO"}, base_free=True)
+        _pick_slot("Foco & Ritmo Agora", "infusao", lambda c: c.get("architecture") == "estruturado_com_base")
+        _pick_slot("Tisana Sem Base", "decoccao_leve", lambda c: not c.get("has_base"))
 
-    # 3º slot: Pós-refeição/Digestivo ou Descoberta em Estoque Alto
-    if guard["tannin_guard_active"]:
-        _add_pick("🛡️ Digestivo Zero Taninos", "infusao", {"ESP_ERVADOCE", "ESP_GENGIBRE", "FRUT_LIMAO", "BASE_HORTELA"}, base_free=True)
-    else:
-        high_pool = sorted([c for c in pool if c["id"] not in used_ids and not c["unlocked"]], key=lambda c: (-c["high_stock_score"], -c["sommelier_affinity"]))
-        if high_pool:
-            picks.append(
-                {
-                    "slot_label": "📦 Descoberta (Estoque Alto)",
-                    "suggested_style": high_pool[0]["prep_method"],
-                    "blend": high_pool[0],
-                }
-            )
+    # 3º slot: Descoberta bloqueada priorizando estoque alto em qualquer ponto do álbum
+    _pick_slot(
+        "Descoberta do Álbum (Estoque Alto)",
+        "",
+        lambda c: (not c.get("unlocked")) and c.get("architecture") in ("estruturado_com_base", "tisana_sem_base"),
+    )
 
     headline = (
         "Clima quente: priorize Flash Brew sobre gelo ou Cold Brew refrescante."
         if w_norm == "calor"
-        else ("Clima frio/chuva: hora perfeita para decocção quente de especiarias sem base."
+        else ("Clima frio/chuva: decocção quente de especiarias sem base ou blend aromático."
               if w_norm in ("frio", "chuva")
-              else ("Noite & Pós-Corte: tisanas zero cafeína com foco em saciedade e sono."
+              else ("Noite & Pós-Corte: tisanas zero cafeína escolhidas entre os 1.119+ blends do álbum."
                     if guard["caffeine_cutoff_active"]
-                    else "Janela ideal para explorar blends aromáticos ou tisanas sem base."))
+                    else "Sugestões rotativas selecionadas entre todo o seu álbum de 1.119+ blends."))
     )
 
     return {
