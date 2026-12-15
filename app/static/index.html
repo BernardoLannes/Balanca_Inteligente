@@ -1,508 +1,284 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="light-sage">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0a0c0f" />
+  <meta name="theme-color" content="#f7f7f5" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Quíron" />
   <title>Quíron</title>
   <link rel="icon" type="image/png" href="/static/favicon.png" />
   <link rel="apple-touch-icon" href="/static/icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
+  <script>
+    (function () {
+      var bgMap = {
+        "light-sage": "#f7f7f5",
+        "light-sand": "#f6f3ee",
+        "dark-graphite": "#111214",
+        "dark-amber": "#121110"
+      };
+      try {
+        var t = localStorage.getItem("quiron_theme");
+        if (t && bgMap[t]) {
+          document.documentElement.setAttribute("data-theme", t);
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", bgMap[t]);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215b" />
-  <style>
-    :root {
-      --bg: #0a0c0f;
-      --surface: #12151a;
-      --surface-2: #191d24;
-      --border: rgba(242, 239, 233, 0.09);
-      --text: #f2efe9;
-      --muted: #98958e;
-      --accent: #d4a359;
-      --accent-hover: #e3b772;
-      --pink: #d489a3;
-      --green: #4ea378;
-      --amber: #d99a42;
-      --red: #d46854;
-      --info: #6c9bc2;
-      --radius: 12px;
-      --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-
-    * { box-sizing: border-box; }
-    html, body { overflow-x: clip; }
-    body {
-      margin: 0;
-      font-family: var(--font-body);
-      background:
-        radial-gradient(75% 42% at 50% -6%, rgba(212, 163, 89, 0.075) 0%, transparent 68%),
-        var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    h1, h2, h3, h4, .kpi-value, .live-weight {
-      font-family: var(--font-display);
-    }
-
-    .container {
-      max-width: 1220px;
-      margin: 0 auto;
-      padding: 20px 18px 64px;
-    }
-
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      margin-bottom: 18px;
-      padding-bottom: 14px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-icon {
-      width: 42px; height: 42px; border-radius: 11px; overflow: hidden;
-      background: #171a20;
-      border: 1px solid rgba(212, 163, 89, 0.38);
-      display: grid; place-items: center;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-      flex-shrink: 0;
-    }
-    .brand-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .brand h1 { margin: 0; font-size: 1.24rem; font-weight: 700; letter-spacing: -0.025em; }
-    .brand p { margin: 2px 0 0; font-size: 0.78rem; color: var(--muted); }
-
-    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-
-    .pill {
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 6px 11px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    }
-
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-    .dot.ok { background: var(--green); box-shadow: 0 0 6px rgba(78, 163, 120, 0.7); }
-    .dot.warn { background: var(--amber); }
-    .dot.err { background: var(--red); }
-
-    button, .btn {
-      appearance: none; border: 1px solid var(--border); background: var(--surface-2);
-      color: var(--text); padding: 7px 12px; border-radius: 9px;
-      font-family: var(--font-body); font-size: 0.82rem; font-weight: 600; cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; text-decoration: none;
-      display: inline-flex; align-items: center; gap: 6px;
-    }
-    button:hover, .btn:hover { background: #222730; border-color: rgba(242, 239, 233, 0.22); }
-    button.primary, .btn.primary {
-      background: var(--accent); border-color: var(--accent); color: #0a0c0f; font-weight: 700;
-    }
-    button.primary:hover, .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-    button.pet-btn { background: rgba(212, 137, 163, 0.12); border-color: rgba(212, 137, 163, 0.35); color: #f1c6d6; }
-    button.pet-btn:hover { background: rgba(212, 137, 163, 0.2); }
-    button.danger { color: #efb1a4; border-color: rgba(212, 104, 84, 0.34); background: rgba(212, 104, 84, 0.08); }
-    button.danger:hover { background: rgba(212, 104, 84, 0.18); }
-    button.small { padding: 5px 9px; font-size: 0.76rem; border-radius: 7px; }
-
-    .live-banner {
-      display: none; align-items: center; justify-content: space-between;
-      flex-wrap: wrap; gap: 12px; padding: 14px 18px; border-radius: var(--radius);
-      margin-bottom: 16px;
-      background: linear-gradient(90deg, rgba(212, 163, 89, 0.14), rgba(78, 163, 120, 0.1));
-      border: 1px solid rgba(212, 163, 89, 0.4);
-      animation: fadeIn 0.2s ease;
-    }
-    .live-banner.show { display: flex; }
-    .live-weight { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.03em; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
-
-    .alert-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
-    .pet-alert {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 12px 16px; border-radius: var(--radius); font-size: 0.85rem; line-height: 1.4;
-      background: rgba(212, 104, 84, 0.13); border: 1px solid rgba(212, 104, 84, 0.38); color: #f6c4b9;
-    }
-    .pet-alert.warn {
-      background: rgba(217, 154, 66, 0.13); border-color: rgba(217, 154, 66, 0.38); color: #f3d29d;
-    }
-
-    .compare-stats {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px; margin-bottom: 14px;
-    }
-    @media (max-width: 600px) { .compare-stats { grid-template-columns: 1fr; } }
-    .mini-stat {
-      padding: 10px 12px; border-radius: 10px; background: var(--surface-2);
-      border: 1px solid var(--border);
-    }
-    .mini-stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .mini-stat .v { font-size: 1.16rem; font-weight: 700; margin-top: 3px; font-family: var(--font-display); }
-
-    .filters-row {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; margin-bottom: 16px;
-    }
-
-    .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-
-    .chip {
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 6px 12px; border-radius: 999px;
-      background: var(--surface); border: 1px solid var(--border);
-      color: var(--muted); font-size: 0.8rem; font-weight: 500; cursor: pointer;
-    }
-    .chip.active {
-      background: rgba(212, 163, 89, 0.14);
-      border-color: var(--accent);
-      color: var(--text);
-    }
-    .chip.pet.active {
-      background: rgba(212, 137, 163, 0.15);
-      border-color: var(--pink);
-      color: #f8e5ec;
-    }
-    .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-
-    .grid-4 {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px; margin-bottom: 16px;
-    }
-    @media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 540px) { .grid-4 { grid-template-columns: 1fr; } }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 18px;
-    }
-
-    .kpi-label {
-      font-size: 0.72rem; color: var(--muted); font-weight: 600;
-      text-transform: uppercase; letter-spacing: 0.05em;
-    }
-    .kpi-value {
-      font-size: 1.78rem; font-weight: 700; margin: 6px 0 4px;
-      letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
-    }
-    .kpi-sub { font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
-
-    .badge {
-      display: inline-block; padding: 2px 8px; border-radius: 999px;
-      font-size: 0.71rem; font-weight: 600;
-      background: rgba(242, 239, 233, 0.08); color: var(--text);
-    }
-    .badge.green { background: rgba(78, 163, 120, 0.16); color: #9ad8b6; }
-    .badge.amber { background: rgba(217, 154, 66, 0.16); color: #f0c987; }
-    .badge.red { background: rgba(212, 104, 84, 0.18); color: #f1b0a2; }
-    .badge.blue { background: rgba(108, 155, 194, 0.18); color: #b1d1ea; }
-    .badge.pink { background: rgba(212, 137, 163, 0.18); color: #f0c0d1; }
-
-    .section-head {
-      display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 10px; margin-bottom: 14px;
-    }
-    .section-head h2 { margin: 0; font-size: 1.0rem; letter-spacing: -0.015em; }
-
-    .chart-controls {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    }
-
-    .toggle-label {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 0.78rem; color: var(--muted); cursor: pointer;
-      background: var(--surface-2); padding: 5px 10px; border-radius: 8px;
-      border: 1px solid var(--border);
-    }
-    .toggle-label input { accent-color: var(--accent); cursor: pointer; }
-
-    .chart-wrap { position: relative; height: 320px; width: 100%; }
-
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td {
-      text-align: left; padding: 10px 9px;
-      border-bottom: 1px solid var(--border); white-space: nowrap;
-    }
-    th {
-      color: var(--muted); font-weight: 600; font-size: 0.71rem;
-      text-transform: uppercase; letter-spacing: 0.05em;
-    }
-    tr:hover td { background: rgba(242, 239, 233, 0.02); }
-
-    select, input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="date"], input[type="search"] {
-      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
-      padding: 7px 10px; border-radius: 8px; font-size: 0.84rem; font-family: var(--font-body); width: 100%;
-    }
-    select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
-    select.inline-select { width: auto; padding: 5px 9px; font-size: 0.79rem; }
-
-    .mono {
-      font-family: var(--font-mono);
-      font-size: 0.75rem; color: #c7c3ba;
-    }
-
-    .stack { display: flex; flex-direction: column; gap: 16px; }
-
-    .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(5, 7, 10, 0.82);
-      display: none; align-items: center; justify-content: center;
-      padding: 16px; z-index: 50; backdrop-filter: blur(4px);
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      width: 100%; max-width: 650px; max-height: 90vh; overflow-y: auto;
-      background: var(--surface); border: 1px solid rgba(242, 239, 233, 0.14);
-      border-radius: 14px; padding: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
-    }
-    .modal-head {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 14px;
-    }
-    .modal-head h3 { margin: 0; font-size: 1.06rem; }
-
-    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } }
-    .field label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
-    .field.full { grid-column: 1 / -1; }
-
-    .info-box {
-      padding: 10px 12px; border-radius: 9px; font-size: 0.8rem; line-height: 1.45;
-      background: rgba(212, 163, 89, 0.08); border: 1px solid rgba(212, 163, 89, 0.3);
-      color: #e9d5b2;
-    }
-
-    .profile-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 12px; border: 1px solid var(--border);
-      border-radius: 10px; background: var(--surface-2); margin-bottom: 8px;
-    }
-
-    .console-box {
-      background: #07090b; border: 1px solid var(--border); border-radius: 9px;
-      padding: 12px; max-height: 280px; overflow-y: auto;
-      font-family: var(--font-mono);
-      font-size: 0.76rem; line-height: 1.5;
-    }
-
-    .empty-state { text-align: center; padding: 34px 16px; color: var(--muted); }
-
-    .toast {
-      position: fixed; right: 18px; bottom: 18px; background: #161a20;
-      border: 1px solid var(--accent); color: var(--text);
-      padding: 10px 14px; border-radius: 10px; font-size: 0.83rem;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6); display: none; z-index: 100;
-    }
-    .toast.show { display: block; }
-  </style>
+  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215d" />
 </head>
 <body>
   <div class="container">
-    <header>
+    <header class="q-header">
       <div class="brand">
-        <div class="brand-icon"><img src="/static/icon.png" alt="Quíron" /></div>
-        <div>
-          <h1>Quíron</h1>
-          <p>Balança, Biometria, Dieta, Treinos e Bar de Chás</p>
+        <div class="brand-mark" style="overflow:hidden;padding:0">
+          <img src="/static/icon.png" alt="Quíron" style="width:100%;height:100%;object-fit:cover;display:block" />
         </div>
+        <h1>Quíron</h1>
       </div>
 
       <div class="header-actions">
-        <span class="pill" id="bleStatusPill">
+        <span class="pill" id="bleStatusPill" title="Status da conexão com a balança">
           <span class="dot" id="bleDot"></span>
-          <span id="bleStatusText">BLE</span>
+          <span id="bleStatusText">Balança</span>
         </span>
-        <button id="installPwaBtn" class="primary small" style="display:none" onclick="installPwa()">Instalar App</button>
-        <button class="small" onclick="openProfilesModal()">Perfis</button>
-        <button class="small" onclick="openBackupsModal()">Backups</button>
-        <button class="small" onclick="openSettingsModal()">Config</button>
-        <button class="small" onclick="toggleConsole()">Log BLE</button>
-        <a class="btn small" id="exportCsvBtn" href="/api/measurements/export.csv">CSV</a>
-        <button class="small" id="logoutBtn" style="display:none" onclick="doLogout()" title="Encerrar sessão">Sair</button>
+        <button id="installPwaBtn" class="primary small" style="display:none" onclick="installPwa()">Instalar</button>
+        <div class="q-menu-wrap">
+          <button type="button" class="small" id="headerMenuBtn" aria-haspopup="true" aria-expanded="false" onclick="toggleHeaderMenu(event)" title="Ajustes e temas">
+            <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+            Ajustes
+          </button>
+          <div class="q-popover" id="headerMenuPopover" role="menu">
+            <div class="q-popover-label">Aparência</div>
+            <div class="q-theme-grid">
+              <button type="button" class="q-theme-opt" data-theme-opt="light-sage" onclick="selectTheme('light-sage')">
+                <span class="q-theme-swatch" style="background:linear-gradient(135deg,#f7f7f5 50%,#1e825e 50%)"></span>
+                Sálvia
+              </button>
+              <button type="button" class="q-theme-opt" data-theme-opt="light-sand" onclick="selectTheme('light-sand')">
+                <span class="q-theme-swatch" style="background:linear-gradient(135deg,#f6f3ee 50%,#ad5e26 50%)"></span>
+                Areia
+              </button>
+              <button type="button" class="q-theme-opt" data-theme-opt="dark-graphite" onclick="selectTheme('dark-graphite')">
+                <span class="q-theme-swatch" style="background:linear-gradient(135deg,#111214 50%,#3eb489 50%)"></span>
+                Grafite
+              </button>
+              <button type="button" class="q-theme-opt" data-theme-opt="dark-amber" onclick="selectTheme('dark-amber')">
+                <span class="q-theme-swatch" style="background:linear-gradient(135deg,#121110 50%,#c9954e 50%)"></span>
+                Âmbar
+              </button>
+            </div>
+            <div class="q-popover-sep"></div>
+            <button type="button" class="q-menu-item" onclick="closeHeaderMenu(); openProfilesModal()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              Perfis
+            </button>
+            <button type="button" class="q-menu-item" onclick="closeHeaderMenu(); openSettingsModal()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              Configurações da balança
+            </button>
+            <button type="button" class="q-menu-item" onclick="closeHeaderMenu(); openBackupsModal()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Backups
+            </button>
+            <a class="q-menu-item" id="exportCsvBtn" href="/api/measurements/export.csv" onclick="closeHeaderMenu()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              Exportar planilha (CSV)
+            </a>
+            <button type="button" class="q-menu-item" onclick="closeHeaderMenu(); toggleConsole()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              Diagnóstico da balança
+            </button>
+            <div class="q-popover-sep" id="logoutSep" style="display:none"></div>
+            <button type="button" class="q-menu-item danger" id="logoutBtn" style="display:none" onclick="closeHeaderMenu(); doLogout()">
+              <svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              Sair
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
-    <nav class="maestri-top-nav" aria-label="Navegação Quíron">
+    <nav class="maestri-top-nav" aria-label="Navegação principal">
       <button type="button" class="maestri-tab-btn active" data-tab="scale">
-        <svg class="q-ico" viewBox="0 0 24 24"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/><path d="M12 11l1.5-1.5"/></svg>
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/><path d="M12 11l1.5-1.5"/></svg>
         Balança
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="biometrics">
-        <svg class="q-ico" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
-        Biometria
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        Corpo
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="nutrition">
-        <svg class="q-ico" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
-        Nutrição
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+        Alimentação
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="workouts">
-        <svg class="q-ico" viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>
         Treinos
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="chadex">
-        <svg class="q-ico" viewBox="0 0 24 24"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/><path d="M6 2v3M10 2v3M14 2v3"/></svg>
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/><path d="M6 2v3M10 2v3M14 2v3"/></svg>
         CháDex
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="copilot">
-        <svg class="q-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-        Quíron AI <span class="tab-dot offline" data-ai-status-dot></span>
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        Quíron <span class="tab-dot offline" data-ai-status-dot></span>
       </button>
     </nav>
 
     <section id="view-scale" class="maestri-view active">
-    <div class="alert-stack" id="petAlertsBox" style="display:none"></div>
+      <div class="alert-stack" id="petAlertsBox" style="display:none"></div>
 
-    <div class="live-banner" id="liveBanner">
-      <div>
-        <div class="kpi-label" id="liveLabel">Leitura ao vivo da balança</div>
-        <div class="live-weight" id="liveWeight">-- kg</div>
-      </div>
-      <div style="text-align:right">
-        <div id="liveBadge"></div>
-        <div class="mono" id="liveRaw" style="margin-top:4px"></div>
-      </div>
-    </div>
-
-    <div class="filters-row">
-      <div class="chip-group" id="profileBar"></div>
-      <div class="chip-group" id="periodBar">
-        <button class="chip active" data-period="all" onclick="selectPeriod('all')">🕐 Todos</button>
-        <button class="chip" data-period="morning" onclick="selectPeriod('morning')">☀️ Manhã</button>
-        <button class="chip" data-period="afternoon" onclick="selectPeriod('afternoon')">🌤️ Tarde</button>
-        <button class="chip" data-period="evening" onclick="selectPeriod('evening')">🌙 Noite</button>
-      </div>
-    </div>
-
-    <div class="grid-4">
-      <div class="card">
-        <div class="kpi-label">Último Peso</div>
-        <div class="kpi-value" id="kpiWeight">--</div>
-        <div class="kpi-sub" id="kpiWeightSub">Aguardando primeira pesagem</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Peso Normalizado (Tendência)</div>
-        <div class="kpi-value" id="kpiTrend">--</div>
-        <div class="kpi-sub" id="kpiTrendSub">EWMA remove oscilações diárias</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">IMC / ECC (Pet) &amp; Meta</div>
-        <div class="kpi-value" id="kpiBmi">--</div>
-        <div class="kpi-sub" id="kpiBmiSub">Cadastre altura (pessoa) ou peso ideal (pet)</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Pesagens &amp; Horários</div>
-        <div class="kpi-value" id="kpiCount">0</div>
-        <div class="kpi-sub" id="kpiRange">Mín / Máx: --</div>
-      </div>
-    </div>
-
-    <div class="stack">
-      <div class="card" id="consoleCard" style="display:none">
-        <div class="section-head">
-          <h2>📡 Pacotes BLE Brutos (Yoda1 • Protocolo 0xC0)</h2>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="small" onclick="simulateWeighIn()">🧪 Simular pesagem</button>
-            <button class="small" onclick="toggleConsole()">Fechar</button>
-          </div>
+      <div class="live-banner" id="liveBanner">
+        <div>
+          <div class="kpi-label" id="liveLabel">Leitura ao vivo da balança</div>
+          <div class="live-weight" id="liveWeight">-- kg</div>
         </div>
-        <div class="console-box" id="bleConsole">Aguardando pacotes BLE...</div>
+        <div style="text-align:right">
+          <div id="liveBadge"></div>
+          <div class="mono" id="liveRaw" style="margin-top:4px"></div>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="section-head">
-          <h2>📈 Evolução &amp; Normalização do Peso</h2>
-          <div class="chart-controls">
-            <label class="toggle-label" title="Mostra a linha suave EWMA que filtra oscilações diárias">
-              <input type="checkbox" id="chkTrend" checked onchange="renderChart()" />
-              Tendência (EWMA)
-            </label>
-            <label class="toggle-label" title="Mostra faixa verde de IMC/ECC ideal e linha horizontal da meta (quando filtrado em 1 perfil)">
-              <input type="checkbox" id="chkBands" checked onchange="renderChart()" />
-              Faixa ideal &amp; Meta
-            </label>
-            <label class="toggle-label" title="Ajusta pesagens de Tarde/Noite para a base Manhã usando seu offset médio">
-              <input type="checkbox" id="chkNormPeriod" onchange="renderChart()" />
-              Normalizar horário (base Manhã)
-            </label>
-            <div style="display:flex;gap:5px">
-              <button class="small" data-days="7" onclick="setDays(7)">7d</button>
-              <button class="small" data-days="30" onclick="setDays(30)">30d</button>
-              <button class="small" data-days="90" onclick="setDays(90)">90d</button>
-              <button class="small" data-days="0" onclick="setDays(0)">Tudo</button>
+      <div class="filters-row">
+        <div class="chip-group" id="profileBar"></div>
+        <div class="chip-group" id="periodBar">
+          <button type="button" class="chip active" data-period="all" onclick="selectPeriod('all')">Todos</button>
+          <button type="button" class="chip" data-period="morning" onclick="selectPeriod('morning')">Manhã</button>
+          <button type="button" class="chip" data-period="afternoon" onclick="selectPeriod('afternoon')">Tarde</button>
+          <button type="button" class="chip" data-period="evening" onclick="selectPeriod('evening')">Noite</button>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="q-focal-strip">
+          <div style="min-width:190px">
+            <div class="q-metric-label">Último peso</div>
+            <div class="q-focal-metric" id="kpiWeight">--</div>
+            <div class="kpi-sub" id="kpiWeightSub" style="margin-top:4px">Aguardando primeira pesagem</div>
+          </div>
+          <div class="q-metric-row">
+            <div class="q-metric-item">
+              <div class="q-metric-label">Tendência</div>
+              <div class="q-metric-val" id="kpiTrend">--</div>
+              <div class="kpi-sub" id="kpiTrendSub">Média suavizada dos dias recentes</div>
+            </div>
+            <div class="q-metric-item">
+              <div class="q-metric-label">IMC e meta</div>
+              <div class="q-metric-val" id="kpiBmi">--</div>
+              <div class="kpi-sub" id="kpiBmiSub">Cadastre altura ou peso ideal no perfil</div>
+            </div>
+            <div class="q-metric-item">
+              <div class="q-metric-label">Pesagens</div>
+              <div class="q-metric-val" id="kpiCount">0</div>
+              <div class="kpi-sub" id="kpiRange">Mín / Máx: --</div>
             </div>
           </div>
         </div>
-        <div class="chart-wrap">
-          <canvas id="weightChart"></canvas>
-        </div>
-      </div>
 
-      <div class="card" id="compareCard">
-        <div class="section-head">
-          <h2>☀️ Comparativo Manhã vs 🌙 Noite</h2>
-          <span class="badge" id="compareDeltaBadge">Aguardando manhã e noite</span>
-        </div>
-        <div class="compare-stats">
-          <div class="mini-stat">
-            <div class="k">☀️ Média Manhã (05h–12h)</div>
-            <div class="v" id="cmpMorning">--</div>
+        <div class="card" id="consoleCard" style="display:none">
+          <div class="section-head">
+            <h2>Diagnóstico da balança</h2>
+            <div class="m-row">
+              <button type="button" class="small" onclick="simulateWeighIn()">Simular pesagem</button>
+              <button type="button" class="small ghost" onclick="toggleConsole()">Fechar</button>
+            </div>
           </div>
-          <div class="mini-stat">
-            <div class="k">🌙 Média Noite (18h–05h)</div>
-            <div class="v" id="cmpEvening">--</div>
-          </div>
-          <div class="mini-stat">
-            <div class="k">⚖️ Diferença Intradiária</div>
-            <div class="v" id="cmpDiff">--</div>
-          </div>
+          <div class="console-box" id="bleConsole">Aguardando sinal da balança...</div>
         </div>
-        <div class="chart-wrap" style="height:220px">
-          <canvas id="compareChart"></canvas>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="section-head">
-          <h2>📋 Histórico de Pesagens</h2>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button class="small" onclick="openManualModal()">+ Pesagem manual</button>
-            <a class="btn small" id="exportJsonBtn" href="/api/measurements/export.json" target="_blank">JSON</a>
+        <div class="card">
+          <div class="section-head">
+            <h2>Evolução do peso</h2>
+            <div class="chart-controls">
+              <label class="toggle-label" title="Linha suavizada que reduz pequenas oscilações de um dia para o outro">
+                <input type="checkbox" id="chkTrend" checked onchange="renderChart()" />
+                Tendência
+              </label>
+              <label class="toggle-label" title="Mostra a faixa ideal e sua linha de meta quando um perfil está selecionado">
+                <input type="checkbox" id="chkBands" checked onchange="renderChart()" />
+                Faixa ideal e meta
+              </label>
+              <label class="toggle-label" title="Ajusta pesagens da tarde e noite para ficarem comparáveis às da manhã">
+                <input type="checkbox" id="chkNormPeriod" onchange="renderChart()" />
+                Ajustar horário
+              </label>
+              <div class="m-row" style="gap:4px">
+                <button type="button" class="small" data-days="7" onclick="setDays(7)">7d</button>
+                <button type="button" class="small" data-days="30" onclick="setDays(30)">30d</button>
+                <button type="button" class="small" data-days="90" onclick="setDays(90)">90d</button>
+                <button type="button" class="small" data-days="0" onclick="setDays(0)">Tudo</button>
+              </div>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="weightChart"></canvas>
           </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Data / Hora</th>
-                <th>Período</th>
-                <th>Perfil</th>
-                <th>Peso</th>
-                <th>Normalizado</th>
-                <th>Auto-ID</th>
-                <th>IMC / ECC</th>
-                <th>Nota</th>
-                <th>Ações</th>
-              </tr>
-            </thead>
-            <tbody id="historyBody"></tbody>
-          </table>
-          <div class="empty-state" id="emptyState" style="display:none">
-            Nenhuma pesagem encontrada neste filtro. Suba na balança que ela aparece aqui automaticamente!
+
+        <div class="card" id="compareCard">
+          <div class="section-head">
+            <h2>Manhã e noite</h2>
+            <span class="badge" id="compareDeltaBadge">Aguardando manhã e noite</span>
+          </div>
+          <div class="compare-stats">
+            <div class="mini-stat">
+              <div class="k">Média manhã (05h–12h)</div>
+              <div class="v" id="cmpMorning">--</div>
+            </div>
+            <div class="mini-stat">
+              <div class="k">Média noite (18h–05h)</div>
+              <div class="v" id="cmpEvening">--</div>
+            </div>
+            <div class="mini-stat">
+              <div class="k">Diferença no dia</div>
+              <div class="v" id="cmpDiff">--</div>
+            </div>
+          </div>
+          <div class="chart-wrap" style="height:220px">
+            <canvas id="compareChart"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2>Histórico</h2>
+            <div class="m-row">
+              <button type="button" class="small primary" onclick="openManualModal()">+ Registrar peso</button>
+              <a class="btn small ghost" id="exportJsonBtn" href="/api/measurements/export.json" target="_blank">JSON</a>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Horário</th>
+                  <th>Perfil</th>
+                  <th>Peso</th>
+                  <th>Tendência</th>
+                  <th>Reconhecimento</th>
+                  <th>IMC / Pet</th>
+                  <th>Observação</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody"></tbody>
+            </table>
+            <div class="empty-state" id="emptyState" style="display:none">
+              Nenhuma pesagem neste filtro. Suba na balança ou registre um peso manualmente.
+            </div>
           </div>
         </div>
       </div>
-    </div>
     </section>
 
     <section id="view-biometrics" class="maestri-view" style="display:none"></section>
@@ -512,29 +288,29 @@
     <section id="view-copilot" class="maestri-view" style="display:none"></section>
   </div>
 
-  <nav class="maestri-bottom-nav" aria-label="Navegação Mobile Quíron">
+  <nav class="maestri-bottom-nav" aria-label="Navegação mobile">
     <button type="button" class="maestri-bnav-btn active" data-tab="scale">
-      <svg class="q-ico" viewBox="0 0 24 24"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/></svg>
       <span>Balança</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="biometrics">
-      <svg class="q-ico" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
-      <span>Biometria</span>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+      <span>Corpo</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="nutrition">
-      <svg class="q-ico" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/></svg>
       <span>Dieta</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="workouts">
-      <svg class="q-ico" viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>
       <span>Treinos</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="chadex">
-      <svg class="q-ico" viewBox="0 0 24 24"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/></svg>
       <span>CháDex</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="copilot">
-      <svg class="q-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       <span>Quíron</span>
     </button>
   </nav>
@@ -543,61 +319,61 @@
   <div class="modal-backdrop" id="profilesModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>👥 Perfis (Pessoas &amp; Pets)</h3>
-        <button class="small" onclick="closeModal('profilesModal')">✕</button>
+        <h3>Perfis</h3>
+        <button type="button" class="small ghost" onclick="closeModal('profilesModal')" aria-label="Fechar">Fechar</button>
       </div>
-      <div id="profilesList" style="margin-bottom:14px"></div>
+      <div id="profilesList" style="margin-bottom:16px"></div>
 
-      <h4 id="profileFormTitle" style="margin:12px 0 10px;font-size:0.95rem">Novo Perfil</h4>
+      <h4 id="profileFormTitle" style="margin:12px 0 10px;font-size:0.92rem">Novo perfil</h4>
       <form id="profileForm" onsubmit="saveProfile(event)">
         <input type="hidden" id="pfId" />
         <div class="form-grid">
           <div class="field">
             <label>Nome *</label>
-            <input type="text" id="pfName" required placeholder="Ex.: Alex ou Luna" />
+            <input type="text" id="pfName" required placeholder="Ex.: Bernardo ou Nix" />
           </div>
           <div class="field">
             <label>Tipo de perfil</label>
             <select id="pfType" onchange="toggleProfileTypeFields()">
-              <option value="human">👤 Pessoa (auto-ID probabilístico)</option>
-              <option value="pet">🐱 Pet (modo tara: diferença &gt; 2 kg)</option>
+              <option value="human">Pessoa (identificação automática)</option>
+              <option value="pet">Pet (pesagem no colo)</option>
             </select>
           </div>
           <div class="field full" id="petHelpBox" style="display:none">
             <div class="info-box" id="petHelpText">
-              <strong>Como funciona o modo Pet (Tara no CasaOS):</strong> pese-se normalmente primeiro (o CasaOS toca o 1º som e salva seu peso). Se você subir de novo segurando o pet dentro da janela configurada com diferença ≥ 2 kg, o servidor reconhece automaticamente o pet, calcula a diferença e toca o 2º som!
+              Pese-se primeiro normalmente. Depois suba de novo segurando o pet dentro do tempo configurado: o sistema calcula a diferença automaticamente e salva o peso do pet.
             </div>
           </div>
           <div class="field">
-            <label>Peso aproximado atual (kg) — ponto inicial do modelo</label>
-            <input type="number" step="0.1" id="pfExpected" placeholder="Ex.: 79.0 (ou 4.5 para gata)" />
+            <label>Peso aproximado atual (kg)</label>
+            <input type="number" step="0.1" id="pfExpected" placeholder="Ex.: 78.0 ou 4.5" />
           </div>
           <div class="field">
             <label>Cor no gráfico</label>
-            <input type="color" id="pfColor" value="#38bdf8" style="height:36px;padding:3px;width:100%;background:#0f172a;border:1px solid var(--border);border-radius:8px" />
+            <input type="color" id="pfColor" value="#1e825e" style="height:36px;padding:3px" />
           </div>
           <div class="field">
-            <label title="Apenas um leve bônus probabilístico (+15%) — não impede o auto-ID de acompanhar sua variação de peso">Faixa de referência mín. (suave, kg)</label>
+            <label title="Referência aproximada para ajudar na identificação inicial">Faixa mínima esperada (kg)</label>
             <input type="number" step="0.1" id="pfMinW" value="65" required />
           </div>
           <div class="field">
-            <label title="Apenas um leve bônus probabilístico (+15%) — não impede o auto-ID de acompanhar sua variação de peso">Faixa de referência máx. (suave, kg)</label>
+            <label title="Referência aproximada para ajudar na identificação inicial">Faixa máxima esperada (kg)</label>
             <input type="number" step="0.1" id="pfMaxW" value="95" required />
           </div>
           <div class="field human-only">
-            <label>Altura (cm) — para IMC</label>
+            <label>Altura (cm)</label>
             <input type="number" step="0.5" id="pfHeight" placeholder="Ex.: 178" />
           </div>
           <div class="field">
             <label id="pfTargetLabel">Meta de peso (kg)</label>
-            <input type="number" step="0.1" id="pfTarget" placeholder="Ex.: 74.0" />
+            <input type="number" step="0.1" id="pfTarget" placeholder="Ex.: 73.0" />
           </div>
           <div class="field human-only">
             <label>Ano de nascimento (opcional)</label>
-            <input type="number" id="pfBirth" placeholder="Ex.: 1995" />
+            <input type="number" id="pfBirth" placeholder="Ex.: 2002" />
           </div>
           <div class="field human-only">
-            <label>Sexo (opcional — estimativa IMC)</label>
+            <label>Sexo (opcional)</label>
             <select id="pfSex">
               <option value="">Não informar</option>
               <option value="M">Masculino</option>
@@ -605,92 +381,92 @@
             </select>
           </div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <div class="m-row" style="justify-content:flex-end;margin-top:16px">
           <button type="button" onclick="resetProfileForm()">Limpar</button>
-          <button type="submit" class="primary">Salvar Perfil</button>
+          <button type="submit" class="primary">Salvar perfil</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Modal Config / Home Assistant -->
+  <!-- Modal Configurações -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>⚙️ Configurações, Tara Pet &amp; Home Assistant</h3>
-        <button class="small" onclick="closeModal('settingsModal')">✕</button>
+        <h3>Configurações da balança</h3>
+        <button type="button" class="small ghost" onclick="closeModal('settingsModal')" aria-label="Fechar">Fechar</button>
       </div>
       <form id="settingsForm" onsubmit="saveSettings(event)">
         <div class="form-grid">
           <div class="field full">
-            <label>MAC Address da Balança (vazio = qualquer Yoda1)</label>
+            <label>Endereço da balança (deixe vazio para qualquer balança compatível)</label>
             <input type="text" id="stMac" placeholder="AA:BB:CC:DD:EE:FF" />
           </div>
           <div class="field">
-            <label>Deduplicação (segundos)</label>
+            <label>Intervalo para evitar duplicadas (segundos)</label>
             <input type="number" id="stDedup" min="3" max="120" />
           </div>
           <div class="field">
-            <label>Peso mínimo para gravar (kg)</label>
+            <label>Peso mínimo para registrar (kg)</label>
             <input type="number" step="0.5" id="stMinW" min="0.5" max="50" />
           </div>
           <div class="field">
-            <label>🐱 Tara Pet — diferença mínima (kg)</label>
+            <label>Pesagem de pet — diferença mínima (kg)</label>
             <input type="number" step="0.1" id="stPetMin" min="0.5" max="20" />
           </div>
           <div class="field">
-            <label>🐱 Tara Pet — diferença máxima (kg)</label>
+            <label>Pesagem de pet — diferença máxima (kg)</label>
             <input type="number" step="0.5" id="stPetMax" min="2" max="40" />
           </div>
           <div class="field">
-            <label>🐱 Tara Pet — janela após pesagem humana (s)</label>
+            <label>Tempo para subir com o pet (segundos)</label>
             <input type="number" id="stPetWin" min="5" max="600" />
           </div>
           <div class="field">
-            <label>📈 Suavização EWMA (τ em dias)</label>
+            <label>Suavização da tendência (dias)</label>
             <input type="number" step="0.5" id="stTau" min="1" max="30" />
           </div>
           <div class="field">
-            <label>🧹 Apagar "Sem perfil" após (horas)</label>
+            <label>Limpar pesagens sem perfil após (horas)</label>
             <input type="number" step="0.1" id="stUnassignedTtl" min="0.1" max="72" />
           </div>
           <div class="field">
-            <label>🔊 Som no CasaOS ao coletar peso</label>
+            <label>Aviso sonoro ao registrar peso</label>
             <select id="stSoundEnabled">
               <option value="true">Ativado</option>
               <option value="false">Desativado</option>
             </select>
           </div>
           <div class="field">
-            <label>🔊 Volume do aviso sonoro (%)</label>
+            <label>Volume do aviso sonoro (%)</label>
             <input type="number" id="stSoundVol" min="10" max="100" />
           </div>
           <div class="field full">
-            <label>Home Assistant — Webhook URL (opcional)</label>
+            <label>Home Assistant — Endereço de webhook (opcional)</label>
             <input type="url" id="stWebhook" placeholder="http://127.0.0.1:8123/api/webhook/balanca_peso" />
           </div>
           <div class="field">
-            <label>Home Assistant — URL base (opcional)</label>
+            <label>Home Assistant — URL (opcional)</label>
             <input type="url" id="stHaBase" placeholder="http://127.0.0.1:8123" />
           </div>
           <div class="field">
-            <label>Prefixo da entidade no HA</label>
+            <label>Prefixo do sensor</label>
             <input type="text" id="stHaPrefix" placeholder="sensor.balanca" />
           </div>
           <div class="field full">
-            <label>Home Assistant — Token de Longa Duração <span id="haTokenHint" style="color:var(--green)"></span></label>
+            <label>Home Assistant — Token de acesso <span id="haTokenHint" style="color:var(--green)"></span></label>
             <input type="password" id="stHaToken" placeholder="Deixe vazio para manter o atual" />
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px">
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" onclick="testSound('human')">🔊 Testar som</button>
-            <button type="button" onclick="testSound('pet')">🐱 Som Pet</button>
-            <button type="button" onclick="testHomeAssistant()">🔌 Testar HA</button>
+        <div class="m-row-between" style="margin-top:16px">
+          <div class="m-row">
+            <button type="button" class="small" onclick="testSound('human')">Testar som</button>
+            <button type="button" class="small" onclick="testSound('pet')">Som pet</button>
+            <button type="button" class="small" onclick="testHomeAssistant()">Testar Home Assistant</button>
           </div>
-          <div style="display:flex;gap:8px">
+          <div class="m-row">
             <button type="button" onclick="closeModal('settingsModal')">Cancelar</button>
-            <button type="submit" class="primary">Salvar Configurações</button>
+            <button type="submit" class="primary">Salvar</button>
           </div>
         </div>
       </form>
@@ -701,16 +477,14 @@
   <div class="modal-backdrop" id="backupsModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>💾 Backups do Banco de Dados</h3>
-        <button class="small" onclick="closeModal('backupsModal')">✕</button>
+        <h3>Backups</h3>
+        <button type="button" class="small ghost" onclick="closeModal('backupsModal')" aria-label="Fechar">Fechar</button>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-        <div style="font-size:.82rem;color:var(--muted)">
-          Backup automático diário ativo (mantém os últimos 7 snapshots em <code>/data/backups</code>).
-        </div>
-        <button class="primary small" onclick="createBackupNow()">+ Criar backup agora</button>
+      <div class="m-row-between" style="margin-bottom:14px">
+        <div class="m-xs">Backup diário automático ativo (mantém os últimos 7 arquivos).</div>
+        <button type="button" class="primary small" onclick="createBackupNow()">Criar backup agora</button>
       </div>
-      <div id="backupsList">Carregando backups...</div>
+      <div id="backupsList" class="m-muted">Carregando...</div>
     </div>
   </div>
 
@@ -718,8 +492,8 @@
   <div class="modal-backdrop" id="manualModal">
     <div class="modal" style="max-width:420px">
       <div class="modal-head">
-        <h3>➕ Registrar Pesagem Manual</h3>
-        <button class="small" onclick="closeModal('manualModal')">✕</button>
+        <h3>Registrar peso manualmente</h3>
+        <button type="button" class="small ghost" onclick="closeModal('manualModal')" aria-label="Fechar">Fechar</button>
       </div>
       <form onsubmit="saveManual(event)">
         <div class="form-grid">
@@ -728,17 +502,17 @@
             <input type="number" step="0.01" id="mnWeight" required placeholder="78.50" />
           </div>
           <div class="field full">
-            <label>Perfil (automático usa probabilidade / modo tara)</label>
+            <label>Perfil</label>
             <select id="mnProfile"></select>
           </div>
           <div class="field full">
-            <label>Nota (opcional)</label>
+            <label>Observação (opcional)</label>
             <input type="text" id="mnNote" placeholder="Ex.: Em jejum" />
           </div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <div class="m-row" style="justify-content:flex-end;margin-top:16px">
           <button type="button" onclick="closeModal('manualModal')">Cancelar</button>
-          <button type="submit" class="primary">Registrar</button>
+          <button type="submit" class="primary">Salvar</button>
         </div>
       </form>
     </div>
@@ -754,9 +528,9 @@
       petAlerts: [],
       settings: {},
       unassignedCount: 0,
-      filterMode: "all", // "all" (só com perfil) | "unassigned" | number
+      filterMode: "all",
       initialProfileApplied: false,
-      period: "all",     // "all" | "morning" | "afternoon" | "evening"
+      period: "all",
       days: 30,
       chart: null,
       compareChart: null,
@@ -764,9 +538,71 @@
       deferredInstallPrompt: null,
     };
 
-    const PERIOD_ICONS = { morning: "☀️ Manhã", afternoon: "🌤️ Tarde", evening: "🌙 Noite" };
+    const PERIOD_LABELS = { morning: "Manhã", afternoon: "Tarde", evening: "Noite" };
+
+    function toggleHeaderMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const pop = document.getElementById("headerMenuPopover");
+      const btn = document.getElementById("headerMenuBtn");
+      const willOpen = !pop.classList.contains("open");
+      pop.classList.toggle("open", willOpen);
+      if (btn) btn.setAttribute("aria-expanded", String(willOpen));
+      if (willOpen) syncThemeOptActive();
+    }
+
+    function closeHeaderMenu() {
+      const pop = document.getElementById("headerMenuPopover");
+      const btn = document.getElementById("headerMenuBtn");
+      if (pop) pop.classList.remove("open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    }
+
+    function syncThemeOptActive() {
+      const cur = document.documentElement.getAttribute("data-theme") || "light-sage";
+      document.querySelectorAll("[data-theme-opt]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-theme-opt") === cur);
+      });
+    }
+
+    function selectTheme(themeId) {
+      if (window.MaestriAPI && window.MaestriAPI.setTheme) {
+        window.MaestriAPI.setTheme(themeId);
+      } else {
+        document.documentElement.setAttribute("data-theme", themeId);
+        try { localStorage.setItem("quiron_theme", themeId); } catch (_) {}
+      }
+      syncThemeOptActive();
+    }
+
+    document.addEventListener("click", (ev) => {
+      const wrap = document.querySelector(".q-menu-wrap");
+      if (wrap && !wrap.contains(ev.target)) closeHeaderMenu();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") closeHeaderMenu();
+    });
+
+    function getChartColors() {
+      if (window.MaestriAPI && window.MaestriAPI.chartTheme) {
+        return window.MaestriAPI.chartTheme();
+      }
+      const isDark = (document.documentElement.getAttribute("data-theme") || "").startsWith("dark-");
+      return {
+        isDark,
+        text: isDark ? "rgba(255,255,255,0.9)" : "rgba(17,20,18,0.9)",
+        muted: isDark ? "rgba(255,255,255,0.62)" : "rgba(17,20,18,0.62)",
+        grid: isDark ? "rgba(255,255,255,0.08)" : "rgba(17,20,18,0.08)",
+        accent: isDark ? "#3eb489" : "#1e825e",
+        warning: isDark ? "#d99b3d" : "#b37319",
+        green: isDark ? "#3eb489" : "#1e825e",
+      };
+    }
 
     function showToast(msg) {
+      if (window.MaestriAPI && window.MaestriAPI.showToast) {
+        window.MaestriAPI.showToast(msg);
+        return;
+      }
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.add("show");
@@ -800,7 +636,7 @@
       }
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(text || `Erro HTTP ${res.status}`);
+        throw new Error(text || `Não foi possível concluir a ação (${res.status})`);
       }
       return res.json();
     }
@@ -852,7 +688,6 @@
       } else if (typeof state.filterMode === "number") {
         qs.set("profile_id", String(state.filterMode));
       } else {
-        // Em "Todos", exibe apenas pesagens atribuídas a algum perfil
         qs.set("assigned_only", "true");
       }
       if (state.period !== "all") qs.set("period", state.period);
@@ -870,8 +705,10 @@
       else if (state.filterMode === "all") exp.set("assigned_only", "true");
       if (state.period !== "all") exp.set("period", state.period);
       const expStr = exp.toString() ? `?${exp.toString()}` : "";
-      document.getElementById("exportCsvBtn").href = `/api/measurements/export.csv${expStr}`;
-      document.getElementById("exportJsonBtn").href = `/api/measurements/export.json${expStr}`;
+      const csvEl = document.getElementById("exportCsvBtn");
+      const jsonEl = document.getElementById("exportJsonBtn");
+      if (csvEl) csvEl.href = `/api/measurements/export.csv${expStr}`;
+      if (jsonEl) jsonEl.href = `/api/measurements/export.json${expStr}`;
 
       renderPetAlerts();
       renderProfileBar();
@@ -893,26 +730,32 @@
       box.style.display = "flex";
       box.innerHTML = state.petAlerts.map((a) => `
         <div class="pet-alert ${a.severity === "warn" ? "warn" : ""}">
-          <div>🐱 <strong>${escapeHtml(a.message)}</strong></div>
-          <button class="small" onclick="selectFilter(${a.profile_id})">Ver ${escapeHtml(a.profile_name)}</button>
+          <div><strong>${escapeHtml(a.message)}</strong></div>
+          <button type="button" class="small" onclick="selectFilter(${a.profile_id})">Ver ${escapeHtml(a.profile_name)}</button>
         </div>
       `).join("");
     }
 
     function renderStatus(st) {
       if (st.auth_enabled) {
-        document.getElementById("logoutBtn").style.display = "inline-flex";
+        const lBtn = document.getElementById("logoutBtn");
+        const lSep = document.getElementById("logoutSep");
+        if (lBtn) lBtn.style.display = "flex";
+        if (lSep) lSep.style.display = "block";
       }
       const dot = document.getElementById("bleDot");
       const txt = document.getElementById("bleStatusText");
+      const pill = document.getElementById("bleStatusPill");
       dot.className = "dot " + (st.ble_running ? "ok" : st.ble_error ? "err" : "warn");
-      const rssi = st.last_packet ? ` • ${st.last_packet.rssi} dBm` : "";
+      const rssi = st.last_packet ? ` (${st.last_packet.rssi} dBm)` : "";
       if (st.ble_running) {
-        txt.textContent = `BLE Ativo (${st.scale_mac || "Qualquer"})${rssi}`;
+        txt.textContent = "Balança pronta";
+        if (pill) pill.title = `Conectada${st.scale_mac ? " · " + st.scale_mac : ""}${rssi}`;
       } else if (st.ble_error) {
-        txt.textContent = `Erro BLE: ${st.ble_error}`;
+        txt.textContent = "Sem conexão";
+        if (pill) pill.title = `Erro na conexão: ${st.ble_error}`;
       } else {
-        txt.textContent = st.ble_enabled ? "Iniciando BLE..." : "BLE desabilitado";
+        txt.textContent = st.ble_enabled ? "Conectando..." : "Desativada";
       }
     }
 
@@ -920,19 +763,19 @@
       const bar = document.getElementById("profileBar");
       const chips = [];
       chips.push(`
-        <button class="chip ${state.filterMode === "all" ? "active" : ""}" onclick="selectFilter('all')">
+        <button type="button" class="chip ${state.filterMode === "all" ? "active" : ""}" onclick="selectFilter('all')">
           Todos
         </button>
       `);
       for (const p of state.profiles) {
         const active = state.filterMode === p.id ? "active" : "";
         const isPet = p.profile_type === "pet";
-        const mu = p.model ? `μ ${p.model.mu.toFixed(1)}kg` : "";
+        const avgStr = p.model ? `${p.model.mu.toFixed(1)} kg` : "";
         chips.push(`
-          <button class="chip ${isPet ? "pet" : ""} ${active}" onclick="selectFilter(${p.id})" title="Modelo adaptativo: μ=${p.model?.mu ?? '--'}kg, σ=${p.model?.sigma ?? '--'}kg">
+          <button type="button" class="chip ${isPet ? "pet" : ""} ${active}" onclick="selectFilter(${p.id})" title="Peso médio recente: ${p.model?.mu ?? '--'} kg">
             <span class="swatch" style="background:${p.color}"></span>
-            ${isPet ? "🐱 " : ""}${escapeHtml(p.name)}
-            <span style="opacity:.65;font-size:.73rem">${mu}</span>
+            ${escapeHtml(p.name)}${isPet ? " (pet)" : ""}
+            ${avgStr ? `<span style="opacity:.6;font-size:.73rem">${avgStr}</span>` : ""}
           </button>
         `);
       }
@@ -941,12 +784,12 @@
         : "";
       const ttlH = state.settings?.unassigned_ttl_hours || "3";
       chips.push(`
-        <button class="chip ${state.filterMode === "unassigned" ? "active" : ""}" onclick="selectFilter('unassigned')" title="Pesagens sem perfil são apagadas automaticamente após ${ttlH}h">
+        <button type="button" class="chip ${state.filterMode === "unassigned" ? "active" : ""}" onclick="selectFilter('unassigned')" title="Pesagens sem perfil são removidas após ${ttlH}h">
           Sem perfil${pendingBadge}
         </button>
       `);
       chips.push(`
-        <button class="chip" onclick="openProfilesModal()">+ Perfil</button>
+        <button type="button" class="chip" onclick="openProfilesModal()">+ Perfil</button>
       `);
       bar.innerHTML = chips.join("");
     }
@@ -967,9 +810,9 @@
       document.querySelectorAll("[data-period]").forEach((btn) => {
         const p = btn.getAttribute("data-period");
         btn.classList.toggle("active", p === state.period);
-        if (p === "morning") btn.textContent = `☀️ Manhã${counts.morning ? ` (${counts.morning})` : ""}`;
-        if (p === "afternoon") btn.textContent = `🌤️ Tarde${counts.afternoon ? ` (${counts.afternoon})` : ""}`;
-        if (p === "evening") btn.textContent = `🌙 Noite${counts.evening ? ` (${counts.evening})` : ""}`;
+        if (p === "morning") btn.textContent = `Manhã${counts.morning ? ` (${counts.morning})` : ""}`;
+        if (p === "afternoon") btn.textContent = `Tarde${counts.afternoon ? ` (${counts.afternoon})` : ""}`;
+        if (p === "evening") btn.textContent = `Noite${counts.evening ? ` (${counts.evening})` : ""}`;
       });
     }
 
@@ -993,47 +836,45 @@
 
       if (!latest) {
         document.getElementById("kpiWeight").textContent = "--";
-        document.getElementById("kpiWeightSub").textContent = "Aguardando pesagens neste filtro";
+        document.getElementById("kpiWeightSub").textContent = "Nenhuma pesagem neste filtro";
         document.getElementById("kpiTrend").textContent = "--";
-        document.getElementById("kpiTrendSub").textContent = "EWMA remove oscilações diárias";
+        document.getElementById("kpiTrendSub").textContent = "Média suavizada dos dias recentes";
         document.getElementById("kpiBmi").textContent = "--";
-        document.getElementById("kpiBmiSub").textContent = "Cadastre altura/meta no perfil";
+        document.getElementById("kpiBmiSub").textContent = "Cadastre altura ou peso ideal no perfil";
         document.getElementById("kpiCount").textContent = "0";
         document.getElementById("kpiRange").textContent = "Mín / Máx: --";
         return;
       }
 
       document.getElementById("kpiWeight").textContent = `${latest.weight_kg.toFixed(2)} kg`;
-      let wSub = `${PERIOD_ICONS[latest.time_period] || ""} • ${fmtDate(latest.measured_at)}`;
+      let wSub = `${PERIOD_LABELS[latest.time_period] || ""} · ${fmtDate(latest.measured_at)}`;
       if (latest.is_pet_tare) {
-        wSub += `<br><span class="badge pink">🐱 Tara: ${latest.gross_weight_kg?.toFixed(2)} − ${latest.tare_base_weight_kg?.toFixed(2)} kg</span>`;
+        wSub += `<br><span class="badge pink">No colo: ${latest.gross_weight_kg?.toFixed(2)} − ${latest.tare_base_weight_kg?.toFixed(2)} kg</span>`;
       } else if (prev && latest.profile_id === prev.profile_id) {
         const diff = latest.weight_kg - prev.weight_kg;
         const sign = diff > 0 ? "+" : "";
-        const color = diff === 0 ? "var(--muted)" : diff < 0 ? "var(--green)" : "var(--amber)";
-        wSub += ` • <span style="color:${color};font-weight:600">${sign}${diff.toFixed(2)} kg</span>`;
+        const color = diff === 0 ? "var(--text-secondary)" : diff < 0 ? "var(--green)" : "var(--warning)";
+        wSub += ` · <span style="color:${color};font-weight:600">${sign}${diff.toFixed(2)} kg</span>`;
       }
       document.getElementById("kpiWeightSub").innerHTML = wSub;
 
-      // KPI 2: Peso Normalizado (EWMA + Offset Manhã vs Noite)
       const trendVal = latest.trend_kg ?? an?.latest_trend_kg;
       document.getElementById("kpiTrend").textContent = trendVal != null ? `${Number(trendVal).toFixed(2)} kg` : "--";
       let tParts = [];
       if (an?.weekly_rate_kg !== null && an?.weekly_rate_kg !== undefined) {
         const sign = an.weekly_rate_kg > 0 ? "+" : "";
-        const c = an.weekly_rate_kg <= 0 ? "var(--green)" : "var(--amber)";
+        const c = an.weekly_rate_kg <= 0 ? "var(--green)" : "var(--warning)";
         tParts.push(`Ritmo: <strong style="color:${c}">${sign}${an.weekly_rate_kg.toFixed(2)} kg/sem</strong>`);
       }
       if (an?.period_offsets?.evening !== null && an?.period_offsets?.evening !== undefined) {
         const off = an.period_offsets.evening;
         const sign = off >= 0 ? "+" : "";
-        tParts.push(`Noite vs Manhã: <strong>${sign}${off.toFixed(2)} kg</strong>`);
+        tParts.push(`Noite vs manhã: <strong>${sign}${off.toFixed(2)} kg</strong>`);
       }
       document.getElementById("kpiTrendSub").innerHTML = tParts.length
         ? tParts.join("<br>")
-        : "Suavização EWMA (precisa de manhã + noite para calcular offset)";
+        : "Média suavizada dos dias recentes";
 
-      // KPI 3: IMC (humano) ou ECC / BCS 1-9 (pet) + faixa ideal + meta dinâmica (+/-)
       if (latest.profile_type === "pet") {
         if (latest.pet_bcs !== null && latest.pet_bcs !== undefined) {
           const bcs = latest.pet_bcs;
@@ -1042,17 +883,17 @@
           const deltaStr = delta == null
             ? ""
             : Math.abs(delta) < 0.05
-              ? " • Na meta 🎯"
-              : ` • Meta: <strong>${delta > 0 ? "+" : ""}${delta.toFixed(2)} kg</strong>`;
+              ? " · Na meta"
+              : ` · Meta: <strong>${delta > 0 ? "+" : ""}${delta.toFixed(2)} kg</strong>`;
           const rangeStr = (latest.ideal_weight_min_kg != null && latest.ideal_weight_max_kg != null)
-            ? `<br>ECC ideal 5/9: <strong>${latest.ideal_weight_min_kg.toFixed(2)}–${latest.ideal_weight_max_kg.toFixed(2)} kg</strong>`
+            ? `<br>Faixa ideal: <strong>${latest.ideal_weight_min_kg.toFixed(2)}–${latest.ideal_weight_max_kg.toFixed(2)} kg</strong>`
             : "";
-          document.getElementById("kpiBmi").textContent = `ECC ${bcs}/9`;
+          document.getElementById("kpiBmi").textContent = `Condição ${bcs}/9`;
           document.getElementById("kpiBmiSub").innerHTML =
-            `<span class="badge ${bcsCls}">🐱 ${escapeHtml(latest.pet_bcs_category)}</span>${deltaStr}${rangeStr}`;
+            `<span class="badge ${bcsCls}">${escapeHtml(latest.pet_bcs_category)}</span>${deltaStr}${rangeStr}`;
         } else {
-          document.getElementById("kpiBmi").textContent = "🐱 Pet";
-          document.getElementById("kpiBmiSub").textContent = "Defina o peso ideal do pet no perfil para calcular o ECC (BCS 1–9)";
+          document.getElementById("kpiBmi").textContent = "Pet";
+          document.getElementById("kpiBmiSub").textContent = "Defina o peso ideal no perfil para acompanhar a faixa";
         }
       } else if (latest.bmi !== null && latest.bmi !== undefined) {
         document.getElementById("kpiBmi").textContent = `IMC ${latest.bmi.toFixed(1)}`;
@@ -1061,34 +902,32 @@
         if (latest.target_diff_kg !== null && latest.target_diff_kg !== undefined) {
           const d = latest.target_diff_kg;
           const metaLabel = Math.abs(d) < 0.10
-            ? "Na meta 🎯"
+            ? "Na meta"
             : `Meta (${latest.target_weight_kg?.toFixed(1)} kg): <strong>${d > 0 ? "+" : ""}${d.toFixed(2)} kg</strong>`;
-          sub += ` • ${metaLabel}`;
+          sub += ` · ${metaLabel}`;
         }
         if (latest.ideal_weight_min_kg != null && latest.ideal_weight_max_kg != null) {
-          sub += `<br>IMC ideal: <strong>18.5–24.9</strong> (${latest.ideal_weight_min_kg.toFixed(1)}–${latest.ideal_weight_max_kg.toFixed(1)} kg)`;
+          sub += `<br>Faixa ideal: <strong>${latest.ideal_weight_min_kg.toFixed(1)}–${latest.ideal_weight_max_kg.toFixed(1)} kg</strong>`;
         }
         if (an?.goal_eta_date && an?.goal_eta_days != null) {
           const [y, m, day] = an.goal_eta_date.split("-");
-          sub += `<br>Previsão meta: <strong>~${day}/${m}/${y.slice(2)}</strong> (${an.goal_eta_days}d)`;
+          sub += `<br>Previsão: <strong>~${day}/${m}/${y.slice(2)}</strong> (${an.goal_eta_days} dias)`;
         }
         document.getElementById("kpiBmiSub").innerHTML = sub;
       } else if (latest.target_diff_kg !== null && latest.target_diff_kg !== undefined) {
         const d = latest.target_diff_kg;
-        document.getElementById("kpiBmi").textContent = Math.abs(d) < 0.10 ? "Na meta 🎯" : `${d > 0 ? "+" : ""}${d.toFixed(2)} kg`;
-        document.getElementById("kpiBmiSub").textContent = `Meta: ${latest.target_weight_kg?.toFixed(1)} kg (cadastre altura para ver faixa de IMC ideal)`;
+        document.getElementById("kpiBmi").textContent = Math.abs(d) < 0.10 ? "Na meta" : `${d > 0 ? "+" : ""}${d.toFixed(2)} kg`;
+        document.getElementById("kpiBmiSub").textContent = `Meta: ${latest.target_weight_kg?.toFixed(1)} kg`;
       } else {
         document.getElementById("kpiBmi").textContent = "--";
-        document.getElementById("kpiBmiSub").textContent = "Adicione altura/meta no perfil";
+        document.getElementById("kpiBmiSub").textContent = "Adicione altura ou meta no perfil";
       }
 
-      // KPI 4: Contagem e amplitude
       const weights = items.map((m) => m.weight_kg);
       const minW = Math.min(...weights);
       const maxW = Math.max(...weights);
       document.getElementById("kpiCount").textContent = String(items.length);
-      document.getElementById("kpiRange").innerHTML =
-        `Mín ${minW.toFixed(2)} • Máx ${maxW.toFixed(2)} kg`;
+      document.getElementById("kpiRange").textContent = `Mín ${minW.toFixed(2)} · Máx ${maxW.toFixed(2)} kg`;
     }
 
     const referenceOverlayPlugin = {
@@ -1099,15 +938,15 @@
         const { ctx, chartArea, scales: { y } } = chart;
         if (!chartArea || !y) return;
 
+        const c = getChartColors();
         ctx.save();
-        // Faixa verde de IMC / ECC ideal
         if (cfg.idealBand) {
           const yTop = Math.max(chartArea.top, y.getPixelForValue(cfg.idealBand.max_kg));
           const yBot = Math.min(chartArea.bottom, y.getPixelForValue(cfg.idealBand.min_kg));
           if (yBot > yTop) {
-            ctx.fillStyle = "rgba(34, 197, 94, 0.11)";
+            ctx.fillStyle = c.isDark ? "rgba(62, 180, 137, 0.10)" : "rgba(30, 130, 94, 0.08)";
             ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, yBot - yTop);
-            ctx.strokeStyle = "rgba(34, 197, 94, 0.35)";
+            ctx.strokeStyle = c.isDark ? "rgba(62, 180, 137, 0.35)" : "rgba(30, 130, 94, 0.30)";
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(chartArea.left, yTop);
@@ -1116,25 +955,24 @@
             ctx.lineTo(chartArea.right, yBot);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.fillStyle = "#86efac";
-            ctx.font = "11px Inter, sans-serif";
+            ctx.fillStyle = c.green;
+            ctx.font = "500 11px Inter, sans-serif";
             ctx.fillText(cfg.idealBand.label, chartArea.left + 8, yTop + 14);
           }
         }
 
-        // Linha tracejada da Meta
         if (cfg.targetKg != null) {
           const yMeta = y.getPixelForValue(cfg.targetKg);
           if (yMeta >= chartArea.top - 5 && yMeta <= chartArea.bottom + 5) {
-            ctx.strokeStyle = "#f59e0b";
-            ctx.lineWidth = 1.8;
-            ctx.setLineDash([7, 5]);
+            ctx.strokeStyle = c.warning;
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([6, 4]);
             ctx.beginPath();
             ctx.moveTo(chartArea.left, yMeta);
             ctx.lineTo(chartArea.right, yMeta);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.fillStyle = "#fcd34d";
+            ctx.fillStyle = c.warning;
             ctx.font = "600 11px Inter, sans-serif";
             ctx.fillText(`Meta ${Number(cfg.targetKg).toFixed(1)} kg`, chartArea.right - 92, Math.max(chartArea.top + 13, yMeta - 6));
           }
@@ -1145,8 +983,9 @@
 
     function renderChart() {
       const ctx = document.getElementById("weightChart");
-      if (typeof Chart === "undefined") return;
+      if (typeof Chart === "undefined" || !ctx) return;
 
+      const c = getChartColors();
       const showTrend = document.getElementById("chkTrend").checked;
       const showBands = document.getElementById("chkBands").checked;
       const usePeriodNorm = document.getElementById("chkNormPeriod").checked;
@@ -1158,8 +997,8 @@
         const key = m.profile_id ?? "none";
         if (!groups.has(key)) {
           groups.set(key, {
-            label: (m.profile_type === "pet" ? "🐱 " : "") + (m.profile_name || "Sem perfil"),
-            color: m.profile_color || "#94a3b8",
+            label: m.profile_name || "Sem perfil",
+            color: m.profile_color || c.accent,
             raw: Array(sorted.length).fill(null),
             trend: Array(sorted.length).fill(null),
           });
@@ -1172,26 +1011,26 @@
       const datasets = [];
       for (const g of groups.values()) {
         datasets.push({
-          label: usePeriodNorm ? `${g.label} (norm. horário)` : g.label,
+          label: usePeriodNorm ? `${g.label} (ajustado)` : g.label,
           data: g.raw,
           borderColor: g.color,
-          backgroundColor: g.color + "33",
+          backgroundColor: g.color + "22",
           spanGaps: true,
           tension: 0.2,
-          pointRadius: 4,
-          pointHoverRadius: 6,
-          borderWidth: showTrend ? 1.8 : 2.5,
+          pointRadius: 3.5,
+          pointHoverRadius: 5.5,
+          borderWidth: showTrend ? 1.6 : 2.2,
         });
         if (showTrend && sorted.length >= 2) {
           datasets.push({
-            label: `${g.label} • Tendência`,
+            label: `${g.label} · Tendência`,
             data: g.trend,
             borderColor: g.color,
-            borderDash: [6, 4],
+            borderDash: [5, 4],
             spanGaps: true,
             tension: 0.35,
             pointRadius: 0,
-            borderWidth: 2.6,
+            borderWidth: 2.2,
           });
         }
       }
@@ -1214,16 +1053,16 @@
               idealBand: an?.ideal_band || null,
               targetKg: an?.target_weight_kg ?? null,
             },
-            legend: { labels: { color: "#cbd5e1" } },
+            legend: { labels: { color: c.muted, boxWidth: 12 } },
             tooltip: {
               callbacks: {
-                label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(2)} kg`,
+                label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(2)} kg`,
               },
             },
           },
           scales: {
-            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
-            y: { ticks: { color: "#94a3b8", callback: (v) => `${v} kg` }, grid: { color: "rgba(148,163,184,0.1)" } },
+            x: { ticks: { color: c.muted, maxTicksLimit: 8 }, grid: { color: c.grid } },
+            y: { ticks: { color: c.muted, callback: (v) => `${v} kg` }, grid: { color: c.grid } },
           },
         },
       });
@@ -1243,7 +1082,7 @@
         const d = cmp.evening_minus_morning;
         const sign = d >= 0 ? "+" : "";
         diffEl.textContent = `${sign}${d.toFixed(2)} kg`;
-        badgeEl.textContent = `Noite ${sign}${d.toFixed(2)} kg vs Manhã`;
+        badgeEl.textContent = `Noite ${sign}${d.toFixed(2)} kg vs manhã`;
         badgeEl.className = "badge blue";
       } else {
         diffEl.textContent = "--";
@@ -1252,7 +1091,8 @@
       }
 
       const ctx = document.getElementById("compareChart");
-      if (typeof Chart === "undefined") return;
+      if (typeof Chart === "undefined" || !ctx) return;
+      const c = getChartColors();
       const pts = cmp?.daily_points || [];
       const labels = pts.map((p) => {
         const [_y, m, d] = p.date.split("-");
@@ -1266,24 +1106,24 @@
           labels,
           datasets: [
             {
-              label: "☀️ Manhã",
+              label: "Manhã",
               data: pts.map((p) => p.morning_kg),
-              borderColor: "#fbbf24",
-              backgroundColor: "rgba(251, 191, 36, 0.2)",
+              borderColor: c.warning,
+              backgroundColor: c.warning + "22",
               spanGaps: true,
               tension: 0.25,
-              pointRadius: 4,
-              borderWidth: 2.2,
+              pointRadius: 3.5,
+              borderWidth: 2,
             },
             {
-              label: "🌙 Noite",
+              label: "Noite",
               data: pts.map((p) => p.evening_kg),
-              borderColor: "#818cf8",
-              backgroundColor: "rgba(129, 140, 248, 0.2)",
+              borderColor: c.accent,
+              backgroundColor: c.accent + "22",
               spanGaps: true,
               tension: 0.25,
-              pointRadius: 4,
-              borderWidth: 2.2,
+              pointRadius: 3.5,
+              borderWidth: 2,
             },
           ],
         },
@@ -1292,16 +1132,16 @@
           maintainAspectRatio: false,
           interaction: { mode: "index", intersect: false },
           plugins: {
-            legend: { labels: { color: "#cbd5e1" } },
+            legend: { labels: { color: c.muted, boxWidth: 12 } },
             tooltip: {
               callbacks: {
-                label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(2)} kg`,
+                label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(2)} kg`,
               },
             },
           },
           scales: {
-            x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } },
-            y: { ticks: { color: "#94a3b8", callback: (v) => `${v} kg` }, grid: { color: "rgba(148,163,184,0.1)" } },
+            x: { ticks: { color: c.muted }, grid: { color: c.grid } },
+            y: { ticks: { color: c.muted, callback: (v) => `${v} kg` }, grid: { color: c.grid } },
           },
         },
       });
@@ -1317,30 +1157,33 @@
       }
       empty.style.display = "none";
 
+      const icoEdit = '<svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+      const icoTrash = '<svg class="q-ico sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+
       tbody.innerHTML = state.measurements.map((m) => {
         const opts = [
           `<option value="">Sem perfil</option>`,
           ...state.profiles.map(
-            (p) => `<option value="${p.id}" ${p.id === m.profile_id ? "selected" : ""}>${p.profile_type === "pet" ? "🐱 " : ""}${escapeHtml(p.name)}</option>`
+            (p) => `<option value="${p.id}" ${p.id === m.profile_id ? "selected" : ""}>${escapeHtml(p.name)}${p.profile_type === "pet" ? " (pet)" : ""}</option>`
           ),
         ].join("");
 
-        let weightCell = `<strong>${m.weight_kg.toFixed(2)} kg</strong>`;
+        let weightCell = `<strong class="m-num">${m.weight_kg.toFixed(2)} kg</strong>`;
         if (m.is_pet_tare) {
-          weightCell += `<div style="margin-top:2px"><span class="badge pink" title="Peso bruto ${m.gross_weight_kg} − base ${m.tare_base_weight_kg}">🐱 Tara (${m.gross_weight_kg?.toFixed(1)}−${m.tare_base_weight_kg?.toFixed(1)})</span></div>`;
+          weightCell += `<div style="margin-top:2px"><span class="badge pink" title="Peso total ${m.gross_weight_kg} − seu peso ${m.tare_base_weight_kg}">No colo (${m.gross_weight_kg?.toFixed(1)}−${m.tare_base_weight_kg?.toFixed(1)})</span></div>`;
         }
 
         const normCell = m.trend_kg != null
-          ? `<span title="Normalizado p/ base Manhã: ${m.period_normalized_kg?.toFixed(2) ?? '--'} kg">${m.trend_kg.toFixed(2)} kg</span>`
+          ? `<span title="Ajustado para manhã: ${m.period_normalized_kg?.toFixed(2) ?? '--'} kg">${m.trend_kg.toFixed(2)} kg</span>`
           : "--";
 
-        let confBadge = `<span style="color:var(--muted);font-size:.76rem">--</span>`;
+        let confBadge = `<span style="color:var(--text-tertiary);font-size:12px">--</span>`;
         if (m.match_confidence != null) {
           const pct = Math.round(m.match_confidence * 100);
           const cls = m.is_pet_tare ? "pink" : pct >= 80 ? "green" : pct >= 55 ? "amber" : "red";
           confBadge = `<span class="badge ${cls}" title="${escapeHtml(m.match_reason)}">${pct}%</span>`;
         } else if (m.match_reason) {
-          confBadge = `<span class="badge" title="${escapeHtml(m.match_reason)}">info</span>`;
+          confBadge = `<span class="badge" title="${escapeHtml(m.match_reason)}">manual</span>`;
         }
 
         let bmiCell = "--";
@@ -1348,29 +1191,29 @@
           if (m.pet_bcs != null) {
             const cls = m.pet_bcs === 5 ? "green" : (m.pet_bcs === 3 || m.pet_bcs === 6) ? "amber" : "red";
             const sign = (m.pet_ideal_pct ?? 0) > 0 ? "+" : "";
-            bmiCell = `<span class="badge ${cls}" title="${escapeHtml(m.pet_bcs_category || "")} (${sign}${m.pet_ideal_pct}%)">ECC ${m.pet_bcs}/9</span>`;
+            bmiCell = `<span class="badge ${cls}" title="${escapeHtml(m.pet_bcs_category || "")} (${sign}${m.pet_ideal_pct}%)">${m.pet_bcs}/9</span>`;
           } else {
-            bmiCell = `<span style="color:var(--muted)" title="Defina o peso ideal no perfil">🐱 --</span>`;
+            bmiCell = `<span class="m-xs" title="Defina o peso ideal no perfil">--</span>`;
           }
         } else if (m.bmi !== null && m.bmi !== undefined) {
-          bmiCell = `${m.bmi.toFixed(1)}`;
+          bmiCell = `<span class="m-num">${m.bmi.toFixed(1)}</span>`;
         }
 
         if (m.profile_id == null && m.expires_in_minutes != null) {
           const h = Math.floor(m.expires_in_minutes / 60);
           const min = m.expires_in_minutes % 60;
           const ttlStr = h > 0 ? `${h}h ${min}m` : `${min}m`;
-          confBadge += ` <span class="badge amber" title="Será apagada automaticamente se não atribuída a um perfil">⏳ ${ttlStr}</span>`;
+          confBadge += ` <span class="badge amber" title="Será removida se continuar sem perfil">expira ${ttlStr}</span>`;
         }
 
         const undoBtn = m.is_pet_tare
-          ? `<button class="small" title="Desfazer tara e restaurar ${m.gross_weight_kg} kg" onclick="undoTare(${m.id})">↩️</button>`
+          ? `<button type="button" class="small" title="Desfazer pesagem no colo e restaurar ${m.gross_weight_kg} kg" onclick="undoTare(${m.id})">Desfazer</button>`
           : "";
 
         return `
           <tr>
-            <td>${fmtDate(m.measured_at)}</td>
-            <td><span class="badge">${PERIOD_ICONS[m.time_period] || m.time_period}</span></td>
+            <td class="m-num">${fmtDate(m.measured_at)}</td>
+            <td><span class="badge">${PERIOD_LABELS[m.time_period] || m.time_period}</span></td>
             <td>
               <select class="inline-select" onchange="reassignProfile(${m.id}, this.value)">
                 ${opts}
@@ -1382,9 +1225,11 @@
             <td>${bmiCell}</td>
             <td>${escapeHtml(m.note || "")}</td>
             <td>
-              ${undoBtn}
-              <button class="small" onclick="editNote(${m.id}, ${JSON.stringify(m.note || "")})">📝</button>
-              <button class="small danger" onclick="deleteMeasurement(${m.id})">🗑️</button>
+              <div class="m-row" style="gap:4px">
+                ${undoBtn}
+                <button type="button" class="small ghost" title="Editar observação" onclick="editNote(${m.id}, ${JSON.stringify(m.note || "")})">${icoEdit}</button>
+                <button type="button" class="small danger" title="Excluir pesagem" onclick="deleteMeasurement(${m.id})">${icoTrash}</button>
+              </div>
             </td>
           </tr>
         `;
@@ -1397,7 +1242,7 @@
           method: "PATCH",
           body: JSON.stringify({ update_profile: true, profile_id: val ? Number(val) : null }),
         });
-        showToast("Perfil atualizado e modelo recalculado!");
+        showToast("Perfil atualizado.");
         await refreshAll();
       } catch (e) {
         showToast("Erro: " + e.message);
@@ -1405,17 +1250,17 @@
     }
 
     async function undoTare(id) {
-      if (!confirm("Desfazer a tara e restaurar o peso bruto original?")) return;
+      if (!confirm("Desfazer a diferença e restaurar o peso original?")) return;
       await api(`/api/measurements/${id}/undo-tare`, { method: "POST" });
-      showToast("Tara desfeita — peso bruto restaurado.");
+      showToast("Peso original restaurado.");
       await refreshAll();
     }
 
     async function editNote(id, current) {
-      const note = prompt("Nota para esta pesagem:", current);
+      const note = prompt("Observação para esta pesagem:", current);
       if (note === null) return;
       await api(`/api/measurements/${id}`, { method: "PATCH", body: JSON.stringify({ note }) });
-      showToast("Nota salva!");
+      showToast("Observação salva.");
       await refreshMeasurements();
     }
 
@@ -1426,7 +1271,6 @@
       await refreshAll();
     }
 
-    // ---------- Profiles Modal ----------
     function openProfilesModal() {
       renderProfilesList();
       resetProfileForm();
@@ -1440,12 +1284,12 @@
         const winS = state.settings?.pet_tare_window_seconds || "180";
         const minD = state.settings?.pet_tare_min_diff_kg || "2.0";
         document.getElementById("petHelpText").innerHTML =
-          `<strong>Como funciona o modo Pet (Tara no CasaOS):</strong> pese-se normalmente primeiro (o CasaOS toca o 1º som e salva seu peso). Se você subir de novo segurando o pet em até <strong>${winS}s</strong> com diferença ≥ <strong>${minD} kg</strong>, o servidor reconhece o pet automaticamente, salva a diferença e toca o 2º som!`;
+          `<strong>Pesagem no colo:</strong> pese-se normalmente primeiro. Subindo de novo segurando o pet em até <strong>${winS} s</strong> com diferença a partir de <strong>${minD} kg</strong>, o sistema salva o peso do pet automaticamente.`;
       }
       document.getElementById("pfTargetLabel").textContent = isPet
-        ? "Peso ideal veterinário (kg) — calcula ECC (BCS 1–9)"
+        ? "Peso ideal veterinário (kg)"
         : "Meta de peso (kg)";
-      document.getElementById("pfTarget").placeholder = isPet ? "Ex.: 4.2" : "Ex.: 74.0";
+      document.getElementById("pfTarget").placeholder = isPet ? "Ex.: 4.2" : "Ex.: 73.0";
       document.querySelectorAll(".human-only").forEach((el) => {
         el.style.display = isPet ? "none" : "block";
       });
@@ -1453,36 +1297,36 @@
         document.getElementById("pfMinW").value = "2.0";
         document.getElementById("pfMaxW").value = "12.0";
         document.getElementById("pfExpected").value = "4.5";
-        document.getElementById("pfColor").value = "#f472b6";
+        document.getElementById("pfColor").value = "#a65274";
       }
     }
 
     function renderProfilesList() {
       const el = document.getElementById("profilesList");
       if (state.profiles.length === 0) {
-        el.innerHTML = `<div style="color:var(--muted);font-size:.85rem">Nenhum perfil cadastrado ainda. Cadastre pessoas e pets para ativar o auto-ID probabilístico e o modo tara!</div>`;
+        el.innerHTML = `<div class="m-muted">Nenhum perfil cadastrado ainda.</div>`;
         return;
       }
       el.innerHTML = state.profiles.map((p) => {
         const isPet = p.profile_type === "pet";
-        const modelStr = p.model ? `Modelo: μ=${p.model.mu.toFixed(1)}kg ±${p.model.sigma.toFixed(1)}kg (${p.model.samples} amostras)` : "";
+        const modelStr = p.model ? `Média ${p.model.mu.toFixed(1)} kg (${p.model.samples} pesagens)` : "";
         return `
           <div class="profile-row">
             <div>
-              <div>
-                <span class="swatch" style="background:${p.color};margin-right:6px"></span>
-                <strong>${isPet ? "🐱 " : "👤 "}${escapeHtml(p.name)}</strong>
-                ${isPet ? `<span class="badge pink" style="margin-left:6px">Modo Tara</span>` : ""}
+              <div class="m-row" style="gap:6px">
+                <span class="swatch" style="background:${p.color}"></span>
+                <strong>${escapeHtml(p.name)}</strong>
+                ${isPet ? `<span class="badge pink">Pet</span>` : ""}
               </div>
-              <div style="font-size:.76rem;color:var(--muted);margin-top:3px">
-                ${modelStr} • Faixa suave: ${p.min_weight_kg}–${p.max_weight_kg} kg
-                ${p.height_cm ? ` • ${p.height_cm} cm` : ""}
-                ${p.target_weight_kg ? ` • Meta ${p.target_weight_kg} kg` : ""}
+              <div class="m-xs" style="margin-top:3px">
+                ${modelStr}${modelStr ? " · " : ""}Faixa ${p.min_weight_kg}–${p.max_weight_kg} kg
+                ${p.height_cm ? ` · ${p.height_cm} cm` : ""}
+                ${p.target_weight_kg ? ` · Meta ${p.target_weight_kg} kg` : ""}
               </div>
             </div>
-            <div style="display:flex;gap:6px">
-              <button class="small" onclick="loadProfileIntoForm(${p.id})">Editar</button>
-              <button class="small danger" onclick="removeProfile(${p.id})">Excluir</button>
+            <div class="m-row" style="gap:6px">
+              <button type="button" class="small" onclick="loadProfileIntoForm(${p.id})">Editar</button>
+              <button type="button" class="small danger" onclick="removeProfile(${p.id})">Excluir</button>
             </div>
           </div>
         `;
@@ -1497,7 +1341,7 @@
       document.getElementById("pfName").value = p.name;
       document.getElementById("pfType").value = p.profile_type || "human";
       document.getElementById("pfExpected").value = p.expected_weight_kg ?? "";
-      document.getElementById("pfColor").value = p.color || "#38bdf8";
+      document.getElementById("pfColor").value = p.color || "#1e825e";
       document.getElementById("pfMinW").value = p.min_weight_kg;
       document.getElementById("pfMaxW").value = p.max_weight_kg;
       document.getElementById("pfHeight").value = p.height_cm ?? "";
@@ -1508,11 +1352,11 @@
     }
 
     function resetProfileForm() {
-      document.getElementById("profileFormTitle").textContent = "Novo Perfil";
+      document.getElementById("profileFormTitle").textContent = "Novo perfil";
       document.getElementById("profileForm").reset();
       document.getElementById("pfId").value = "";
       document.getElementById("pfType").value = "human";
-      const palette = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#fb7185"];
+      const palette = ["#1e825e", "#ad5e26", "#376d99", "#a65274", "#b37319"];
       document.getElementById("pfColor").value = palette[state.profiles.length % palette.length];
       toggleProfileTypeFields();
     }
@@ -1536,10 +1380,10 @@
       try {
         if (id) {
           await api(`/api/profiles/${id}`, { method: "PUT", body: JSON.stringify(body) });
-          showToast("Perfil atualizado!");
+          showToast("Perfil atualizado.");
         } else {
           await api("/api/profiles", { method: "POST", body: JSON.stringify(body) });
-          showToast("Perfil criado!");
+          showToast("Perfil criado.");
         }
         await refreshAll();
         renderProfilesList();
@@ -1550,7 +1394,7 @@
     }
 
     async function removeProfile(id) {
-      if (!confirm("Excluir este perfil? (As pesagens continuam salvas como 'Sem perfil'.)")) return;
+      if (!confirm("Excluir este perfil? As pesagens continuam salvas como 'Sem perfil'.")) return;
       await api(`/api/profiles/${id}`, { method: "DELETE" });
       if (state.filterMode === id) state.filterMode = "all";
       showToast("Perfil excluído.");
@@ -1558,7 +1402,6 @@
       renderProfilesList();
     }
 
-    // ---------- Settings Modal ----------
     async function openSettingsModal() {
       const s = await api("/api/settings");
       document.getElementById("stMac").value = s.scale_mac || "";
@@ -1599,7 +1442,7 @@
       };
       try {
         await api("/api/settings", { method: "PUT", body: JSON.stringify(body) });
-        showToast("Configurações salvas!");
+        showToast("Configurações salvas.");
         closeModal("settingsModal");
         await refreshAll();
       } catch (e) {
@@ -1610,7 +1453,7 @@
     async function testSound(kind) {
       try {
         const res = await api(`/api/settings/test-sound?kind=${kind}`, { method: "POST" });
-        showToast(res.ok ? `🔊 Som (${kind}) tocado no CasaOS (${res.volume_pct}%)!` : `Erro som: ${res.error}`);
+        showToast(res.ok ? `Som testado (${res.volume_pct}%).` : `Não foi possível tocar: ${res.error}`);
       } catch (e) {
         showToast("Erro ao testar som: " + e.message);
       }
@@ -1619,13 +1462,12 @@
     async function testHomeAssistant() {
       try {
         const res = await api("/api/settings/test-ha", { method: "POST" });
-        showToast("Teste HA: " + JSON.stringify(res));
+        showToast(res.ok ? "Conexão com Home Assistant OK." : "Home Assistant não respondeu.");
       } catch (e) {
-        showToast("Erro no teste HA: " + e.message);
+        showToast("Erro no teste: " + e.message);
       }
     }
 
-    // ---------- Backups Modal ----------
     async function openBackupsModal() {
       document.getElementById("backupsModal").classList.add("open");
       await loadBackupsList();
@@ -1636,26 +1478,26 @@
       try {
         const items = await api("/api/backups");
         if (!items.length) {
-          box.innerHTML = `<div style="color:var(--muted);font-size:.84rem">Nenhum backup salvo ainda. Clique em "+ Criar backup agora".</div>`;
+          box.innerHTML = `<div class="m-muted">Nenhum backup salvo ainda.</div>`;
           return;
         }
         box.innerHTML = items.map((b) => `
           <div class="profile-row">
             <div>
               <div class="mono"><strong>${escapeHtml(b.filename)}</strong></div>
-              <div style="font-size:.76rem;color:var(--muted);margin-top:2px">
-                ${fmtDate(b.created_at)} • ${(b.size_bytes / 1024).toFixed(1)} KB
+              <div class="m-xs" style="margin-top:2px">
+                ${fmtDate(b.created_at)} · ${(b.size_bytes / 1024).toFixed(1)} KB
               </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <a class="btn small" href="/api/backups/${encodeURIComponent(b.filename)}">⬇️</a>
-              <button class="small" onclick="restoreBackup(${JSON.stringify(b.filename)})">♻️ Restaurar</button>
-              <button class="small danger" onclick="deleteBackup(${JSON.stringify(b.filename)})">🗑️</button>
+            <div class="m-row" style="gap:6px">
+              <a class="btn small" href="/api/backups/${encodeURIComponent(b.filename)}">Baixar</a>
+              <button type="button" class="small" onclick="restoreBackup(${JSON.stringify(b.filename)})">Restaurar</button>
+              <button type="button" class="small danger" onclick="deleteBackup(${JSON.stringify(b.filename)})">Excluir</button>
             </div>
           </div>
         `).join("");
       } catch (e) {
-        box.innerHTML = `<div style="color:var(--red)">Erro ao listar backups: ${escapeHtml(e.message)}</div>`;
+        box.innerHTML = `<div style="color:var(--danger)">Não foi possível listar backups: ${escapeHtml(e.message)}</div>`;
       }
     }
 
@@ -1666,9 +1508,9 @@
     }
 
     async function restoreBackup(filename) {
-      if (!confirm(`Restaurar o banco a partir de "${filename}"? (Um backup de segurança do estado atual será criado automaticamente antes.)`)) return;
+      if (!confirm(`Restaurar os dados a partir de "${filename}"? Um backup de segurança será criado antes.`)) return;
       const res = await api(`/api/backups/${encodeURIComponent(filename)}/restore`, { method: "POST" });
-      showToast(`Restaurado! Snapshot anterior salvo em ${res.safety_backup}`);
+      showToast(`Dados restaurados. Cópia anterior salva em ${res.safety_backup}`);
       await loadBackupsList();
       await refreshAll();
     }
@@ -1680,7 +1522,6 @@
       await loadBackupsList();
     }
 
-    // ---------- PWA Install & Service Worker ----------
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
@@ -1697,11 +1538,10 @@
       document.getElementById("installPwaBtn").style.display = "none";
     }
 
-    // ---------- Manual Modal ----------
     function openManualModal() {
       const sel = document.getElementById("mnProfile");
-      sel.innerHTML = `<option value="">Automático (probabilidade / tara Pet)</option>` +
-        state.profiles.map((p) => `<option value="${p.id}">${p.profile_type === "pet" ? "🐱 " : ""}${escapeHtml(p.name)}</option>`).join("");
+      sel.innerHTML = `<option value="">Automático</option>` +
+        state.profiles.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.profile_type === "pet" ? " (pet)" : ""}</option>`).join("");
       document.getElementById("mnWeight").value = "";
       document.getElementById("mnNote").value = "";
       document.getElementById("manualModal").classList.add("open");
@@ -1719,12 +1559,11 @@
         }),
       });
       closeModal("manualModal");
-      const extra = saved.is_pet_tare ? ` (🐱 Tara = ${saved.weight_kg.toFixed(2)} kg!)` : "";
-      showToast(`Registrado: ${saved.profile_name || "Sem perfil"}${extra}`);
+      const extra = saved.is_pet_tare ? ` (${saved.weight_kg.toFixed(2)} kg no colo)` : "";
+      showToast(`Salvo: ${saved.profile_name || "Sem perfil"}${extra}`);
       await refreshAll();
     }
 
-    // ---------- Console & SSE ----------
     function toggleConsole() {
       const card = document.getElementById("consoleCard");
       card.style.display = card.style.display === "none" ? "block" : "none";
@@ -1734,43 +1573,41 @@
     function renderConsole() {
       const box = document.getElementById("bleConsole");
       if (state.rawLogs.length === 0) {
-        box.textContent = "Aguardando pacotes BLE da balança...";
+        box.textContent = "Aguardando sinal da balança...";
         return;
       }
       box.innerHTML = state.rawLogs.map((p) => {
-        const st = p.stabilized ? "ESTÁVEL" : "medindo";
-        const imp = p.is_dummy_impedance ? `dummy(${p.impedance_raw})` : `${p.impedance_ohm}Ω`;
-        return `[${p.received_at}] seq=0x${p.seq.toString(16).padStart(2, "0")} peso=<strong>${p.weight_kg.toFixed(2)}kg</strong> (${st}) imp=${imp} rssi=${p.rssi}dBm | raw=${p.raw_hex}`;
+        const st = p.stabilized ? "estável" : "medindo";
+        return `[${p.received_at}] peso=<strong>${p.weight_kg.toFixed(2)} kg</strong> (${st}) sinal=${p.rssi} dBm | ${p.raw_hex}`;
       }).join("<br>");
     }
 
     async function simulateWeighIn() {
-      const val = prompt("Peso para simular (kg) — ex.: 78.5 e depois 82.9 para testar tara pet:", "78.50");
+      const val = prompt("Peso para simular (kg) — ex.: 78.5:", "78.50");
       if (!val) return;
       const w = Number(val);
       if (!Number.isFinite(w) || w <= 0) return;
       await api("/api/simulate", { method: "POST", body: JSON.stringify({ weight_kg: w }) });
-      showToast(`Simulação de ${w.toFixed(2)} kg enviada!`);
+      showToast(`Simulação de ${w.toFixed(2)} kg enviada.`);
     }
 
     function showLivePacket(p, savedObj = null) {
       const banner = document.getElementById("liveBanner");
       banner.classList.add("show");
       document.getElementById("liveWeight").textContent = `${p.weight_kg.toFixed(2)} kg`;
-      document.getElementById("liveRaw").textContent = `raw: ${p.raw_hex} • RSSI ${p.rssi} dBm`;
+      document.getElementById("liveRaw").textContent = `Sinal ${p.rssi} dBm`;
       if (savedObj) {
-        const icon = savedObj.profile_type === "pet" ? "🐱 " : "";
         document.getElementById("liveLabel").textContent =
-          `Pesagem registrada • ${icon}${savedObj.profile_name || "Sem perfil"}`;
+          `Pesagem registrada · ${savedObj.profile_name || "Sem perfil"}`;
         const badgeTxt = savedObj.is_pet_tare
-          ? `🐱 Tara: ${savedObj.gross_weight_kg?.toFixed(2)} − ${savedObj.tare_base_weight_kg?.toFixed(2)} = ${savedObj.weight_kg.toFixed(2)} kg`
-          : `✓ Salvo (${savedObj.match_reason || "ok"})`;
+          ? `No colo: ${savedObj.gross_weight_kg?.toFixed(2)} − ${savedObj.tare_base_weight_kg?.toFixed(2)} = ${savedObj.weight_kg.toFixed(2)} kg`
+          : "Salvo";
         document.getElementById("liveBadge").innerHTML =
           `<span class="badge ${savedObj.is_pet_tare ? "pink" : "green"}">${escapeHtml(badgeTxt)}</span>`;
       } else {
-        document.getElementById("liveLabel").textContent = "Sinal ao vivo da balança";
+        document.getElementById("liveLabel").textContent = "Leitura ao vivo da balança";
         document.getElementById("liveBadge").innerHTML = p.stabilized
-          ? `<span class="badge blue">Estabilizado</span>`
+          ? `<span class="badge blue">Estável</span>`
           : `<span class="badge amber">Medindo...</span>`;
       }
       clearTimeout(banner._t);
@@ -1796,7 +1633,7 @@
           stabilized: true,
         }, saved);
         const label = saved.is_pet_tare
-          ? `🐱 ${saved.profile_name}: ${saved.weight_kg.toFixed(2)} kg (tara!)`
+          ? `${saved.profile_name}: ${saved.weight_kg.toFixed(2)} kg`
           : `Nova pesagem: ${saved.weight_kg.toFixed(2)} kg (${saved.profile_name || "Sem perfil"})`;
         showToast(label);
         refreshAll();
@@ -1818,16 +1655,23 @@
       m.addEventListener("click", (e) => { if (e.target === m) m.classList.remove("open"); });
     });
 
+    window.addEventListener("quiron:theme-change", () => {
+      syncThemeOptActive();
+      renderChart();
+      renderCompareChart();
+    });
+
+    syncThemeOptActive();
     refreshAll();
     connectSSE();
     setInterval(() => api("/api/status").then(renderStatus).catch(() => {}), 15000);
   </script>
-  <script src="/static/js/maestri_api.js?v=20261215b"></script>
-  <script src="/static/js/maestri_biometrics.js?v=20261215b"></script>
-  <script src="/static/js/maestri_nutrition.js?v=20261215b"></script>
-  <script src="/static/js/maestri_workouts.js?v=20261215b"></script>
-  <script src="/static/js/maestri_chadex.js?v=20261215b"></script>
-  <script src="/static/js/maestri_copilot.js?v=20261215b"></script>
-  <script src="/static/js/maestri_fab.js?v=20261215b"></script>
+  <script src="/static/js/maestri_api.js?v=20261215d"></script>
+  <script src="/static/js/maestri_biometrics.js?v=20261215d"></script>
+  <script src="/static/js/maestri_nutrition.js?v=20261215d"></script>
+  <script src="/static/js/maestri_workouts.js?v=20261215d"></script>
+  <script src="/static/js/maestri_chadex.js?v=20261215d"></script>
+  <script src="/static/js/maestri_copilot.js?v=20261215d"></script>
+  <script src="/static/js/maestri_fab.js?v=20261215d"></script>
 </body>
 </html>

@@ -358,7 +358,7 @@
     const el = container();
     if (!el) return;
     if (!st.overview) {
-      el.innerHTML = `<div class="m-card m-loading">Carregando CháDex, estoque do bar e recomendações...</div>`;
+      el.innerHTML = MaestriAPI.skeletonHtml(3);
     }
     try {
       const [ov, jars, som] = await Promise.all([
@@ -501,8 +501,8 @@
     const tabs = [
       { id: "today", label: "Hoje" },
       { id: "catalog", label: `Álbum (${fmt.int(prof.total_catalog || 1119)})` },
-      { id: "lab", label: "Laboratório" },
-      { id: "bar", label: `Bar & Progresso${lowStockCount ? ` (${lowStockCount} alerta)` : ""}` },
+      { id: "lab", label: "Criar" },
+      { id: "bar", label: `Bar e progresso${lowStockCount ? ` (${lowStockCount})` : ""}` },
     ];
 
     let body = "";
@@ -515,54 +515,28 @@
       <div class="m-stack">
         ${renderActiveBrewHud()}
 
-        <!-- Cabeçalho compacto e limpo -->
-        <div class="m-chadex-hero">
-          <div class="m-row-between" style="margin-bottom:10px;gap:10px">
-            <div>
-              <div class="m-row" style="gap:8px;flex-wrap:wrap">
-                <span class="m-badge purple">Nível ${prof.level ?? 1}</span>
-                <strong style="font-size:1.06rem;font-family:var(--font-display)">${esc(prof.title || "Aprendiz de Infusão")}</strong>
-                <span class="m-streak-badge" title="Streak flexível (1 folga/semana). Recorde: ${streak.longest_streak_days || 0}d">
-                  Sequência: ${streak.current_streak_days || 0}d${streak.brewed_today ? " ✓" : ""}
-                </span>
-                ${prof.saved_brl > 0 ? `<span class="m-badge ok">Economia: ${fmt.currency(prof.saved_brl)}</span>` : ""}
-              </div>
-              <div class="m-xs" style="margin-top:4px">
-                <span class="m-num">${fmt.int(xpTotal)} / ${fmt.int(nextXp)} XP</span> •
-                ${prof.unlocked_count ?? 0} desbloqueados •
-                ${prof.base_free_unlocked ?? 0} sem base •
-                ${prof.cups_total ?? 0} preparos
-              </div>
-            </div>
-            <div class="m-row" style="gap:6px;flex-wrap:wrap">
-              ${st.overview.caffeine_cutoff_active
-                ? `<span class="m-badge warn">Pós-corte (${st.overview.current_hour ?? 16}h+): prefira Zero Cafeína</span>`
-                : `<span class="m-badge ok">Cafeína liberada até ${st.overview.caffeine_cutoff_hour ?? 16}h</span>`
-              }
-              ${guard.tannin_guard_active
-                ? `<span class="m-badge err">Guardião de Ferro (${guard.minutes_since_main_meal}m pós-refeição)</span>`
-                : ""
-              }
-            </div>
+        <div class="m-row-between">
+          <div class="m-subtabs" style="margin-bottom:0;border-bottom:none">
+            ${tabs.map((t) => `
+              <button type="button" class="m-subtab-btn ${st.subtab === t.id ? "active" : ""}" onclick="MaestriChadex.switchSubtab('${t.id}')">
+                ${esc(t.label)}
+              </button>
+            `).join("")}
           </div>
-          <div class="m-progress slim">
-            <div class="m-progress-bar xp" style="width:${xpPct}%"></div>
+          <div class="m-row" style="gap:6px">
+            ${st.overview.caffeine_cutoff_active
+              ? `<span class="m-badge warn">Depois das ${st.overview.caffeine_cutoff_hour ?? 16}h: prefira sem cafeína</span>`
+              : `<span class="m-xs">Cafeína liberada até ${st.overview.caffeine_cutoff_hour ?? 16}h</span>`
+            }
           </div>
-          ${guard.tannin_guard_active ? `
-            <div class="m-alert m-alert-warn" style="margin-top:10px;margin-bottom:0;font-size:0.79rem">
-              <span>${esc(guard.tannin_warning_message)}</span>
-              <button type="button" class="small" onclick="MaestriChadex.openCatalogWithFilter({ architecture: 'tisana_sem_base', caffeine: 'Zero' })">Ver Tisanas Sem Base</button>
-            </div>
-          ` : ""}
         </div>
 
-        <div class="m-subtabs">
-          ${tabs.map((t) => `
-            <button type="button" class="m-subtab-btn ${st.subtab === t.id ? "active" : ""}" onclick="MaestriChadex.switchSubtab('${t.id}')">
-              ${esc(t.label)}
-            </button>
-          `).join("")}
-        </div>
+        ${guard.tannin_guard_active ? `
+          <div class="m-alert m-alert-warn" style="margin:0">
+            <span><strong>Evite chá verde ou preto agora:</strong> ${esc(guard.tannin_warning_message)}</span>
+            <button type="button" class="small" onclick="MaestriChadex.openCatalogWithFilter({ architecture: 'tisana_sem_base', caffeine: 'Zero' })">Ver opções sem base</button>
+          </div>
+        ` : ""}
 
         ${body}
       </div>
@@ -593,12 +567,12 @@
         return `
           <div class="m-coldbrew-banner" style="margin-top:0">
             <div class="m-xs">
-              <strong>Cold Brew na geladeira:</strong> ${esc(cb.blend_name)} (${cb.volume_ml} ml) —
-              <span style="color:${cb.is_ready ? "var(--green)" : "var(--info)"};font-weight:700">${readyTxt}</span>
+              <strong>Infusão a frio na geladeira:</strong> ${esc(cb.blend_name)} (${cb.volume_ml} ml) —
+              <span style="color:${cb.is_ready ? "var(--green)" : "var(--accent)"};font-weight:600">${readyTxt}</span>
             </div>
             <div class="m-row" style="gap:6px">
-              <button type="button" class="small btn-ok" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', true)">Concluir e avaliar</button>
-              <button type="button" class="small" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', false)">Dispensar</button>
+              <button type="button" class="small primary" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', true)">Concluir e avaliar</button>
+              <button type="button" class="small ghost" onclick="MaestriChadex.finishColdBrew(${cb.id}, '${esc(cb.blend_id)}', false)">Dispensar</button>
             </div>
           </div>
         `;
@@ -658,51 +632,50 @@
         </div>
 
         ${aiData ? `
-          <div class="m-card-tight" style="margin-top:12px;border-color:rgba(212,163,89,0.4)">
-            <div class="m-row-between" style="margin-bottom:5px;gap:6px;flex-wrap:wrap">
-              <div class="m-row" style="gap:6px;flex-wrap:wrap">
-                <strong class="m-xs" style="color:var(--accent)">Recomendação Quíron: ${esc(aiData.top_pick_name || aiData.top_pick_blend_id)}</strong>
+          <div class="m-card-tight" style="margin-top:14px">
+            <div class="m-row-between" style="margin-bottom:6px">
+              <div class="m-row">
+                <strong style="color:var(--accent)">${esc(aiData.top_pick_name || aiData.top_pick_blend_id)}</strong>
                 ${aiData.top_pick_blend_id ? `<span class="m-xs mono">${esc(aiData.top_pick_blend_id)}</span>` : ""}
               </div>
-              <span class="m-xs">${st.sommelierAiResult.offline ? "Modo local" : esc(st.sommelierAiResult.model_used || "")}</span>
+              <span class="m-xs">${st.sommelierAiResult.offline ? "Sugestão local" : "Quíron"}</span>
             </div>
-            ${aiData.top_pick_blend ? `<div class="m-xs" style="margin-bottom:5px">${esc(formatIngredients(aiData.top_pick_blend, false))} • ${fmt.currency(aiData.top_pick_blend.cost_per_cup)}</div>` : ""}
-            <div class="m-xs" style="color:var(--text);line-height:1.5">
+            ${aiData.top_pick_blend ? `<div class="m-xs" style="margin-bottom:6px">${esc(formatIngredients(aiData.top_pick_blend, false))} · ${fmt.currency(aiData.top_pick_blend.cost_per_cup)}</div>` : ""}
+            <div class="m-xs" style="color:var(--text);line-height:1.55">
               ${esc(aiData.why_now || "")}<br/>
-              <strong>Ritual (${aiData.recommended_volume_ml || 250} ml):</strong> ${esc(aiData.ritual_tip || "")}<br/>
-              <strong>2ª Infusão:</strong> ${esc(aiData.second_infusion_tip || "")}
+              <strong>Preparo (${aiData.recommended_volume_ml || 250} ml):</strong> ${esc(aiData.ritual_tip || "")}<br/>
+              <strong>2ª infusão:</strong> ${esc(aiData.second_infusion_tip || "")}
             </div>
             ${aiData.top_pick_blend_id ? `
-              <div class="m-row" style="justify-content:flex-end;margin-top:8px;gap:6px;flex-wrap:wrap">
-                <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(aiData.top_pick_blend_id)}')">Abrir no Álbum</button>
+              <div class="m-row" style="justify-content:flex-end;margin-top:10px">
+                <button type="button" class="small" onclick="MaestriChadex.openBlendDetailModal('${esc(aiData.top_pick_blend_id)}')">Abrir no álbum</button>
                 <button type="button" class="small primary" onclick="MaestriChadex.openTimerModal('${esc(aiData.top_pick_blend_id)}', { volumeMl: ${Number(aiData.recommended_volume_ml || 250)}, prepStyle: '${esc(aiData.recommended_style || "infusao")}' })">
                   Preparar (${aiData.recommended_volume_ml || 250} ml)
                 </button>
               </div>
             ` : ""}
             ${Array.isArray(aiData.alternative_picks) && aiData.alternative_picks.length ? `
-              <div style="margin-top:10px;padding-top:9px;border-top:1px solid var(--border)">
-                <div class="m-xs" style="font-weight:700;margin-bottom:6px">Outras escolhas inteligentes do Álbum:</div>
-                <div class="m-grid-2" style="gap:8px">
-                  ${aiData.alternative_picks.map((alt) => {
-                    const ab = alt.blend || {};
-                    const aid = alt.blend_id || ab.id || "";
-                    if (!aid) return "";
-                    return `
-                      <div class="m-card-tight m-clickable-row" onclick="MaestriChadex.openBlendDetailModal('${esc(aid)}')">
-                        <div class="m-row-between" style="gap:5px">
-                          <strong class="m-xs" style="color:var(--text)">${esc(ab.name || aid)}</strong>
-                          <span class="m-xs mono">${esc(aid)}</span>
-                        </div>
-                        <div class="m-xs" style="margin-top:3px">${esc(alt.reason || formatIngredients(ab, false))}</div>
-                        <div class="m-row" style="gap:5px;margin-top:6px">
-                          <button type="button" class="small" onclick="event.stopPropagation(); MaestriChadex.openBlendDetailModal('${esc(aid)}')">Abrir</button>
-                          <button type="button" class="small primary" onclick="event.stopPropagation(); MaestriChadex.openTimerModal('${esc(aid)}')">Preparar</button>
-                        </div>
+              <div class="q-divider"></div>
+              <div class="m-xs" style="font-weight:600;margin-bottom:8px">Outras opções do álbum</div>
+              <div class="m-grid-2" style="gap:8px">
+                ${aiData.alternative_picks.map((alt) => {
+                  const ab = alt.blend || {};
+                  const aid = alt.blend_id || ab.id || "";
+                  if (!aid) return "";
+                  return `
+                    <div class="m-clickable-row" style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface)" onclick="MaestriChadex.openBlendDetailModal('${esc(aid)}')">
+                      <div class="m-row-between">
+                        <strong class="m-xs" style="color:var(--text)">${esc(ab.name || aid)}</strong>
+                        <span class="m-xs mono">${esc(aid)}</span>
                       </div>
-                    `;
-                  }).join("")}
-                </div>
+                      <div class="m-xs" style="margin-top:3px">${esc(alt.reason || formatIngredients(ab, false))}</div>
+                      <div class="m-row" style="margin-top:8px">
+                        <button type="button" class="small" onclick="event.stopPropagation(); MaestriChadex.openBlendDetailModal('${esc(aid)}')">Abrir</button>
+                        <button type="button" class="small primary" onclick="event.stopPropagation(); MaestriChadex.openTimerModal('${esc(aid)}')">Preparar</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
               </div>
             ` : ""}
           </div>
@@ -806,10 +779,10 @@
           <div class="m-seg-bar" style="flex-wrap:wrap">
             ${[
               ["all", "Todos"],
-              ["tisana_sem_base", "Sem Base"],
-              ["boss_blend", "Boss (10)"],
-              ["alquimia_ia", "Alquimias IA"],
-              ["custom_usuario", "Minhas Receitas"],
+              ["tisana_sem_base", "Sem base"],
+              ["boss_blend", "Especiais (10)"],
+              ["alquimia_ia", "Criados c/ Quíron"],
+              ["custom_usuario", "Minhas receitas"],
               ["favorite", "Favoritos"],
             ].map(([val, lbl]) => `
               <button type="button" class="m-seg-btn ${segKey === val ? "active" : ""}"
@@ -865,15 +838,15 @@
           <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px" class="m-stack">
             <div class="m-filter-bar" style="margin-bottom:0">
               <select onchange="MaestriChadex.setFilter('base_id', this.value)">
-                <option value="">Todos os reinos</option>
-                <option value="SEM_BASE" ${st.filters.base_id === "SEM_BASE" ? "selected" : ""}>Tisanas Sem Base</option>
+                <option value="">Todas as bases</option>
+                <option value="SEM_BASE" ${st.filters.base_id === "SEM_BASE" ? "selected" : ""}>Sem folha base</option>
                 ${bases.map((b) => `<option value="${esc(b.id)}" ${st.filters.base_id === b.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}
               </select>
               <select onchange="MaestriChadex.setFilter('prep_method', this.value)">
-                <option value="">Qualquer método</option>
+                <option value="">Qualquer preparo</option>
                 <option value="infusao" ${st.filters.prep_method === "infusao" ? "selected" : ""}>Infusão</option>
-                <option value="decoccao" ${st.filters.prep_method === "decoccao" ? "selected" : ""}>Decocção / Dupla</option>
-                <option value="cold_brew" ${st.filters.prep_method === "cold_brew" ? "selected" : ""}>Cold Brew</option>
+                <option value="decoccao" ${st.filters.prep_method === "decoccao" ? "selected" : ""}>Ferver / abafar</option>
+                <option value="cold_brew" ${st.filters.prep_method === "cold_brew" ? "selected" : ""}>Infusão a frio</option>
               </select>
               <select onchange="MaestriChadex.setFilter('caffeine', this.value)">
                 <option value="">Toda cafeína</option>
@@ -881,9 +854,9 @@
               </select>
               <select onchange="MaestriChadex.setFilter('status', this.value)">
                 <option value="">Todos os status</option>
-                <option value="unlocked" ${st.filters.status === "unlocked" ? "selected" : ""}>Desbloqueados</option>
-                <option value="locked" ${st.filters.status === "locked" ? "selected" : ""}>Bloqueados</option>
-                <option value="s+" ${st.filters.status === "s+" ? "selected" : ""}>Rank S+</option>
+                <option value="unlocked" ${st.filters.status === "unlocked" ? "selected" : ""}>Provados</option>
+                <option value="locked" ${st.filters.status === "locked" ? "selected" : ""}>Não provados</option>
+                <option value="s+" ${st.filters.status === "s+" ? "selected" : ""}>Nota S+</option>
               </select>
             </div>
             ${renderFlavorWheelInner()}
@@ -932,6 +905,7 @@
     const activeFam = st.filters.flavor_family || "";
     const activeMood = st.filters.mood || "";
 
+    const ct = MaestriAPI.chartTheme();
     const n = wheel.length || 8;
     const cx = 100, cy = 100, rIn = 34, rOut = 88;
     const slicesSvg = wheel.map((fam, idx) => {
@@ -945,13 +919,14 @@
       const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${x3.toFixed(1)} ${y3.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${x4.toFixed(1)} ${y4.toFixed(1)} Z`;
       const tx = cx + 62 * Math.cos(aMid), ty = cy + 62 * Math.sin(aMid);
       const isAct = activeFam === fam.id;
-      const opacity = activeFam && !isAct ? 0.35 : 0.85;
+      const opacity = activeFam && !isAct ? 0.3 : 0.82;
+      const shortLbl = String(fam.label || "").slice(0, 3).toUpperCase();
       return `
         <g class="m-wheel-slice ${isAct ? "active" : ""}" onclick="MaestriChadex.toggleFlavorFamily('${esc(fam.id)}')">
-          <path d="${d}" fill="${esc(fam.color)}" fill-opacity="${opacity}" stroke="#12151a" stroke-width="2">
-            <title>${esc(fam.label)}: ${fam.unlocked_blends}/${fam.total_blends} desbloqueados</title>
+          <path d="${d}" fill="${esc(fam.color)}" fill-opacity="${opacity}" stroke="${ct.surface}" stroke-width="2">
+            <title>${esc(fam.label)}: ${fam.unlocked_blends}/${fam.total_blends} provados</title>
           </path>
-          <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="13">${fam.icon}</text>
+          <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="9" font-weight="600">${esc(shortLbl)}</text>
         </g>
       `;
     }).join("");
@@ -966,11 +941,11 @@
           `).join("")}
         </div>
         <div class="m-wheel-layout">
-          <svg viewBox="0 0 200 200" class="m-wheel-svg" aria-label="Roda de Sabores">
+          <svg viewBox="0 0 200 200" class="m-wheel-svg" aria-label="Roda de sabores">
             ${slicesSvg}
-            <circle cx="100" cy="100" r="30" fill="#12151a" stroke="rgba(242,239,233,0.18)" stroke-width="1.5" style="cursor:pointer" onclick="MaestriChadex.toggleFlavorFamily('')" />
-            <text x="100" y="96" text-anchor="middle" fill="#f2efe9" font-size="9" font-weight="700">${activeFam ? "LIMPAR" : "SABORES"}</text>
-            <text x="100" y="109" text-anchor="middle" fill="#98958e" font-size="8">${activeFam ? "ver todos" : "8 famílias"}</text>
+            <circle cx="100" cy="100" r="30" fill="${ct.surface}" stroke="${ct.grid}" stroke-width="1.5" style="cursor:pointer" onclick="MaestriChadex.toggleFlavorFamily('')" />
+            <text x="100" y="96" text-anchor="middle" fill="${ct.text}" font-size="9" font-weight="600">${activeFam ? "LIMPAR" : "SABORES"}</text>
+            <text x="100" y="109" text-anchor="middle" fill="${ct.muted}" font-size="8">${activeFam ? "ver todos" : "8 famílias"}</text>
           </svg>
           <div class="m-wheel-legend">
             ${wheel.map((fam) => `
@@ -1195,14 +1170,14 @@
     const chains = st.overview?.version_chains || [];
 
     return `
-      <!-- 1. Alquimista Quíron AI -->
-      <div class="m-card" style="border-color:rgba(212,163,89,0.34)">
+      <!-- 1. Criar chá com Quíron -->
+      <div class="m-card">
         <div class="m-card-head">
           <div>
-            <h2>Alquimista Quíron — Criação Sob Medida</h2>
-            <div class="m-xs">Cria blends com ou sem folha base usando apenas seus potinhos em estoque, sem duplicar receitas existentes.</div>
+            <h2>Criar receita com Quíron</h2>
+            <div class="m-xs">Monta chás com ou sem folha base usando seus potes em estoque, sem repetir receitas do álbum.</div>
           </div>
-          <span class="m-badge purple">+90 XP</span>
+          <span class="m-badge">+90 pts</span>
         </div>
 
         <div class="m-row-between" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
@@ -1245,12 +1220,12 @@
         ${st.alchemyResult ? renderAlchemyRecipePreviewCard(st.alchemyResult.data, "alchemy", st.alchemyResult) : ""}
       </div>
 
-      <!-- 2. Bancada Manual -->
+      <!-- 2. Montar manualmente -->
       <div class="m-card">
         <div class="m-card-head">
           <div>
-            <h2>Bancada Manual</h2>
-            <div class="m-xs">Combine 1 a 6 potinhos (com ou sem base) com cálculo de custo, método e detecção de duplicata.</div>
+            <h2>Montar manualmente</h2>
+            <div class="m-xs">Escolha de 1 a 6 potes (com ou sem folha base) para calcular custo e modo de preparo.</div>
           </div>
           ${st.labItems.length ? `<button type="button" class="small danger" onclick="MaestriChadex.clearLab()">Limpar</button>` : ""}
         </div>
@@ -1317,9 +1292,9 @@
                   <select onchange="MaestriChadex.setLabField('labPrepMethod', this.value)">
                     <option value="">Automático (${esc(prev?.prep_method_label || "Infusão")})</option>
                     <option value="infusao" ${st.labPrepMethod === "infusao" ? "selected" : ""}>Infusão</option>
-                    <option value="decoccao_leve" ${st.labPrepMethod === "decoccao_leve" ? "selected" : ""}>Decocção Leve</option>
-                    <option value="infusao_dupla" ${st.labPrepMethod === "infusao_dupla" ? "selected" : ""}>Infusão Dupla</option>
-                    <option value="cold_brew" ${st.labPrepMethod === "cold_brew" ? "selected" : ""}>Cold Brew</option>
+                    <option value="decoccao_leve" ${st.labPrepMethod === "decoccao_leve" ? "selected" : ""}>Ferver em fogo baixo</option>
+                    <option value="infusao_dupla" ${st.labPrepMethod === "infusao_dupla" ? "selected" : ""}>Ferver e abafar</option>
+                    <option value="cold_brew" ${st.labPrepMethod === "cold_brew" ? "selected" : ""}>Infusão a frio</option>
                   </select>
                 </div>
                 <div class="field">
@@ -1379,6 +1354,11 @@
 
   function renderBarTab() {
     const { esc, fmt, rankBadgeHtml, aiBtnAttrs } = MaestriAPI;
+    const prof = st.overview.profile || {};
+    const streak = st.overview.streak || {};
+    const xpTotal = Number(prof.xp_total || 0);
+    const nextXp = Number(prof.next_level_xp || Math.max(100, xpTotal + 100));
+    const xpPct = Number(prof.level_progress_pct ?? 0);
     const masteryMap = new Map((st.overview.analytics?.jar_mastery || []).map((j) => [j.id, j]));
     const lowJars = st.overview.analytics?.low_stock_jars || [];
     const hof = st.overview.hall_of_fame || [];
@@ -1393,6 +1373,31 @@
     const secretBadges = badges.filter((b) => b.secret);
 
     return `
+      <!-- Progresso no CháDex -->
+      <div class="m-card">
+        <div class="m-row-between" style="margin-bottom:10px">
+          <div>
+            <div class="m-row" style="gap:8px">
+              <span class="m-badge info">Nível ${prof.level ?? 1}</span>
+              <strong>${esc(prof.title || "Aprendiz de Infusão")}</strong>
+              <span class="m-badge" title="Recorde: ${streak.longest_streak_days || 0} dias">
+                Sequência: ${streak.current_streak_days || 0}d
+              </span>
+              ${prof.saved_brl > 0 ? `<span class="m-badge ok">Economia: ${fmt.currency(prof.saved_brl)}</span>` : ""}
+            </div>
+            <div class="m-xs" style="margin-top:4px">
+              <span class="m-num">${fmt.int(xpTotal)} / ${fmt.int(nextXp)} pts</span> ·
+              ${prof.unlocked_count ?? 0} provados ·
+              ${prof.base_free_unlocked ?? 0} sem base ·
+              ${prof.cups_total ?? 0} preparos
+            </div>
+          </div>
+        </div>
+        <div class="m-progress slim">
+          <div class="m-progress-bar xp" style="width:${xpPct}%"></div>
+        </div>
+      </div>
+
       <!-- 1. Estoque do Bar -->
       <div class="m-card">
         <div class="m-card-head">
@@ -1884,8 +1889,8 @@
         <div class="m-row-between" style="flex-wrap:wrap;gap:6px">
           <div class="m-seg-bar">
             <button type="button" class="m-seg-btn ${st.timer.prepStyle === baseStyle ? "active" : ""}" onclick="MaestriChadex.setTimerOption('prepStyle', '${esc(baseStyle)}')">Padrão</button>
-            <button type="button" class="m-seg-btn ${st.timer.prepStyle === "flash_brew" ? "active" : ""}" onclick="MaestriChadex.setTimerOption('prepStyle', 'flash_brew')">Flash Brew</button>
-            <button type="button" class="m-seg-btn ${st.timer.prepStyle === "cold_brew" ? "active" : ""}" onclick="MaestriChadex.setTimerOption('prepStyle', 'cold_brew')">Cold Brew</button>
+            <button type="button" class="m-seg-btn ${st.timer.prepStyle === "flash_brew" ? "active" : ""}" onclick="MaestriChadex.setTimerOption('prepStyle', 'flash_brew')">Gelado rápido</button>
+            <button type="button" class="m-seg-btn ${st.timer.prepStyle === "cold_brew" ? "active" : ""}" onclick="MaestriChadex.setTimerOption('prepStyle', 'cold_brew')">Infusão a frio</button>
           </div>
           <span class="m-xs m-num">${mult === 0 ? "R$ 0,00 (reuso)" : fmt.currency(scaledCost)}</span>
         </div>
@@ -1941,7 +1946,7 @@
               return `
                 <div class="m-brew-step-row ${isCur ? "active" : ""} ${isDone ? "done" : ""}">
                   <div>
-                    <strong>${isDone ? "✓ " : isCur ? "▶ " : `${idx + 1}. `}${esc(sItem.title)}</strong>
+                    <strong>${isDone ? "Concluído · " : isCur ? "Agora · " : `${idx + 1}. `}${esc(sItem.title)}</strong>
                     <div class="m-xs">${esc(sItem.instruction)}</div>
                   </div>
                   <span class="m-xs mono">${_formatTimerClock(sItem.seconds)}</span>
@@ -2933,6 +2938,11 @@
 
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "chadex") render();
+  });
+  window.addEventListener("quiron:theme-change", () => {
+    if (MaestriAPI.state.activeTab === "chadex" && st.subtab === "catalog" && st.showAdvancedFilters) {
+      render();
+    }
   });
   document.addEventListener("click", (e) => {
     if (e.target.closest("[data-maestri-tab], .maestri-tab-btn[data-tab], .maestri-bnav-btn[data-tab]")) {

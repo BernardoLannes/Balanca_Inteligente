@@ -442,7 +442,7 @@ class LoginPayload(BaseModel):
 async def login_page(request: Request):
     if not auth.enabled or auth.verify_session_token(request.cookies.get(COOKIE_NAME)):
         return RedirectResponse(url="/", status_code=302)
-    return FileResponse(STATIC_DIR / "login.html")
+    return FileResponse(STATIC_DIR / "login.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/auth/status")
@@ -500,7 +500,7 @@ async def auth_logout() -> JSONResponse:
 
 @app.get("/", response_class=HTMLResponse)
 async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/sw.js")

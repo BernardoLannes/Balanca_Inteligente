@@ -7,28 +7,28 @@
   "use strict";
 
   const TREE_LABELS = {
-    pullup: "Puxada Vertical & Muscle-Up",
-    front_lever: "Puxada Horizontal & Front Lever",
-    pushup_planche: "Empurrada Horizontal & Planche",
-    dips: "Mergulhos (Dips) & Tríceps",
-    handstand: "Ombros & Handstand (HSPU)",
-    squat_pistol: "Pernas (Joelho) & Pistol Squat",
-    hinge_posterior: "Cadeia Posterior & Corrida",
-    core_lsit_flag: "Core, L-Sit & Dragon/Human Flag",
-    prehab_cardio: "Pré-Hab, Mobilidade & Cardio",
+    pullup: "Barra fixa e puxadas",
+    front_lever: "Costas e alavanca frontal",
+    pushup_planche: "Flexões e apoio",
+    dips: "Mergulhos e tríceps",
+    handstand: "Ombros e parada de mão",
+    squat_pistol: "Pernas e agachamentos",
+    hinge_posterior: "Posterior e corrida",
+    core_lsit_flag: "Abdômen e controle corporal",
+    prehab_cardio: "Mobilidade e condicionamento",
   };
 
   const STATUS_META = {
-    dominado: { label: "★ Dominado", cls: "ok" },
-    desbloqueado: { label: "🔓 Desbloqueado", cls: "info" },
-    em_progresso: { label: "⚡ Em Progresso", cls: "warn" },
-    bloqueado_meta_futura: { label: "🔒 Meta Futura", cls: "" },
+    dominado: { label: "Dominado", cls: "ok" },
+    desbloqueado: { label: "Liberado", cls: "info" },
+    em_progresso: { label: "Em treino", cls: "warn" },
+    bloqueado_meta_futura: { label: "Meta futura", cls: "" },
   };
 
   const ZONE_META = {
-    zona_maestri: { label: "★ Zona Ótima", cls: "zona_maestri" },
-    pronto_evoluir: { label: "⬆ Evoluir", cls: "pronto_evoluir" },
-    alerta_tecnico: { label: "⚠️ Alerta", cls: "alerta_tecnico" },
+    zona_maestri: { label: "Ideal", cls: "zona_maestri" },
+    pronto_evoluir: { label: "Pode subir", cls: "pronto_evoluir" },
+    alerta_tecnico: { label: "Atenção", cls: "alerta_tecnico" },
     controle: { label: "Controle", cls: "controle" },
   };
 
@@ -366,7 +366,7 @@
     const el = container();
     if (!el) return;
     if (!st.exercises.length) {
-      el.innerHTML = `<div class="m-card m-loading">Carregando Quíron Treinos 2.0 (73 exercícios, bands e 7 árvores)...</div>`;
+      el.innerHTML = MaestriAPI.skeletonHtml(3);
     }
     try {
       const [exs, tpls, sess, eqs, trees, bio] = await Promise.all([
@@ -618,10 +618,10 @@
     const { esc, aiBtnAttrs } = MaestriAPI;
 
     const tabs = [
-      { id: "log", label: "Executar Treino" },
-      { id: "trees", label: `Skill Trees (${st.exercises.length})` },
-      { id: "history", label: "Histórico & PRs" },
-      { id: "crud", label: `Templates (${st.templates.length}) & Equip.` },
+      { id: "log", label: "Treino de hoje" },
+      { id: "trees", label: `Evolução (${st.exercises.length})` },
+      { id: "history", label: "Histórico" },
+      { id: "crud", label: "Modelos e equipamentos" },
     ];
 
     let body = "";
@@ -631,27 +631,23 @@
     else body = renderCrudTab();
 
     el.innerHTML = `
-      <div class="m-coach-banner" style="margin-bottom:14px">
-        <div>
-          <strong style="font-size:0.95rem">Quíron AI • Treinos &amp; Progressão (P/E)</strong>
-          <div class="m-xs">Peso corporal ativo: <strong>${MaestriAPI.fmt.num(st.bodyweightKg, 1)} kg</strong> • 7 árvores de calistenia • Adaptação, Debriefing, Roadmap e Troca ao vivo.</div>
+      <div class="m-row-between" style="margin-bottom:14px">
+        <div class="m-subtabs" style="margin-bottom:0;border-bottom:none">
+          ${tabs.map((t) => `
+            <button type="button" class="m-subtab-btn ${st.subtab === t.id ? "active" : ""}" onclick="MaestriWorkouts.switchSubtab('${t.id}')">
+              ${esc(t.label)}
+            </button>
+          `).join("")}
         </div>
-        <div class="m-row" style="gap:6px">
-          <button type="button" class="small btn-ai" onclick="MaestriWorkouts.openAdaptModal()">Adaptar Treino Hoje</button>
-          <button type="button" class="small" ${aiBtnAttrs("Revisão Semanal Treinos")} onclick="MaestriWorkouts.runWeeklyReview()">Revisão Semanal</button>
-          <button type="button" class="small" onclick="MaestriWorkouts.openCoachChat('', false)">Chat Quíron Treinos</button>
+        <div class="m-row">
+          <button type="button" class="small btn-ai" onclick="MaestriWorkouts.openAdaptModal()">Adaptar treino</button>
+          <button type="button" class="small" ${aiBtnAttrs("Resumo da semana")} onclick="MaestriWorkouts.runWeeklyReview()">Resumo da semana</button>
+          <button type="button" class="small ghost" onclick="MaestriWorkouts.openCoachChat('', false)">Perguntar ao Quíron</button>
         </div>
       </div>
 
-      ${st.aiWeeklyResult ? `<div style="margin-bottom:14px">${MaestriAPI.renderAiResultHtml("Revisão Semanal Treino × Dieta × Peso (Quíron AI)", st.aiWeeklyResult)}</div>` : ""}
+      ${st.aiWeeklyResult ? `<div style="margin-bottom:16px">${MaestriAPI.renderAiResultHtml("Resumo semanal de treinos", st.aiWeeklyResult)}</div>` : ""}
 
-      <div class="m-subtabs">
-        ${tabs.map((t) => `
-          <button type="button" class="m-subtab-btn ${st.subtab === t.id ? "active" : ""}" onclick="MaestriWorkouts.switchSubtab('${t.id}')">
-            ${esc(t.label)}
-          </button>
-        `).join("")}
-      </div>
       <div class="m-stack">${body}</div>
     `;
 
@@ -668,11 +664,11 @@
     const { esc, aiBtnAttrs, renderAiResultHtml } = MaestriAPI;
 
     const modalityChips = [
-      { id: "calistenia", label: "💪 Calistenia" },
-      { id: "circuito_chuva", label: "🌧️ Circuito Chuva" },
-      { id: "mobilidade", label: "🧘 Mobilidade / Pré-Hab" },
-      { id: "corrida", label: "🏃 Corrida (5 km)" },
-      { id: "futebol", label: "⚽ Futebol" },
+      { id: "calistenia", label: "Calistenia" },
+      { id: "circuito_chuva", label: "Circuito em casa" },
+      { id: "mobilidade", label: "Mobilidade" },
+      { id: "corrida", label: "Corrida" },
+      { id: "futebol", label: "Futebol" },
     ];
 
     const isStrengthFlow = ["calistenia", "circuito_chuva", "mobilidade"].includes(st.modality);
@@ -680,21 +676,18 @@
     const hasMasteryUnlock = mEv && ((mEv.newly_mastered && mEv.newly_mastered.length) || (mEv.newly_unlocked && mEv.newly_unlocked.length));
 
     return `
-      <!-- Seletor de Modalidade & Data -->
-      <div class="m-card">
-        <div class="m-row-between">
-          <div class="chip-group">
-            ${modalityChips.map((m) => `
-              <button type="button" class="chip ${st.modality === m.id ? "active" : ""}" onclick="MaestriWorkouts.setModality('${m.id}')">
-                ${m.label}
-              </button>
-            `).join("")}
-          </div>
-          <div class="m-row">
-            <label class="m-xs" for="wkSessionDate">Data:</label>
-            <input type="date" id="wkSessionDate" value="${esc(st.sessionDate)}" style="width:auto;padding:5px 9px"
-              onchange="MaestriWorkouts.setSessionDate(this.value)" />
-          </div>
+      <div class="m-row-between">
+        <div class="chip-group">
+          ${modalityChips.map((m) => `
+            <button type="button" class="chip ${st.modality === m.id ? "active" : ""}" onclick="MaestriWorkouts.setModality('${m.id}')">
+              ${m.label}
+            </button>
+          `).join("")}
+        </div>
+        <div class="m-row">
+          <span class="m-xs">Peso atual: ${MaestriAPI.fmt.num(st.bodyweightKg, 1)} kg</span>
+          <input type="date" id="wkSessionDate" aria-label="Data do treino" value="${esc(st.sessionDate)}" style="width:auto;padding:5px 9px"
+            onchange="MaestriWorkouts.setSessionDate(this.value)" />
         </div>
       </div>
 
@@ -702,11 +695,11 @@
         <div class="m-mastery-banner">
           <div class="m-row-between">
             <div>
-              <strong>🏆 MASTERY GATE DESBLOQUEADO!</strong>
-              ${mEv.newly_mastered && mEv.newly_mastered.length ? `<div class="m-xs" style="color:#fef3c7;margin-top:3px">★ Dominado(s): <strong>${esc(mEv.newly_mastered.map((x) => x.name || x).join(", "))}</strong></div>` : ""}
-              ${mEv.newly_unlocked && mEv.newly_unlocked.length ? `<div class="m-xs" style="color:#bbf7d0;margin-top:2px">🔓 Novo(s) exercício(s) liberado(s) na árvore: <strong>${esc(mEv.newly_unlocked.map((x) => x.name || x).join(", "))}</strong></div>` : ""}
+              <strong>Novo nível desbloqueado</strong>
+              ${mEv.newly_mastered && mEv.newly_mastered.length ? `<div class="m-xs" style="margin-top:3px">Dominado: <strong>${esc(mEv.newly_mastered.map((x) => x.name || x).join(", "))}</strong></div>` : ""}
+              ${mEv.newly_unlocked && mEv.newly_unlocked.length ? `<div class="m-xs" style="margin-top:2px">Liberado: <strong>${esc(mEv.newly_unlocked.map((x) => x.name || x).join(", "))}</strong></div>` : ""}
             </div>
-            <button type="button" class="small" onclick="MaestriWorkouts.switchSubtab('trees')">🌳 Ver Skill Trees</button>
+            <button type="button" class="small" onclick="MaestriWorkouts.switchSubtab('trees')">Ver evolução</button>
           </div>
         </div>
       ` : ""}
@@ -714,15 +707,15 @@
       ${st.lastSavedSessionId ? `
         <div class="m-alert m-alert-ok">
           <div>
-            <strong>✓ Sessão #${st.lastSavedSessionId} salva!</strong> Quer o debriefing cirúrgico de P/E e ajuste de bands?
+            <strong>Treino salvo.</strong> Quer ver uma análise do esforço e da execução?
           </div>
-          <button type="button" class="small btn-ai" ${aiBtnAttrs("Debriefing Cirúrgico IA")} onclick="MaestriWorkouts.runAiDebrief(${st.lastSavedSessionId})">
-            🔬 IA Debriefing Cirúrgico
+          <button type="button" class="small btn-ai" ${aiBtnAttrs("Analisar treino")} onclick="MaestriWorkouts.runAiDebrief(${st.lastSavedSessionId})">
+            Analisar treino
           </button>
         </div>
       ` : ""}
 
-      ${st.aiDebriefResult ? renderAiResultHtml("Debriefing Cirúrgico P/E (Quíron AI)", st.aiDebriefResult) : ""}
+      ${st.aiDebriefResult ? renderAiResultHtml("Análise do treino", st.aiDebriefResult) : ""}
 
       ${isStrengthFlow ? renderStrengthLiveForm() : ""}
       ${st.modality === "corrida" ? renderRunningForm() : ""}
@@ -742,18 +735,18 @@
       <!-- HUD Sticky Sempre Visível (Cronômetro + Descanso + Progresso + Salvar) -->
       <div class="m-timer-bar ${restSec > 0 ? "is-resting" : ""}" id="wkTimerHud">
         <div>
-          <div class="m-xs m-hud-label" style="text-transform:uppercase">Sessão ${st.draftRestored ? `<span class="m-badge ok" style="margin-left:4px">Salvo automático</span>` : ""}</div>
+          <div class="q-metric-label m-hud-label">Tempo ${st.draftRestored ? `<span class="m-badge ok" style="margin-left:4px">Salvo</span>` : ""}</div>
           <div class="m-row" style="margin-top:2px;gap:5px">
             <span class="m-timer-display" id="wkSessionTimer">${fmt.duration(elapsedSec)}</span>
             <button type="button" class="small ${st.sessionTimerRunning ? "btn-warn" : "primary"}" onclick="MaestriWorkouts.toggleSessionTimer()">
               ${st.sessionTimerRunning ? "Pausar" : "Iniciar"}
             </button>
-            <button type="button" class="small" title="Zerar cronômetro" onclick="MaestriWorkouts.resetSessionTimer()">↺</button>
+            <button type="button" class="small ghost" title="Zerar cronômetro" onclick="MaestriWorkouts.resetSessionTimer()">${MaestriAPI.icon("refresh", "sm")}</button>
           </div>
         </div>
 
         <div>
-          <div class="m-xs m-hud-label" style="text-transform:uppercase">Descanso Regressivo</div>
+          <div class="q-metric-label m-hud-label">Descanso</div>
           <div class="m-row" style="margin-top:2px;gap:4px">
             <span class="m-rest-display ${restSec === 0 ? "done" : ""}" id="wkRestTimer">
               ${restSec > 0 ? fmt.duration(restSec) : "Pronto"}
@@ -761,7 +754,7 @@
             ${restSec > 0 ? `
               <button type="button" class="small" onclick="MaestriWorkouts.adjustRestTimer(-15)">-15s</button>
               <button type="button" class="small" onclick="MaestriWorkouts.adjustRestTimer(15)">+15s</button>
-              <button type="button" class="small danger" onclick="MaestriWorkouts.stopRestTimer()">✕</button>
+              <button type="button" class="small danger" title="Parar descanso" onclick="MaestriWorkouts.stopRestTimer()">${MaestriAPI.icon("x", "sm")}</button>
             ` : `
               <button type="button" class="small" onclick="MaestriWorkouts.startRestTimer(60)">60s</button>
               <button type="button" class="small" onclick="MaestriWorkouts.startRestTimer(90)">90s</button>
@@ -774,7 +767,7 @@
         <div class="m-hud-progress">
           <div class="m-hud-progress-bar-wrap">
             <div class="m-row-between m-xs">
-              <span class="m-hud-label" style="text-transform:uppercase">Progresso</span>
+              <span class="m-hud-label">Séries</span>
               <strong class="m-num" id="wkHudProgressText">${stats.doneSets}/${stats.totalSets} (${stats.pct}%)</strong>
             </div>
             <div class="m-progress slim" style="margin-top:3px">
@@ -782,21 +775,21 @@
             </div>
           </div>
           <div class="m-row" style="gap:5px">
-            <button type="button" class="small btn-ok" style="flex:1;justify-content:center" onclick="MaestriWorkouts.saveStrengthSession()">
+            <button type="button" class="small primary" style="flex:1;justify-content:center" onclick="MaestriWorkouts.saveStrengthSession()">
               Finalizar${stats.doneSets > 0 ? ` (${stats.doneSets})` : ""}
             </button>
-            ${isWorkoutActiveInProgress() ? `<button type="button" class="small danger" title="Descartar rascunho em andamento" onclick="MaestriWorkouts.discardDraft()">✕</button>` : ""}
+            ${isWorkoutActiveInProgress() ? `<button type="button" class="small danger" title="Descartar treino em andamento" onclick="MaestriWorkouts.discardDraft()">${MaestriAPI.icon("x", "sm")}</button>` : ""}
           </div>
         </div>
       </div>
 
-      <!-- Template & Adicionar Exercício -->
+      <!-- Modelo & Adicionar Exercício -->
       <div class="m-card">
         <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
           <div class="field">
-            <label>Template (${st.templates.length} disponíveis)</label>
+            <label>Modelo de treino</label>
             <select onchange="MaestriWorkouts.applyTemplate(this.value)">
-              <option value="">Personalizado / Montado pelo Quíron</option>
+              <option value="">Personalizado</option>
               ${st.templates.map((t) => `
                 <option value="${esc(t.id)}" ${st.selectedTemplateId === t.id ? "selected" : ""}>
                   ${esc(t.name)}${t.estimated_duration_min ? ` (~${t.estimated_duration_min}m)` : ""}
@@ -805,49 +798,49 @@
             </select>
           </div>
           <div class="field">
-            <label>Título da Sessão</label>
-            <input type="text" id="wkCalTitle" value="${esc(st.sessionTitle)}" placeholder="Ex.: Superiores Completo c/ Bands"
+            <label>Nome do treino</label>
+            <input type="text" id="wkCalTitle" value="${esc(st.sessionTitle)}" placeholder="Ex.: Superiores completo"
               oninput="MaestriWorkouts.setSessionField('sessionTitle', this.value)" />
           </div>
           <div class="field">
-            <label>Adicionar Exercício (73 na base)</label>
+            <label>Adicionar exercício</label>
             <div class="m-row" style="flex-wrap:nowrap">
               <select id="wkAddExSelect" style="flex:1">
-                ${st.exercises.map((e) => `<option value="${esc(e.id)}">[Nv${e.level || 1}] ${esc(e.name)}</option>`).join("")}
+                ${st.exercises.map((e) => `<option value="${esc(e.id)}">[Nível ${e.level || 1}] ${esc(e.name)}</option>`).join("")}
               </select>
-              <button type="button" class="small primary" onclick="MaestriWorkouts.addExerciseBlock()">+ Add</button>
+              <button type="button" class="small primary" onclick="MaestriWorkouts.addExerciseBlock()">+ Adicionar</button>
             </div>
           </div>
         </div>
 
         ${st.liveRationale ? `
-          <div class="m-alert m-alert-info" style="margin-top:10px">
-            <div><strong>🏹 Racional Quíron AI:</strong> ${esc(st.liveRationale)}</div>
+          <div class="m-alert m-alert-info" style="margin-top:12px">
+            <div><strong>Plano sugerido:</strong> ${esc(st.liveRationale)}</div>
           </div>
         ` : ""}
 
         ${anyAlert ? `
-          <div class="m-alert m-alert-danger" style="margin-top:10px">
-            <div><strong>⚠️ Alerta Técnico (P ≥ 9 e E ≤ 6):</strong> Sobrecarga com perda técnica detectada. Reduza carga/use Band de assistência para restaurar E ≥ 8.</div>
+          <div class="m-alert m-alert-danger" style="margin-top:12px">
+            <div><strong>Atenção à técnica:</strong> esforço muito alto com queda na execução. Reduza a carga ou use elástico de ajuda para manter o movimento limpo.</div>
           </div>
         ` : ""}
       </div>
 
-      <!-- Blocos de Exercícios (Bands + Carga Efetiva + Ghost + Swap IA) -->
+      <!-- Blocos de Exercícios -->
       <div class="m-stack">
         ${st.blocks.length ? st.blocks.map((blk, bIdx) => renderExerciseBlock(blk, bIdx, bands)).join("")
-          : `<div class="m-card m-muted">Selecione um template, clique em "⚡ Adaptar Treino Hoje" ou adicione exercícios acima.</div>`}
+          : `<div class="m-card m-muted">Escolha um modelo de treino, clique em "Adaptar treino" ou adicione exercícios acima.</div>`}
       </div>
 
       <div class="m-card">
         <div class="field">
-          <label>Notas da Sessão (sensação articular, fadiga, ajustes de band)</label>
-          <textarea class="m-textarea" placeholder="Ex.: Ombro esquerdo ok com aquecimento; Pull-up quase fechando 4x10 E>=8..."
+          <label>Observações do treino</label>
+          <textarea class="m-textarea" placeholder="Ex.: Ombro ok com aquecimento; barra fixa quase fechando 4x10..."
             oninput="MaestriWorkouts.setSessionField('sessionNotes', this.value)">${esc(st.sessionNotes)}</textarea>
         </div>
         <div class="m-row-between" style="margin-top:12px">
-          <span class="m-xs">Mastery Gate: 2 sessões consecutivas no critério com E ≥ 8 → Dominado + desbloqueia próxima skill da árvore.</span>
-          <button type="button" class="primary" onclick="MaestriWorkouts.saveStrengthSession()">💾 Finalizar &amp; Salvar Sessão</button>
+          <span class="m-xs">2 treinos seguidos batendo a meta com boa execução liberam o próximo nível.</span>
+          <button type="button" class="primary" onclick="MaestriWorkouts.saveStrengthSession()">Finalizar e salvar</button>
         </div>
       </div>
     `;
@@ -881,38 +874,38 @@
           <div class="m-row" style="gap:6px">
             <span class="m-lvl-pill l${blk.level || 1}">Nv ${blk.level || 1}</span>
             <strong>${esc(blk.exercise_name)}</strong>
-            <span class="m-badge ${allDone ? "ok" : doneInBlock > 0 ? "info" : ""}">${allDone ? "✓ Concluído" : `${doneInBlock}/${blk.sets.length} feitas`}</span>
-            ${targetRange ? `<span class="m-badge info">${esc(targetRange)} • P${blk.target_p || 8} / E≥${blk.target_e || 8}</span>` : ""}
-            ${blk.tempo && blk.tempo !== "0-0-0-0" ? `<span class="m-badge">Tempo ${esc(blk.tempo)}</span>` : ""}
+            <span class="m-badge ${allDone ? "ok" : doneInBlock > 0 ? "info" : ""}">${allDone ? "Concluído" : `${doneInBlock}/${blk.sets.length}`}</span>
+            ${targetRange ? `<span class="m-badge">${esc(targetRange)}</span>` : ""}
+            ${blk.tempo && blk.tempo !== "0-0-0-0" ? `<span class="m-xs">Ritmo ${esc(blk.tempo)}</span>` : ""}
           </div>
           <div class="m-row" style="gap:5px">
-            <button type="button" class="small" title="Timer de descanso do exercício" onclick="MaestriWorkouts.startRestTimer(${blk.rest_sec || 90})">⏱ ${blk.rest_sec || 90}s</button>
-            <button type="button" class="small btn-ai" title="Substituir exercício em tempo real com Quíron AI" onclick="MaestriWorkouts.openSwapModal(${bIdx})">Trocar</button>
+            <button type="button" class="small" title="Iniciar descanso" onclick="MaestriWorkouts.startRestTimer(${blk.rest_sec || 90})">${MaestriAPI.icon("clock", "sm")} ${blk.rest_sec || 90}s</button>
+            <button type="button" class="small" title="Substituir exercício" onclick="MaestriWorkouts.openSwapModal(${bIdx})">Trocar</button>
             <button type="button" class="small" onclick="MaestriWorkouts.addSet(${bIdx})">+ Série</button>
-            <button type="button" class="small danger" title="Remover exercício" onclick="MaestriWorkouts.removeBlock(${bIdx})">✕</button>
+            <button type="button" class="small danger" title="Remover exercício" onclick="MaestriWorkouts.removeBlock(${bIdx})">${MaestriAPI.icon("x", "sm")}</button>
           </div>
         </div>
 
         ${blk.cues || blk.mastery_criteria ? `
-          <div class="m-xs" style="margin-top:5px;color:var(--text-soft)">
+          <div class="m-xs" style="margin-top:6px">
             ${blk.cues ? `${esc(blk.cues)}` : ""}
-            ${blk.mastery_criteria ? ` <span class="m-badge ok" style="margin-left:4px">Gate: ${esc(blk.mastery_criteria)}</span>` : ""}
+            ${blk.mastery_criteria ? ` <span class="m-badge ok" style="margin-left:4px">Meta: ${esc(blk.mastery_criteria)}</span>` : ""}
           </div>
         ` : ""}
 
-        <div class="m-ghost-box"><strong>Última sessão:</strong> ${esc(ghostText)}</div>
+        <div class="m-ghost-box"><strong>Último treino:</strong> ${esc(ghostText)}</div>
 
-        <div class="m-set-row-v2" style="border-bottom:1px solid var(--border);padding-bottom:4px;font-size:0.68rem;color:var(--muted);text-transform:uppercase;font-weight:700">
+        <div class="m-set-row-v2" style="border-bottom:1px solid var(--border);padding-bottom:6px;font-size:11px;color:var(--text-tertiary);font-weight:600">
           <span>Feito</span>
           <span>#</span>
           <span>${unitLbl}</span>
-          <span class="m-set-hide-sm">Modo Band</span>
-          <span class="m-set-hide-sm">Band</span>
+          <span class="m-set-hide-sm">Elástico</span>
+          <span class="m-set-hide-sm">Tensão</span>
           <span class="m-set-hide-sm">Extra kg</span>
-          <span>P (1–10)</span>
-          <span>E (1–10)</span>
-          <span class="m-set-hide-sm">Efetivo</span>
-          <span>Zona</span>
+          <span title="Esforço percebido de 1 a 10">Esforço</span>
+          <span title="Qualidade do movimento de 1 a 10">Execução</span>
+          <span class="m-set-hide-sm">Carga</span>
+          <span>Situação</span>
           <span></span>
         </div>
 
@@ -922,39 +915,39 @@
           const effKg = computeEffectiveLoad(s.band_mode, s.band_id, s.extra_load_kg);
           const bandObj = findBand(s.band_id);
           const isDone = Boolean(s.completed);
-          const restHint = s.actual_rest_sec ? `Descanso real: ${fmt.duration(s.actual_rest_sec)}` : "Marcar série concluída (inicia descanso automático)";
+          const restHint = s.actual_rest_sec ? `Descanso: ${fmt.duration(s.actual_rest_sec)}` : "Marcar série concluída";
           return `
             <div class="m-set-row-v2 zone-${zone} ${isDone ? "is-completed" : ""}">
               <button type="button" class="m-set-check-btn ${isDone ? "done" : ""}" title="${esc(restHint)}"
-                onclick="MaestriWorkouts.toggleSetCompleted(${bIdx},${sIdx})">${isDone ? "✓" : ""}</button>
-              <span class="m-xs mono" title="${s.actual_rest_sec ? `Descanso ${fmt.duration(s.actual_rest_sec)}` : ""}">#${sIdx + 1}</span>
+                onclick="MaestriWorkouts.toggleSetCompleted(${bIdx},${sIdx})">${isDone ? MaestriAPI.icon("check", "sm") : ""}</button>
+              <span class="m-xs mono" title="${s.actual_rest_sec ? `Descanso ${fmt.duration(s.actual_rest_sec)}` : ""}">${sIdx + 1}</span>
               <input type="number" min="0" max="600" value="${s.reps_or_sec}" title="${unitLbl}"
                 onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'reps_or_sec',Number(this.value))" />
               <select class="m-set-hide-sm" onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'band_mode',this.value)">
                 <option value="nenhum" ${s.band_mode === "nenhum" ? "selected" : ""}>Livre</option>
-                <option value="assistencia" ${s.band_mode === "assistencia" ? "selected" : ""}>Assist. (-)</option>
-                <option value="resistencia" ${s.band_mode === "resistencia" ? "selected" : ""}>Resist. (+)</option>
+                <option value="assistencia" ${s.band_mode === "assistencia" ? "selected" : ""}>Ajuda (-)</option>
+                <option value="resistencia" ${s.band_mode === "resistencia" ? "selected" : ""}>Peso (+)</option>
               </select>
               <select class="m-set-hide-sm" ${s.band_mode === "nenhum" ? "disabled" : ""} onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'band_id',this.value)">
-                <option value="">Sem band</option>
+                <option value="">Sem elástico</option>
                 ${bands.map((b) => `
                   <option value="${esc(b.id)}" ${s.band_id === b.id ? "selected" : ""}>
                     ${esc(b.name)} (${b.band_tension_min_kg}-${b.band_tension_max_kg}kg)${!b.available ? " [indisp]" : ""}
                   </option>
                 `).join("")}
               </select>
-              <input class="m-set-hide-sm" type="number" step="0.5" min="0" max="150" value="${s.extra_load_kg}" title="Carga extra (kg)"
+              <input class="m-set-hide-sm" type="number" step="0.5" min="0" max="150" value="${s.extra_load_kg}" title="Peso extra (kg)"
                 onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'extra_load_kg',Number(this.value))" />
-              <input type="number" step="0.5" min="1" max="10" value="${s.rpe_p}" title="Esforço P (RPE)"
+              <input type="number" step="0.5" min="1" max="10" value="${s.rpe_p}" title="Esforço (1 a 10)"
                 onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'rpe_p',Number(this.value))" />
-              <input type="number" step="0.5" min="1" max="10" value="${s.exec_e}" title="Execução E"
+              <input type="number" step="0.5" min="1" max="10" value="${s.exec_e}" title="Execução (1 a 10)"
                 onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'exec_e',Number(this.value))" />
               <span class="m-set-hide-sm m-xs m-num" style="display:inline-flex;align-items:center;gap:4px">
                 ${bandObj && s.band_mode !== "nenhum" && bandObj.band_color ? `<span class="m-band-dot" style="background:${esc(bandObj.band_color)}"></span>` : ""}
-                <strong>${fmt.num(effKg, 1)}kg</strong>
+                <strong>${fmt.num(effKg, 1)} kg</strong>
               </span>
               <span class="m-zone-pill ${zm.cls}">${isDone && s.actual_rest_sec ? `${zm.label} · ${fmt.duration(s.actual_rest_sec)}` : zm.label}</span>
-              <button type="button" class="small danger" title="Remover série" onclick="MaestriWorkouts.removeSet(${bIdx},${sIdx})">✕</button>
+              <button type="button" class="small danger" title="Remover série" onclick="MaestriWorkouts.removeSet(${bIdx},${sIdx})">${MaestriAPI.icon("x", "sm")}</button>
             </div>
           `;
         }).join("")}
@@ -970,8 +963,8 @@
     return `
       <div class="m-card">
         <div class="m-card-head">
-          <h2>🏃 Registrar Corrida (Meta 5 km • Cardio Log)</h2>
-          <span class="m-badge info" id="wkPacePreview">Pace automático: ${paceStr}</span>
+          <h2>Registrar corrida</h2>
+          <span class="m-badge info" id="wkPacePreview">Ritmo: ${paceStr}</span>
         </div>
 
         <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
@@ -980,52 +973,52 @@
             <input type="number" step="0.1" min="0" value="${st.runDist}" oninput="MaestriWorkouts.updateRunField('runDist', this.value)" />
           </div>
           <div class="field">
-            <label>Tempo Total (minutos)</label>
+            <label>Tempo (minutos)</label>
             <input type="number" step="0.5" min="0" value="${st.runDur}" oninput="MaestriWorkouts.updateRunField('runDur', this.value)" />
           </div>
           <div class="field">
-            <label>Intensidade P (RPE 1–10)</label>
+            <label>Esforço (1–10)</label>
             <input type="number" step="0.5" min="1" max="10" value="${st.runP}" oninput="MaestriWorkouts.updateRunField('runP', this.value)" />
           </div>
           <div class="field">
-            <label>Superfície</label>
+            <label>Terreno</label>
             <select onchange="MaestriWorkouts.updateRunField('runSurface', this.value)">
               ${["asfalto", "orla", "esteira", "trilha", "pista"].map((sf) => `<option value="${sf}" ${st.runSurface === sf ? "selected" : ""}>${sf}</option>`).join("")}
             </select>
           </div>
         </div>
 
-        <div style="margin-top:12px;padding:11px 13px;border-radius:10px;background:rgba(212,163,89,0.06);border:1px solid rgba(212,163,89,0.26)">
+        <div class="m-card-tight" style="margin-top:14px">
           <div class="m-row-between">
             <label class="m-row" style="cursor:pointer">
-              <input type="checkbox" ${st.runRain ? "checked" : ""} style="width:17px;height:17px;accent-color:var(--accent)"
+              <input type="checkbox" ${st.runRain ? "checked" : ""}
                 onchange="MaestriWorkouts.updateRunField('runRain', this.checked)" />
-              <strong>🌧️ Chuva / Reagendamento (preserva streak semanal)</strong>
+              <strong>Chuva / reagendar (mantém sua sequência semanal)</strong>
             </label>
-            <div class="m-row" style="gap:6px">
-              <button type="button" class="small" onclick="MaestriWorkouts.startTemplateNow('tpl_rainy_cardio')">🌧️ Abrir Plano B Indoor</button>
-              <button type="button" class="small btn-ai" ${aiBtnAttrs("Reagendar 5km IA")} onclick="MaestriWorkouts.runAiRainReschedule()">
-                ✨ IA Reagendar 5km
+            <div class="m-row">
+              <button type="button" class="small" onclick="MaestriWorkouts.startTemplateNow('tpl_rainy_cardio')">Treino em casa</button>
+              <button type="button" class="small btn-ai" ${aiBtnAttrs("Reagendar corrida")} onclick="MaestriWorkouts.runAiRainReschedule()">
+                Reagendar com Quíron
               </button>
             </div>
           </div>
           ${st.runRain ? `
             <div class="field" style="margin-top:10px">
-              <label>Nota do Reagendamento</label>
-              <input type="text" value="${esc(st.runRainNote)}" oninput="MaestriWorkouts.updateRunField('runRainNote', this.value)" placeholder="Ex.: Chuva forte — substituído por Circuito Indoor c/ Bands" />
+              <label>Motivo</label>
+              <input type="text" value="${esc(st.runRainNote)}" oninput="MaestriWorkouts.updateRunField('runRainNote', this.value)" placeholder="Ex.: Chuva forte — trocado por circuito em casa" />
             </div>
           ` : ""}
         </div>
 
-        ${st.aiRainResult ? `<div style="margin-top:12px">${renderAiResultHtml("Reagendamento Inteligente 5km (Quíron AI)", st.aiRainResult)}</div>` : ""}
+        ${st.aiRainResult ? `<div style="margin-top:12px">${renderAiResultHtml("Sugestão para reagendar corrida", st.aiRainResult)}</div>` : ""}
 
         <div class="field" style="margin-top:12px">
-          <label>Notas da Corrida</label>
-          <textarea class="m-textarea" oninput="MaestriWorkouts.updateRunField('runNotes', this.value)" placeholder="Percurso, respiração, canelite...">${esc(st.runNotes)}</textarea>
+          <label>Observações</label>
+          <textarea class="m-textarea" oninput="MaestriWorkouts.updateRunField('runNotes', this.value)" placeholder="Percurso, respiração, cansaço...">${esc(st.runNotes)}</textarea>
         </div>
 
-        <div class="m-row" style="justify-content:flex-end;margin-top:12px">
-          <button type="button" class="primary" onclick="MaestriWorkouts.saveRunningSession()">💾 Salvar Corrida</button>
+        <div class="m-row" style="justify-content:flex-end;margin-top:14px">
+          <button type="button" class="primary" onclick="MaestriWorkouts.saveRunningSession()">Salvar corrida</button>
         </div>
       </div>
     `;
@@ -1036,8 +1029,8 @@
     return `
       <div class="m-card">
         <div class="m-card-head">
-          <h2>⚽ Registrar Futebol (Cardio Log)</h2>
-          <span class="m-xs">Computa desgaste de pernas e frequência semanal</span>
+          <h2>Registrar futebol</h2>
+          <span class="m-xs">Conta para o desgaste das pernas na semana</span>
         </div>
         <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
           <div class="field">
@@ -1045,22 +1038,22 @@
             <input type="number" step="5" min="5" value="${st.futDur}" oninput="MaestriWorkouts.setSessionField('futDur', Number(this.value))" />
           </div>
           <div class="field">
-            <label>Intensidade P (RPE 1–10)</label>
+            <label>Esforço (1–10)</label>
             <input type="number" step="0.5" min="1" max="10" value="${st.futP}" oninput="MaestriWorkouts.setSessionField('futP', Number(this.value))" />
           </div>
           <div class="field">
-            <label>Superfície</label>
+            <label>Quadra / campo</label>
             <select onchange="MaestriWorkouts.setSessionField('futSurface', this.value)">
               ${["society", "campo", "futsal", "areia"].map((sf) => `<option value="${sf}" ${st.futSurface === sf ? "selected" : ""}>${sf}</option>`).join("")}
             </select>
           </div>
           <div class="field full">
-            <label>Notas</label>
-            <textarea class="m-textarea" oninput="MaestriWorkouts.setSessionField('futNotes', this.value)" placeholder="Ritmo, sprints, desgaste posterior de coxa...">${esc(st.futNotes)}</textarea>
+            <label>Observações</label>
+            <textarea class="m-textarea" oninput="MaestriWorkouts.setSessionField('futNotes', this.value)" placeholder="Ritmo, cansaço nas pernas...">${esc(st.futNotes)}</textarea>
           </div>
         </div>
-        <div class="m-row" style="justify-content:flex-end;margin-top:12px">
-          <button type="button" class="primary" onclick="MaestriWorkouts.saveFootballSession()">💾 Salvar Futebol</button>
+        <div class="m-row" style="justify-content:flex-end;margin-top:14px">
+          <button type="button" class="primary" onclick="MaestriWorkouts.saveFootballSession()">Salvar futebol</button>
         </div>
       </div>
     `;
@@ -1151,7 +1144,7 @@
   function renderVisualSkillNode(e, treeId) {
     const { esc, fmt } = MaestriAPI;
     const status = e.status || "desbloqueado";
-    const statusIcon = status === "dominado" ? "🏆" : (status === "em_progresso" ? "⚡" : (status === "bloqueado_meta_futura" ? "🔒" : "🔓"));
+    const statusInfo = STATUS_META[status] || STATUS_META.desbloqueado;
     const best = e.best_set;
     const unit = e.metric_type === "tempo_seg" ? "s" : "r";
     const hasBand = e.band_usage && e.band_usage !== "nenhum";
@@ -1161,23 +1154,23 @@
         onclick="MaestriWorkouts.openSkillNodeModal('${esc(e.id)}')">
         <div class="m-st-node-top">
           <span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span>
-          <span class="m-st-status-ico" title="${esc((STATUS_META[status] || STATUS_META.desbloqueado).label)}">${statusIcon}</span>
+          <span class="m-badge ${statusInfo.cls}">${esc(statusInfo.label)}</span>
         </div>
         <div class="m-st-node-name">${esc(e.name)}</div>
         <div class="m-st-node-meta">
-          ${e.mastery_criteria ? `<span>🎯 ${esc(e.mastery_criteria)}</span>` : ""}
-          ${hasBand ? `<span class="m-st-band-tag">🎗️ ${esc(e.band_usage)}</span>` : ""}
+          ${e.mastery_criteria ? `<span>Meta: ${esc(e.mastery_criteria)}</span>` : ""}
+          ${hasBand ? `<span class="m-st-band-tag">Elástico: ${esc(e.band_usage)}</span>` : ""}
         </div>
         ${best ? `
           <div class="m-st-node-pr">
-            PR <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>${e.avg_e ? ` • E ${fmt.num(e.avg_e, 1)}` : ""}
+            Melhor: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>${e.avg_e ? ` · Execução ${fmt.num(e.avg_e, 1)}` : ""}
           </div>
         ` : ""}
         <div class="m-st-node-actions">
-          <button type="button" class="small primary" title="Iniciar exercício agora"
-            onclick="event.stopPropagation(); MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">▶ Treinar</button>
-          <button type="button" class="small btn-ai" title="Gerar Roadmap 4 Semanas com Quíron AI"
-            onclick="event.stopPropagation(); MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">🗺️</button>
+          <button type="button" class="small primary" title="Adicionar ao treino de hoje"
+            onclick="event.stopPropagation(); MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">Treinar</button>
+          <button type="button" class="small" title="Plano de 4 semanas com Quíron"
+            onclick="event.stopPropagation(); MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">Plano 4s</button>
         </div>
       </div>
     `;
@@ -1189,7 +1182,6 @@
     const { layers, edges, accessories } = buildTreeLayers(allEx);
     const hasFilter = filteredIds !== null;
 
-    // Se todos os nós da árvore foram filtrados fora, oculta a árvore
     if (hasFilter && !allEx.some((e) => filteredIds.has(e.id))) return "";
 
     const edgesAttr = esc(JSON.stringify(edges));
@@ -1199,12 +1191,12 @@
       <div class="m-card m-st-card">
         <div class="m-card-head">
           <div>
-            <h3>🌳 ${esc(t.label || TREE_LABELS[treeId] || treeId)}</h3>
-            <div class="m-xs">Clique em qualquer nó para ver dicas técnicas, mudar status ou gerar Roadmap 4 semanas</div>
+            <h3>${esc(t.label || TREE_LABELS[treeId] || treeId)}</h3>
+            <div class="m-xs">Clique em qualquer exercício para ver dicas, mudar o status ou montar um plano de 4 semanas</div>
           </div>
           <div class="m-row" style="gap:6px">
-            <span class="m-badge ok">🏆 ${t.mastered || 0} / ${t.total || 0} dominados</span>
-            <span class="m-badge info">🔓 ${t.unlocked || 0} liberados</span>
+            <span class="m-badge ok">${t.mastered || 0} / ${t.total || 0} dominados</span>
+            <span class="m-badge">${t.unlocked || 0} liberados</span>
           </div>
         </div>
 
@@ -1229,8 +1221,8 @@
 
         ${accessories.length ? `
           <div class="m-st-accessories">
-            <div class="m-xs" style="font-weight:700;text-transform:uppercase;margin-bottom:8px;color:var(--muted)">
-              ⚡ Complementos &amp; Acessórios desta Árvore (${accessories.length})
+            <div class="q-metric-label" style="margin-bottom:8px">
+              Exercícios complementares (${accessories.length})
             </div>
             <div class="m-st-acc-grid">
               ${accessories.filter((e) => !hasFilter || filteredIds.has(e.id)).map((e) => renderVisualSkillNode(e, treeId)).join("")}
@@ -1242,6 +1234,7 @@
   }
 
   function drawAllSkillTreeConnectors() {
+    const c = MaestriAPI.chartTheme();
     const canvases = document.querySelectorAll(".m-st-canvas[data-st-canvas]");
     canvases.forEach((canvas) => {
       const svg = canvas.querySelector(".m-st-svg");
@@ -1273,21 +1266,21 @@
 
         const fromMastered = fromEl.classList.contains("st-dominado");
         const toLocked = toEl.classList.contains("st-bloqueado_meta_futura");
-        let stroke = "rgba(212, 163, 89, 0.62)";
+        let stroke = c.accent;
         let dash = "";
-        let width = "2.2";
+        let width = "2";
         if (fromMastered && !toLocked) {
-          stroke = "#4ea378";
-          width = "2.8";
+          stroke = c.green;
+          width = "2.5";
         } else if (toLocked) {
-          stroke = "rgba(154, 163, 178, 0.30)";
-          dash = 'stroke-dasharray="5 5"';
-          width = "1.8";
+          stroke = c.muted;
+          dash = 'stroke-dasharray="4 4"';
+          width = "1.5";
         }
 
-        paths.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" ${dash} stroke-linecap="round" />`);
-        paths.push(`<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.5" fill="${stroke}" />`);
-        paths.push(`<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="4" fill="${stroke}" />`);
+        paths.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-opacity="${toLocked ? "0.35" : "0.7"}" stroke-width="${width}" ${dash} stroke-linecap="round" />`);
+        paths.push(`<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3" fill="${stroke}" />`);
+        paths.push(`<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="3.5" fill="${stroke}" />`);
       }
       svg.innerHTML = paths.join("");
     });
@@ -1316,8 +1309,8 @@
           <div class="m-row-between">
             <div class="m-row" style="gap:6px">
               <span class="m-lvl-pill l${node.level || 1}">Nv ${node.level || 1}</span>
-              <span class="m-badge info">${esc(node.metric_type === "tempo_seg" ? "Isometria (seg)" : "Repetições")}</span>
-              ${node.default_tempo ? `<span class="m-badge">Cadência ${esc(node.default_tempo)}</span>` : ""}
+              <span class="m-badge">${esc(node.metric_type === "tempo_seg" ? "Tempo (seg)" : "Repetições")}</span>
+              ${node.default_tempo ? `<span class="m-badge">Ritmo ${esc(node.default_tempo)}</span>` : ""}
             </div>
             <select id="stNodeStatusSel" class="inline-select">
               ${Object.entries(STATUS_META).map(([k, v]) =>
@@ -1328,39 +1321,39 @@
 
           ${node.mastery_criteria ? `
             <div class="m-card-tight">
-              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:var(--accent)">Critério para Dominar (2 sessões consecutivas)</div>
-              <div style="font-size:0.95rem;font-weight:700;margin-top:3px">${esc(node.mastery_criteria)}</div>
+              <div class="q-metric-label">Meta para dominar (2 treinos seguidos)</div>
+              <div style="font-size:0.95rem;font-weight:650;margin-top:3px">${esc(node.mastery_criteria)}</div>
             </div>
           ` : ""}
 
           ${node.maestri_cues ? `
             <div class="m-card-tight">
-              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:#86efac">✓ Dicas Técnicas</div>
-              <div style="font-size:0.86rem;margin-top:4px;line-height:1.45">${esc(node.maestri_cues)}</div>
+              <div class="q-metric-label">Dicas de execução</div>
+              <div style="font-size:13px;margin-top:4px;line-height:1.5">${esc(node.maestri_cues)}</div>
             </div>
           ` : ""}
 
           <div class="m-grid-2">
             <div class="m-card-tight">
-              <div class="m-xs">Band &amp; Ancoragem</div>
-              <div style="font-weight:600;margin-top:2px">${esc(node.band_usage || "nenhum")} • ${esc(node.band_anchor || "nenhum")}</div>
+              <div class="q-metric-label">Elástico</div>
+              <div style="font-weight:600;margin-top:2px">${esc(node.band_usage || "livre")} · ${esc(node.band_anchor || "sem apoio")}</div>
             </div>
             <div class="m-card-tight">
-              <div class="m-xs">Melhor Registro (PR)</div>
+              <div class="q-metric-label">Melhor marca</div>
               <div style="font-weight:600;margin-top:2px">
-                ${best ? `${best.reps_or_sec ?? best.reps ?? 0}${unit} • Média E ${fmt.num(node.avg_e, 1)} / P ${fmt.num(node.avg_p, 1)}` : "Ainda sem registro"}
+                ${best ? `${best.reps_or_sec ?? best.reps ?? 0}${unit} · Execução ${fmt.num(node.avg_e, 1)} / Esforço ${fmt.num(node.avg_p, 1)}` : "Ainda sem registro"}
               </div>
             </div>
           </div>
 
           <div class="m-row-between m-xs" style="padding:4px 2px">
-            <span>⬅ Regressão: <strong>${prevEx ? esc(prevEx.name) : "Base da árvore"}</strong></span>
-            <span>Próximo: <strong>${nextEx ? esc(nextEx.name) : "Topo Elite 🏆"}</strong> ➡</span>
+            <span>Anterior: <strong>${prevEx ? esc(prevEx.name) : "Início"}</strong></span>
+            <span>Próximo: <strong>${nextEx ? esc(nextEx.name) : "Nível máximo"}</strong></span>
           </div>
 
           <div class="m-row" style="gap:8px;margin-top:4px">
-            <button type="button" class="primary" style="flex:1;justify-content:center" id="stNodeTrainBtn">▶ Treinar Agora</button>
-            <button type="button" class="btn-ai" style="flex:1;justify-content:center" id="stNodeRoadBtn">🗺️ Roadmap 4 Semanas (Quíron AI)</button>
+            <button type="button" class="primary" style="flex:1;justify-content:center" id="stNodeTrainBtn">Adicionar ao treino</button>
+            <button type="button" class="btn-ai" style="flex:1;justify-content:center" id="stNodeRoadBtn">Plano 4 semanas</button>
           </div>
         </div>
       `,
@@ -1403,17 +1396,16 @@
     }
 
     return `
-      <!-- Resumo & Seletor de Árvores -->
       <div class="m-card">
         <div class="m-card-head">
           <div>
-            <h2>🌳 Árvores de Progressão Calistênica (${trees.length} Árvores)</h2>
-            <div class="m-muted">Desbloqueio automático: 2 sessões consecutivas atingindo o critério com E ≥ 8 liberam o próximo nó da árvore.</div>
+            <h2>Evolução de exercícios</h2>
+            <div class="m-xs">2 treinos seguidos cumprindo a meta com boa execução liberam o próximo exercício</div>
           </div>
           <div class="m-row" style="gap:6px">
-            <button type="button" class="small ${st.treeViewMode === "visual" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('visual')">🌳 Árvore Visual</button>
-            <button type="button" class="small ${st.treeViewMode === "list" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('list')">📋 Lista</button>
-            <button type="button" class="small ${st.activeTreeId === "all" ? "primary" : ""}" onclick="MaestriWorkouts.selectTree('all')">Ver Todas</button>
+            <button type="button" class="small ${st.treeViewMode === "visual" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('visual')">Árvore</button>
+            <button type="button" class="small ${st.treeViewMode === "list" ? "primary" : ""}" onclick="MaestriWorkouts.setTreeViewMode('list')">Lista</button>
+            <button type="button" class="small ${st.activeTreeId === "all" ? "primary" : ""}" onclick="MaestriWorkouts.selectTree('all')">Ver todas</button>
           </div>
         </div>
 
@@ -1422,10 +1414,10 @@
             const pct = t.total > 0 ? Math.round(((t.mastered || 0) / t.total) * 100) : 0;
             return `
               <button type="button" class="m-tree-tab-card ${st.activeTreeId === t.tree_id ? "active" : ""}" onclick="MaestriWorkouts.selectTree('${esc(t.tree_id)}')">
-                <strong style="font-size:0.84rem;color:var(--text)">${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)}</strong>
+                <strong style="font-size:13px;color:var(--text)">${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)}</strong>
                 <div class="m-row-between m-xs" style="width:100%">
-                  <span>🏆 ${t.mastered || 0}/${t.total || 0} dom.</span>
-                  <span>🔓 ${t.unlocked || 0} lib.</span>
+                  <span>${t.mastered || 0}/${t.total || 0} dominados</span>
+                  <span>${t.unlocked || 0} liberados</span>
                 </div>
                 <div class="m-progress slim" style="width:100%">
                   <div class="m-progress-bar ok" style="width:${pct}%"></div>
@@ -1436,30 +1428,28 @@
         </div>
 
         <div class="m-filter-bar" style="margin-top:12px;margin-bottom:0">
-          <input type="search" placeholder="Buscar skill ou exercício..." value="${esc(st.treeSearch)}"
+          <input type="search" placeholder="Buscar exercício..." value="${esc(st.treeSearch)}"
             oninput="MaestriWorkouts.setTreeFilter('treeSearch', this.value)" />
           <select onchange="MaestriWorkouts.setTreeFilter('treeStatusFilter', this.value)">
-            <option value="">Todos os Status</option>
-            <option value="dominado" ${st.treeStatusFilter === "dominado" ? "selected" : ""}>🏆 Dominados</option>
-            <option value="desbloqueado" ${st.treeStatusFilter === "desbloqueado" ? "selected" : ""}>🔓 Desbloqueados</option>
-            <option value="em_progresso" ${st.treeStatusFilter === "em_progresso" ? "selected" : ""}>⚡ Em Progresso</option>
-            <option value="bloqueado_meta_futura" ${st.treeStatusFilter === "bloqueado_meta_futura" ? "selected" : ""}>🔒 Metas Futuras (Nv 4–5)</option>
+            <option value="">Todos os status</option>
+            <option value="dominado" ${st.treeStatusFilter === "dominado" ? "selected" : ""}>Dominados</option>
+            <option value="desbloqueado" ${st.treeStatusFilter === "desbloqueado" ? "selected" : ""}>Liberados</option>
+            <option value="em_progresso" ${st.treeStatusFilter === "em_progresso" ? "selected" : ""}>Em treino</option>
+            <option value="bloqueado_meta_futura" ${st.treeStatusFilter === "bloqueado_meta_futura" ? "selected" : ""}>Metas futuras</option>
           </select>
         </div>
       </div>
 
-      ${st.roadmapResult ? renderAiResultHtml(`Roadmap 4 Semanas — ${st.roadmapSkillName} (Quíron AI)`, st.roadmapResult) : ""}
+      ${st.roadmapResult ? renderAiResultHtml(`Plano 4 semanas — ${st.roadmapSkillName}`, st.roadmapResult) : ""}
 
-      <!-- Legenda da Árvore -->
       ${st.treeViewMode === "visual" ? `
-        <div class="m-row m-xs" style="gap:12px;padding:0 4px">
-          <span><strong style="color:#4ea378">━━</strong> Caminho Dominado</span>
-          <span><strong style="color:#d4a359">━━</strong> Liberado / Em Progresso</span>
-          <span><strong style="color:#9aa3b2">╌╌</strong> Meta Futura (Bloqueada)</span>
+        <div class="m-row m-xs" style="gap:14px;padding:0 4px">
+          <span><strong style="color:var(--green)">━━</strong> Dominado</span>
+          <span><strong style="color:var(--accent)">━━</strong> Liberado</span>
+          <span><strong style="color:var(--text-tertiary)">╌╌</strong> Meta futura</span>
         </div>
       ` : ""}
 
-      <!-- Árvores Visuais ou Lista -->
       ${st.treeViewMode === "visual"
         ? activeTrees.map((t) => renderVisualTreeBlock(t, filteredIds)).join("")
         : activeTrees.map((t) => {
@@ -1469,7 +1459,7 @@
               <div class="m-card">
                 <div class="m-card-head">
                   <h3>${esc(t.label || TREE_LABELS[t.tree_id] || t.tree_id)} <span class="m-xs">(${list.length})</span></h3>
-                  <span class="m-badge ok">🏆 ${t.mastered || 0} / ${t.total || 0} dominados</span>
+                  <span class="m-badge ok">${t.mastered || 0} / ${t.total || 0} dominados</span>
                 </div>
                 <div class="m-tree-nodes">
                   ${list.map((e) => {
@@ -1481,29 +1471,29 @@
                         <div>
                           <div class="m-row-between" style="margin-bottom:5px">
                             <span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span>
-                            <select class="inline-select" style="font-size:0.71rem;padding:2px 6px" title="Alterar status manualmente"
+                            <select class="inline-select" style="font-size:11.5px;padding:2px 6px" title="Alterar status"
                               onchange="MaestriWorkouts.changeExerciseStatus('${esc(e.id)}', this.value)">
                               ${Object.entries(STATUS_META).map(([k, v]) =>
                                 `<option value="${k}" ${status === k ? "selected" : ""}>${v.label}</option>`
                               ).join("")}
                             </select>
                           </div>
-                          <div style="font-weight:700;font-size:0.88rem">${esc(e.name)}</div>
+                          <div style="font-weight:650;font-size:13.5px">${esc(e.name)}</div>
                           <div class="m-xs" style="margin-top:3px">
-                            ${e.mastery_criteria ? `🎯 Critério: <strong>${esc(e.mastery_criteria)}</strong>` : ""}
-                            ${e.band_usage && e.band_usage !== "nenhum" ? ` • Band: ${esc(e.band_usage)}` : ""}
+                            ${e.mastery_criteria ? `Meta: <strong>${esc(e.mastery_criteria)}</strong>` : ""}
+                            ${e.band_usage && e.band_usage !== "nenhum" ? ` · Elástico: ${esc(e.band_usage)}` : ""}
                           </div>
-                          ${e.maestri_cues ? `<div class="m-xs" style="margin-top:3px;color:#cbd5e1">${esc(e.maestri_cues)}</div>` : ""}
+                          ${e.maestri_cues ? `<div class="m-xs" style="margin-top:3px">${esc(e.maestri_cues)}</div>` : ""}
                           ${best ? `
                             <div class="m-xs" style="margin-top:5px;color:var(--accent)">
-                              PR: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>
-                              ${e.avg_e ? ` • Média E ${fmt.num(e.avg_e, 1)} / P ${fmt.num(e.avg_p, 1)}` : ""}
+                              Melhor: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>
+                              ${e.avg_e ? ` · Execução ${fmt.num(e.avg_e, 1)} / Esforço ${fmt.num(e.avg_p, 1)}` : ""}
                             </div>
                           ` : ""}
                         </div>
-                        <div class="m-row" style="gap:5px;margin-top:4px">
-                          <button type="button" class="small primary" style="flex:1;justify-content:center" onclick="MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">▶ Treinar</button>
-                          <button type="button" class="small btn-ai" style="flex:1;justify-content:center" onclick="MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">🗺️ Roadmap 4s</button>
+                        <div class="m-row" style="gap:5px;margin-top:6px">
+                          <button type="button" class="small primary" style="flex:1;justify-content:center" onclick="MaestriWorkouts.trainExerciseNow('${esc(e.id)}')">Treinar</button>
+                          <button type="button" class="small" style="flex:1;justify-content:center" onclick="MaestriWorkouts.runSkillRoadmap('${esc(e.id)}', '${esc(e.name)}')">Plano 4s</button>
                         </div>
                       </div>
                     `;
@@ -1516,41 +1506,40 @@
     `;
   }
 
-  /* ---------- SUB-ABA 3: HISTÓRICO, PRs & DEBRIEFING ---------- */
+  /* ---------- SUB-ABA 3: HISTÓRICO ---------- */
 
   function renderHistoryTab() {
-    const { esc, fmt, aiBtnAttrs, renderAiResultHtml } = MaestriAPI;
+    const { esc, fmt, aiBtnAttrs, renderAiResultHtml, icon } = MaestriAPI;
     const hist = st.selectedExHistory;
     const pr = (hist && hist.pr) || {};
     const ms = (hist && hist.mastery_summary) || {};
     const filteredSessions = st.sessions.filter((s) => !st.historyFilterModality || s.modality === st.historyFilterModality);
 
     return `
-      <!-- Evolução por Exercício + Chart.js + PRs -->
       <div class="m-card">
         <div class="m-card-head">
-          <h2>📈 Evolução &amp; Maestria por Exercício</h2>
+          <h2>Evolução por exercício</h2>
           <select class="inline-select" onchange="MaestriWorkouts.selectHistoryExercise(this.value)">
-            ${st.exercises.map((e) => `<option value="${esc(e.id)}" ${st.selectedExId === e.id ? "selected" : ""}>[Nv${e.level || 1}] ${esc(e.name)}</option>`).join("")}
+            ${st.exercises.map((e) => `<option value="${esc(e.id)}" ${st.selectedExId === e.id ? "selected" : ""}>[Nv ${e.level || 1}] ${esc(e.name)}</option>`).join("")}
           </select>
         </div>
 
-        <div class="m-grid-4" style="margin-bottom:12px">
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">PR Reps / Seg</div>
-            <div class="m-num" style="font-size:1.3rem;font-weight:700;color:var(--accent)">${pr.max_reps ?? pr.max_reps_or_sec ?? 0}</div>
+        <div class="q-metric-row" style="margin-bottom:14px">
+          <div class="q-metric-item">
+            <span class="q-metric-label">Melhor série</span>
+            <span class="q-metric-val" style="color:var(--accent)">${pr.max_reps ?? pr.max_reps_or_sec ?? 0}</span>
           </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">PR Volume Sessão</div>
-            <div class="m-num" style="font-size:1.3rem;font-weight:700">${fmt.num(pr.max_volume ?? 0, 1)}</div>
+          <div class="q-metric-item">
+            <span class="q-metric-label">Maior volume</span>
+            <span class="q-metric-val">${fmt.num(pr.max_volume ?? 0, 1)}</span>
           </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Melhor Execução (E)</div>
-            <div class="m-num" style="font-size:1.3rem;font-weight:700;color:var(--green)">${pr.best_e ? fmt.num(pr.best_e, 1) : "--"} / 10</div>
+          <div class="q-metric-item">
+            <span class="q-metric-label">Melhor execução</span>
+            <span class="q-metric-val" style="color:var(--green)">${pr.best_e ? fmt.num(pr.best_e, 1) : "--"} / 10</span>
           </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Progressões / Alertas</div>
-            <div class="m-num" style="font-size:1.3rem;font-weight:700">${ms.real_progressions_count ?? 0} ★ / ${ms.technical_alerts_count ?? 0} ⚠️</div>
+          <div class="q-metric-item">
+            <span class="q-metric-label">Evoluções / alertas</span>
+            <span class="q-metric-val">${ms.real_progressions_count ?? 0} / ${ms.technical_alerts_count ?? 0}</span>
           </div>
         </div>
 
@@ -1559,14 +1548,13 @@
         </div>
       </div>
 
-      ${st.aiDebriefResult ? renderAiResultHtml("Debriefing Cirúrgico P/E (Quíron AI)", st.aiDebriefResult) : ""}
+      ${st.aiDebriefResult ? renderAiResultHtml("Análise do treino", st.aiDebriefResult) : ""}
 
-      <!-- Histórico de Sessões -->
       <div class="m-card">
         <div class="m-card-head">
-          <h2>📋 Histórico de Sessões (${filteredSessions.length})</h2>
+          <h2>Treinos registrados (${filteredSessions.length})</h2>
           <div class="chip-group">
-            ${[["", "Todas"], ["calistenia", "Calistenia"], ["circuito_chuva", "Chuva"], ["mobilidade", "Mobilidade"], ["corrida", "Corrida"], ["futebol", "Futebol"]].map(([k, lbl]) => `
+            ${[["", "Todos"], ["calistenia", "Calistenia"], ["circuito_chuva", "Casa"], ["mobilidade", "Mobilidade"], ["corrida", "Corrida"], ["futebol", "Futebol"]].map(([k, lbl]) => `
               <button type="button" class="chip ${st.historyFilterModality === k ? "active" : ""}" onclick="MaestriWorkouts.setHistoryFilter('${k}')">${lbl}</button>
             `).join("")}
           </div>
@@ -1577,11 +1565,11 @@
             <thead>
               <tr>
                 <th>Data</th>
-                <th>Modalidade</th>
-                <th>Título / Detalhes</th>
-                <th>Duração / Peso</th>
-                <th>P / E</th>
-                <th>Status</th>
+                <th>Tipo</th>
+                <th>Treino</th>
+                <th>Duração</th>
+                <th>Esforço / Exec.</th>
+                <th>Situação</th>
                 <th>Ações</th>
               </tr>
             </thead>
@@ -1589,36 +1577,36 @@
               ${filteredSessions.length ? filteredSessions.map((s) => {
                 const detail = s.modality === "corrida"
                   ? `${s.distance_km ? `${fmt.num(s.distance_km, 2)} km` : "--"}${s.pace_label ? ` (${s.pace_label})` : ""}`
-                  : `${fmt.num(s.duration_min, 0)} min${s.sets?.length ? ` • ${s.sets.length} séries` : ""}${s.completion_pct != null && s.planned_sets ? ` (${fmt.num(s.completion_pct, 0)}%)` : ""}${s.avg_rest_sec ? ` • desc. ${fmt.duration(s.avg_rest_sec)}` : ""}${s.bodyweight_kg ? ` • ${fmt.num(s.bodyweight_kg, 1)}kg` : ""}`;
+                  : `${fmt.num(s.duration_min, 0)} min${s.sets?.length ? ` · ${s.sets.length} séries` : ""}${s.completion_pct != null && s.planned_sets ? ` (${fmt.num(s.completion_pct, 0)}%)` : ""}${s.avg_rest_sec ? ` · desc. ${fmt.duration(s.avg_rest_sec)}` : ""}${s.bodyweight_kg ? ` · ${fmt.num(s.bodyweight_kg, 1)} kg` : ""}`;
                 return `
                   <tr>
                     <td class="m-num">${fmt.date(s.session_date)}</td>
-                    <td><span class="m-badge info">${esc(s.modality)}</span></td>
+                    <td><span class="m-badge">${esc(s.modality)}</span></td>
                     <td class="wrap">
                       <strong>${esc(s.title)}</strong>
                       ${s.notes ? `<div class="m-xs">${esc(s.notes)}</div>` : ""}
-                      ${s.ai_debriefing ? `<div class="m-xs" style="color:var(--accent);margin-top:2px">Debriefing salvo</div>` : ""}
+                      ${s.ai_debriefing ? `<div class="m-xs" style="color:var(--accent);margin-top:2px">Análise salva</div>` : ""}
                     </td>
                     <td class="m-num">${esc(detail)}</td>
-                    <td class="m-num">P ${s.avg_rpe_p !== null && s.avg_rpe_p !== undefined ? fmt.num(s.avg_rpe_p, 1) : "--"} / E ${s.avg_exec_e !== null && s.avg_exec_e !== undefined ? fmt.num(s.avg_exec_e, 1) : "--"}</td>
+                    <td class="m-num">${s.avg_rpe_p !== null && s.avg_rpe_p !== undefined ? fmt.num(s.avg_rpe_p, 1) : "--"} / ${s.avg_exec_e !== null && s.avg_exec_e !== undefined ? fmt.num(s.avg_exec_e, 1) : "--"}</td>
                     <td>
                       <div class="m-row" style="gap:4px">
-                        ${s.weather_rescheduled ? `<span class="m-badge info">🌧️ Chuva</span>` : ""}
-                        ${s.has_technical_alert ? `<span class="m-badge err">⚠️ Técnica</span>` : ""}
-                        ${s.has_real_progression ? `<span class="m-badge ok">★ Prog. Real</span>` : ""}
+                        ${s.weather_rescheduled ? `<span class="m-badge">Chuva</span>` : ""}
+                        ${s.has_technical_alert ? `<span class="m-badge err">Atenção</span>` : ""}
+                        ${s.has_real_progression ? `<span class="m-badge ok">Evolução</span>` : ""}
                       </div>
                     </td>
                     <td>
                       <div class="m-row" style="gap:4px;flex-wrap:nowrap">
-                        <button type="button" class="small" title="Editar sessão" onclick="MaestriWorkouts.openEditSessionModal(${s.id})">✎</button>
-                        <button type="button" class="small btn-ai" title="Debriefing Cirúrgico IA" ${aiBtnAttrs("Debriefing Cirúrgico IA")} onclick="MaestriWorkouts.runAiDebrief(${s.id})">🔬</button>
-                        <button type="button" class="small" title="Abrir no Quíron AI" onclick="MaestriWorkouts.discussSessionWithAi(${s.id})">💬</button>
-                        <button type="button" class="small danger" title="Excluir sessão" onclick="MaestriWorkouts.deleteSession(${s.id})">🗑️</button>
+                        <button type="button" class="small ghost" title="Editar" onclick="MaestriWorkouts.openEditSessionModal(${s.id})">${icon("edit", "sm")}</button>
+                        <button type="button" class="small ghost" title="Analisar treino" ${aiBtnAttrs("Analisar treino")} onclick="MaestriWorkouts.runAiDebrief(${s.id})">Analisar</button>
+                        <button type="button" class="small ghost" title="Perguntar ao Quíron" onclick="MaestriWorkouts.discussSessionWithAi(${s.id})">${icon("message", "sm")}</button>
+                        <button type="button" class="small danger" title="Excluir" onclick="MaestriWorkouts.deleteSession(${s.id})">${icon("trash", "sm")}</button>
                       </div>
                     </td>
                   </tr>
                 `;
-              }).join("") : `<tr><td colspan="7" class="m-muted">Nenhuma sessão registrada ainda.</td></tr>`}
+              }).join("") : `<tr><td colspan="7" class="m-muted">Nenhum treino registrado ainda.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -1633,6 +1621,7 @@
     const rows = (st.selectedExHistory && st.selectedExHistory.history) || [];
     if (!rows.length) return;
 
+    const c = MaestriAPI.chartTheme();
     const labels = rows.map((r) => MaestriAPI.fmt.date(r.date));
     st.exChart = new Chart(canvas, {
       type: "line",
@@ -1640,27 +1629,27 @@
         labels,
         datasets: [
           {
-            label: "Reps / Seg Totais",
+            label: "Total (reps ou seg)",
             data: rows.map((r) => r.total_reps),
-            borderColor: "#d4a359",
-            backgroundColor: "rgba(212, 163, 89, 0.14)",
+            borderColor: c.accent,
+            backgroundColor: c.accentSoft,
             fill: true,
             tension: 0.25,
             yAxisID: "y",
           },
           {
-            label: "Média E (Execução)",
+            label: "Execução (1–10)",
             data: rows.map((r) => r.avg_e),
-            borderColor: "#4ea378",
-            backgroundColor: "#4ea378",
+            borderColor: c.green,
+            backgroundColor: c.green,
             tension: 0.2,
             yAxisID: "y1",
           },
           {
-            label: "Média P (RPE)",
+            label: "Esforço (1–10)",
             data: rows.map((r) => r.avg_p),
-            borderColor: "#e09f3e",
-            backgroundColor: "#e09f3e",
+            borderColor: c.warning,
+            backgroundColor: c.warning,
             borderDash: [5, 4],
             tension: 0.2,
             yAxisID: "y1",
@@ -1671,21 +1660,21 @@
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
-        plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
+        plugins: { legend: { labels: { color: c.muted, font: { size: 11 } } } },
         scales: {
-          x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
+          x: { ticks: { color: c.muted }, grid: { color: c.grid } },
           y: {
             position: "left",
-            title: { display: true, text: "Reps / Seg", color: "#d4a359" },
-            ticks: { color: "#8b93a2" },
-            grid: { color: "rgba(255,255,255,0.06)" },
+            title: { display: true, text: "Reps / Seg", color: c.muted },
+            ticks: { color: c.muted },
+            grid: { color: c.grid },
           },
           y1: {
             position: "right",
             min: 1,
             max: 10,
-            title: { display: true, text: "P / E (1–10)", color: "#4ea378" },
-            ticks: { color: "#8b93a2" },
+            title: { display: true, text: "Esforço / Execução", color: c.muted },
+            ticks: { color: c.muted },
             grid: { drawOnChartArea: false },
           },
         },
@@ -1696,7 +1685,7 @@
   /* ---------- SUB-ABA 4: TEMPLATES (8), EQUIPAMENTOS (9) & BASE CRUD ---------- */
 
   function renderCrudTab() {
-    const { esc } = MaestriAPI;
+    const { esc, icon } = MaestriAPI;
     const q = st.crudExQuery.trim().toLowerCase();
     const filteredExs = st.exercises.filter((e) => {
       if (st.crudExPattern && e.pattern !== st.crudExPattern) return false;
@@ -1706,14 +1695,14 @@
     const patterns = Array.from(new Set(st.exercises.map((e) => e.pattern).filter(Boolean))).sort();
 
     return `
-      <!-- Inventário de Equipamentos & Bands -->
+      <!-- Equipamentos e Elásticos -->
       <div class="m-card">
         <div class="m-card-head">
           <div>
-            <h2>🎒 Inventário de Equipamentos &amp; Super Bands (${st.equipment.length})</h2>
-            <div class="m-muted">Marque o que está disponível hoje — Quíron AI e o motor de Carga Efetiva respeitam suas bands ativas.</div>
+            <h2>Equipamentos e elásticos (${st.equipment.length})</h2>
+            <div class="m-xs">Ative o que você tem disponível para usar nos treinos e sugestões</div>
           </div>
-          <button type="button" class="small primary" onclick="MaestriWorkouts.openEquipmentModal()">+ Novo Equipamento</button>
+          <button type="button" class="small primary" onclick="MaestriWorkouts.openEquipmentModal()">+ Novo equipamento</button>
         </div>
         <div class="m-equip-grid">
           ${st.equipment.map((eq) => {
@@ -1724,7 +1713,7 @@
                 <div class="m-row-between">
                   <div class="m-row" style="gap:6px">
                     ${eq.band_color ? `<span class="m-band-dot" style="background:${esc(eq.band_color)}"></span>` : ""}
-                    <strong style="font-size:0.86rem">${esc(eq.name)}</strong>
+                    <strong style="font-size:13px">${esc(eq.name)}</strong>
                   </div>
                   <label class="m-switch" title="Disponível para treinos">
                     <input type="checkbox" ${avail ? "checked" : ""} onchange="MaestriWorkouts.toggleEquipment('${esc(eq.id)}', this.checked)" />
@@ -1732,8 +1721,8 @@
                   </label>
                 </div>
                 <div class="m-row-between m-xs">
-                  <span>${esc(eq.category)}${isBand ? ` • ${eq.band_tension_min_kg}–${eq.band_tension_max_kg} kg` : ""}</span>
-                  ${isBand ? `<button type="button" class="small" onclick="MaestriWorkouts.openEquipmentModal('${esc(eq.id)}')">✎</button>` : ""}
+                  <span>${esc(eq.category)}${isBand ? ` · ${eq.band_tension_min_kg}–${eq.band_tension_max_kg} kg` : ""}</span>
+                  ${isBand ? `<button type="button" class="small ghost" title="Editar" onclick="MaestriWorkouts.openEquipmentModal('${esc(eq.id)}')">${icon("edit", "sm")}</button>` : ""}
                 </div>
               </div>
             `;
@@ -1741,11 +1730,11 @@
         </div>
       </div>
 
-      <!-- Os 8 Templates Detalhados -->
+      <!-- Modelos de Treino -->
       <div class="m-card">
         <div class="m-card-head">
-          <h2>📋 Templates de Treino (${st.templates.length})</h2>
-          <button type="button" class="small primary" onclick="MaestriWorkouts.openTemplateModal()">+ Novo Template</button>
+          <h2>Modelos de treino (${st.templates.length})</h2>
+          <button type="button" class="small primary" onclick="MaestriWorkouts.openTemplateModal()">+ Novo modelo</button>
         </div>
         <div class="m-grid-2">
           ${st.templates.map((t) => {
@@ -1758,15 +1747,15 @@
                   <div>
                     <strong>${esc(t.name)}</strong>
                     <div class="m-row" style="gap:5px;margin-top:3px">
-                      <span class="m-badge info">${esc(t.modality || "calistenia")}</span>
-                      ${t.goal_tag ? `<span class="m-badge purple">${esc(t.goal_tag)}</span>` : ""}
-                      ${t.estimated_duration_min ? `<span class="m-badge">~${t.estimated_duration_min} min</span>` : ""}
+                      <span class="m-badge">${esc(t.modality || "calistenia")}</span>
+                      ${t.goal_tag ? `<span class="m-badge">${esc(t.goal_tag)}</span>` : ""}
+                      ${t.estimated_duration_min ? `<span class="m-xs">~${t.estimated_duration_min} min</span>` : ""}
                     </div>
                   </div>
                   <div class="m-row" style="gap:4px">
-                    <button type="button" class="small primary" onclick="MaestriWorkouts.startTemplateNow('${esc(t.id)}')">▶ Iniciar</button>
-                    <button type="button" class="small" onclick="MaestriWorkouts.openTemplateModal('${esc(t.id)}')">✎</button>
-                    <button type="button" class="small danger" onclick="MaestriWorkouts.deleteTemplate('${esc(t.id)}')">🗑️</button>
+                    <button type="button" class="small primary" onclick="MaestriWorkouts.startTemplateNow('${esc(t.id)}')">Iniciar</button>
+                    <button type="button" class="small ghost" title="Editar" onclick="MaestriWorkouts.openTemplateModal('${esc(t.id)}')">${icon("edit", "sm")}</button>
+                    <button type="button" class="small danger" title="Remover" onclick="MaestriWorkouts.deleteTemplate('${esc(t.id)}')">${icon("trash", "sm")}</button>
                   </div>
                 </div>
                 <div class="m-xs" style="line-height:1.5">
@@ -1775,7 +1764,7 @@
                     const nm = it.exercise_name || (ex ? ex.name : it.exercise_id);
                     const spec = it.sets ? ` (${it.sets}×${it.target_min || ""}${it.target_max && it.target_max !== it.target_min ? `–${it.target_max}` : ""})` : "";
                     return `${esc(nm)}${spec}`;
-                  }).join(" • ") || "Sem exercícios"}
+                  }).join(" · ") || "Sem exercícios"}
                 </div>
               </div>
             `;
@@ -1783,16 +1772,16 @@
         </div>
       </div>
 
-      <!-- Base Completa de Exercícios (CRUD) -->
+      <!-- Biblioteca de Exercícios -->
       <div class="m-card">
         <div class="m-card-head">
-          <h2>💪 Base de Exercícios (${filteredExs.length} de ${st.exercises.length})</h2>
-          <button type="button" class="small primary" onclick="MaestriWorkouts.openExerciseModal()">+ Novo Exercício</button>
+          <h2>Exercícios (${filteredExs.length})</h2>
+          <button type="button" class="small primary" onclick="MaestriWorkouts.openExerciseModal()">+ Novo exercício</button>
         </div>
         <div class="m-filter-bar">
           <input type="search" placeholder="Filtrar exercício..." value="${esc(st.crudExQuery)}" oninput="MaestriWorkouts.setCrudFilter('crudExQuery', this.value)" />
           <select onchange="MaestriWorkouts.setCrudFilter('crudExPattern', this.value)">
-            <option value="">Todos os Padrões</option>
+            <option value="">Todos os grupos</option>
             ${patterns.map((p) => `<option value="${esc(p)}" ${st.crudExPattern === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
           </select>
         </div>
@@ -1802,24 +1791,24 @@
               <tr>
                 <th>Nv</th>
                 <th>Exercício</th>
-                <th>Padrão / Árvore</th>
-                <th>Band</th>
-                <th>Critério Maestria</th>
+                <th>Movimento</th>
+                <th>Elástico</th>
+                <th>Meta</th>
                 <th>Ações</th>
               </tr>
             </thead>
             <tbody>
               ${filteredExs.slice(0, 80).map((e) => `
                 <tr>
-                  <td><span class="m-lvl-pill l${e.level || 1}">Nv${e.level || 1}</span></td>
+                  <td><span class="m-lvl-pill l${e.level || 1}">Nv ${e.level || 1}</span></td>
                   <td class="wrap"><strong>${esc(e.name)}</strong><div class="m-xs">${esc(e.muscle_group || "")}</div></td>
                   <td><span class="m-badge">${esc(e.pattern || e.modality)}</span></td>
-                  <td class="m-xs">${esc(e.band_usage || "nenhum")}</td>
+                  <td class="m-xs">${esc(e.band_usage || "livre")}</td>
                   <td class="m-xs">${esc(e.mastery_criteria || `${e.default_sets}×${e.default_reps}`)}</td>
                   <td>
                     <div class="m-row" style="gap:4px;flex-wrap:nowrap">
-                      <button type="button" class="small" onclick="MaestriWorkouts.openExerciseModal('${esc(e.id)}')">✎</button>
-                      <button type="button" class="small danger" onclick="MaestriWorkouts.deleteExercise('${esc(e.id)}')">🗑️</button>
+                      <button type="button" class="small ghost" title="Editar" onclick="MaestriWorkouts.openExerciseModal('${esc(e.id)}')">${icon("edit", "sm")}</button>
+                      <button type="button" class="small danger" title="Remover" onclick="MaestriWorkouts.deleteExercise('${esc(e.id)}')">${icon("trash", "sm")}</button>
                     </div>
                   </td>
                 </tr>
@@ -2304,34 +2293,34 @@
 
   function openAdaptModal() {
     const presets = [
-      "Tenho 30 min e quero treino express de superiores com bands",
-      "Estou com fadiga nas pernas do futebol; foco superiores + core",
-      "Dia de chuva — montar circuito metabólico indoor com bands (25 min)",
-      "Foco técnico em Barra Fixa e Handstand com assistência de bands",
+      "Tenho 30 min e quero treino rápido de superiores com elásticos",
+      "Estou com fadiga nas pernas do futebol; foco em superiores e abdômen",
+      "Dia de chuva — circuito em casa com elásticos (25 min)",
+      "Foco em barra fixa e parada de mão com elástico de ajuda",
     ];
     MaestriAPI.openModal({
-      title: "⚡ Adaptar Treino de Hoje (Quíron AI)",
+      title: "Adaptar treino de hoje",
       size: "md",
       html: `
         <div class="m-stack">
-          <div class="m-xs">Descreva tempo disponível, energia ou restrição articular. Quíron AI gera um treino usando apenas seus equipamentos ativos e joga direto na execução.</div>
-          <div class="m-row" style="gap:5px">
+          <div class="m-xs">Conte quanto tempo tem, seu nível de energia ou qualquer desconforto. O Quíron monta o treino usando seus equipamentos ativos.</div>
+          <div class="m-row" style="gap:6px">
             ${presets.map((p) => `<button type="button" class="m-chat-chip" data-p="${MaestriAPI.esc(p)}">${MaestriAPI.esc(p)}</button>`).join("")}
           </div>
           <form id="wkAdaptForm" class="m-stack">
             <div class="form-grid">
               <div class="field full">
-                <label>Pedido para o treino de hoje *</label>
-                <textarea class="m-textarea" id="adReq" required placeholder="Ex.: Tenho 35 minutos, ombro direito sensível, foco em costas e pernas com band..."></textarea>
+                <label>Como quer o treino hoje? *</label>
+                <textarea class="m-textarea" id="adReq" required placeholder="Ex.: Tenho 35 minutos, ombro direito sensível, foco em costas e pernas..."></textarea>
               </div>
               <div class="field">
-                <label>Duração alvo (minutos)</label>
+                <label>Duração (minutos)</label>
                 <input type="number" min="10" max="120" id="adDur" value="40" />
               </div>
             </div>
             <div class="m-row" style="justify-content:flex-end">
               <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
-              <button type="submit" class="btn-ai" id="adSubmitBtn">⚡ Gerar Treino Adaptado</button>
+              <button type="submit" class="primary" id="adSubmitBtn">Gerar treino</button>
             </div>
           </form>
           <div id="adPreviewBox"></div>
@@ -2348,8 +2337,8 @@
           const btn = body.querySelector("#adSubmitBtn");
           const prev = body.querySelector("#adPreviewBox");
           btn.disabled = true;
-          btn.textContent = "⏳ Montando treino...";
-          prev.innerHTML = `<div class="m-loading">Quíron AI selecionando exercícios e bands...</div>`;
+          btn.textContent = "Montando...";
+          prev.innerHTML = MaestriAPI.skeletonHtml(2);
           try {
             const res = await MaestriAPI.fetchJson("/api/maestri/ai/workout/adapt", {
               method: "POST",
@@ -2363,15 +2352,15 @@
             prev.innerHTML = `
               <div class="m-ai-output">
                 <div class="m-row-between" style="margin-bottom:6px">
-                  <h4>🏋️ ${MaestriAPI.esc(data.name || "Treino Adaptado")}</h4>
-                  <span class="m-badge info">~${data.estimated_duration_min || 40} min</span>
+                  <h4>${MaestriAPI.esc(data.name || "Treino sugerido")}</h4>
+                  <span class="m-badge">~${data.estimated_duration_min || 40} min</span>
                 </div>
                 ${data.rationale ? `<div class="m-ai-lead">${MaestriAPI.esc(data.rationale)}</div>` : ""}
                 <ul class="m-ai-list">
                   ${exs.map((e) => `<li><strong>${MaestriAPI.esc(e.exercise_name || e.exercise_id)}</strong> — ${e.sets}×${e.target_min}–${e.target_max}${e.metric_type === "tempo_seg" ? "s" : ""} ${e.band_mode && e.band_mode !== "nenhum" ? `(${MaestriAPI.esc(e.band_mode)} ${MaestriAPI.esc(e.band_id || "")})` : ""}</li>`).join("")}
                 </ul>
                 <button type="button" class="primary" style="width:100%;justify-content:center;margin-top:10px" id="adLoadBtn">
-                  ▶ Carregar na Execução Agora
+                  Usar neste treino
                 </button>
               </div>
             `;
@@ -2383,7 +2372,7 @@
             prev.innerHTML = `<div class="m-alert m-alert-danger">${MaestriAPI.esc(err.message)}</div>`;
           } finally {
             btn.disabled = false;
-            btn.textContent = "⚡ Gerar Treino Adaptado";
+            btn.textContent = "Gerar treino";
           }
         });
       },
@@ -2394,23 +2383,23 @@
     const blk = st.blocks[blockIdx];
     if (!blk) return;
     const reasons = [
-      { id: "desconforto articular", label: "🩹 Desconforto articular" },
-      { id: "sem barra disponível", label: "🚫 Sem barra disponível" },
-      { id: "muito difícil — regredir com band", label: "⬇️ Muito difícil (regredir c/ band)" },
-      { id: "muito fácil — progredir com band", label: "⬆️ Muito fácil (progredir c/ band)" },
+      { id: "desconforto articular", label: "Desconforto articular" },
+      { id: "sem barra disponível", label: "Sem barra agora" },
+      { id: "muito difícil — regredir com band", label: "Muito difícil (facilitar)" },
+      { id: "muito fácil — progredir com band", label: "Muito fácil (dificultar)" },
     ];
     MaestriAPI.openModal({
-      title: `🔄 Substituir em Tempo Real: ${blk.exercise_name}`,
+      title: `Substituir: ${blk.exercise_name}`,
       size: "md",
       html: `
         <div class="m-stack">
-          <div class="m-xs">Quíron AI busca 3 substitutos válidos na sua base preservando o padrão de movimento (<code>${MaestriAPI.esc(blk.pattern || "mesmo padrão")}</code>).</div>
+          <div class="m-xs">Escolha um motivo para buscar 3 alternativas equivalentes.</div>
           <div class="m-row" style="gap:6px">
             ${reasons.map((r) => `<button type="button" class="small" data-reason="${MaestriAPI.esc(r.id)}">${r.label}</button>`).join("")}
           </div>
           <div class="m-row" style="gap:6px">
             <input type="text" id="swReasonInp" placeholder="Ou digite outro motivo..." style="flex:1" />
-            <button type="button" class="btn-ai small" id="swGoBtn">✨ Sugerir 3 Trocas</button>
+            <button type="button" class="primary small" id="swGoBtn">Buscar trocas</button>
           </div>
           <div id="swResultsBox"></div>
         </div>
@@ -2418,7 +2407,7 @@
       onMount(body, close) {
         const resBox = body.querySelector("#swResultsBox");
         const runSwap = async (reason) => {
-          resBox.innerHTML = `<div class="m-loading">Buscando substitutos equivalentes...</div>`;
+          resBox.innerHTML = MaestriAPI.skeletonHtml(2);
           try {
             const res = await MaestriAPI.fetchJson("/api/maestri/ai/workout/swap-exercise", {
               method: "POST",
@@ -2428,7 +2417,7 @@
             const opts = Array.isArray(data.substitutes) ? data.substitutes
               : (Array.isArray(data.alternatives) ? data.alternatives : (Array.isArray(data.options) ? data.options : []));
             if (!opts.length) {
-              resBox.innerHTML = `<div class="m-alert m-alert-warn">Nenhum substituto encontrado.</div>`;
+              resBox.innerHTML = `<div class="m-alert m-alert-warn">Nenhuma alternativa encontrada.</div>`;
               return;
             }
             resBox.innerHTML = `
@@ -2437,10 +2426,10 @@
                   <div class="m-ai-card-item">
                     <div class="m-row-between" style="margin-bottom:4px">
                       <strong>${MaestriAPI.esc(o.exercise_name || o.name || o.exercise_id)}</strong>
-                      <button type="button" class="small primary" data-pick="${idx}">✓ Usar Este</button>
+                      <button type="button" class="small primary" data-pick="${idx}">Usar este</button>
                     </div>
                     <div class="m-xs">${MaestriAPI.esc(o.reason || o.rationale || o.notes || "")}</div>
-                    ${o.band_mode && o.band_mode !== "nenhum" ? `<div class="m-xs" style="color:var(--accent);margin-top:3px">Band sugerida: ${MaestriAPI.esc(o.band_mode)} ${MaestriAPI.esc(o.band_id || "")}</div>` : ""}
+                    ${o.band_mode && o.band_mode !== "nenhum" ? `<div class="m-xs" style="color:var(--accent);margin-top:3px">Elástico sugerido: ${MaestriAPI.esc(o.band_mode)} ${MaestriAPI.esc(o.band_id || "")}</div>` : ""}
                   </div>
                 `).join("")}
               </div>
@@ -2487,7 +2476,7 @@
 
   async function runAiDebrief(sessionId) {
     try {
-      MaestriAPI.showToast("Gerando debriefing cirúrgico P/E com Quíron AI...", "info");
+      MaestriAPI.showToast("Analisando esforço e execução...", "info");
       st.aiDebriefResult = await MaestriAPI.fetchJson("/api/maestri/ai/workout/debrief", {
         method: "POST",
         body: { session_id: sessionId },
@@ -2509,7 +2498,7 @@
 
   async function runSkillRoadmap(skillId, skillName) {
     try {
-      MaestriAPI.showToast(`Montando roadmap 4 semanas para ${skillName}...`, "info");
+      MaestriAPI.showToast(`Montando plano de 4 semanas para ${skillName}...`, "info");
       st.roadmapSkillName = skillName;
       st.roadmapResult = await MaestriAPI.fetchJson("/api/maestri/ai/workout/roadmap", {
         method: "POST",
@@ -2523,7 +2512,7 @@
 
   async function runWeeklyReview() {
     try {
-      MaestriAPI.showToast("Cruzando peso 7d/EMA × P/E × dieta com Quíron AI...", "info");
+      MaestriAPI.showToast("Montando resumo semanal...", "info");
       st.aiWeeklyResult = await MaestriAPI.fetchJson("/api/maestri/ai/workout/weekly-review", {
         method: "POST",
         body: { force_refresh: false },
@@ -2584,11 +2573,11 @@
               <input type="text" id="exName" required value="${esc(ex?.name || "")}" placeholder="Ex.: Barra Australiana" />
             </div>
             <div class="field">
-              <label>Padrão de Movimento</label>
+              <label>Tipo de movimento</label>
               <input type="text" id="exPattern" value="${esc(ex?.pattern || "puxada_horizontal")}" />
             </div>
             <div class="field">
-              <label>Árvore (progression_tree)</label>
+              <label>Trilha de evolução</label>
               <select id="exTree">
                 ${Object.entries(TREE_LABELS).map(([k, lbl]) => `<option value="${k}" ${(ex?.progression_tree || "pullup") === k ? "selected" : ""}>${lbl}</option>`).join("")}
               </select>
@@ -2598,20 +2587,20 @@
               <input type="number" min="1" max="5" id="exLevel" value="${ex?.level ?? 2}" />
             </div>
             <div class="field">
-              <label>Métrica</label>
+              <label>Medida</label>
               <select id="exMetric">
-                <option value="reps" ${(ex?.metric_type || "reps") === "reps" ? "selected" : ""}>Repetições (reps)</option>
-                <option value="tempo_seg" ${ex?.metric_type === "tempo_seg" ? "selected" : ""}>Isometria / Tempo (seg)</option>
+                <option value="reps" ${(ex?.metric_type || "reps") === "reps" ? "selected" : ""}>Repetições</option>
+                <option value="tempo_seg" ${ex?.metric_type === "tempo_seg" ? "selected" : ""}>Tempo (segundos)</option>
               </select>
             </div>
             <div class="field">
-              <label>Uso de Band</label>
+              <label>Uso de elástico</label>
               <select id="exBandUse">
                 ${["nenhum", "assistencia", "resistencia", "ambos", "obrigatorio"].map((u) => `<option value="${u}" ${(ex?.band_usage || "nenhum") === u ? "selected" : ""}>${u}</option>`).join("")}
               </select>
             </div>
             <div class="field">
-              <label>Grupo Muscular</label>
+              <label>Músculos principais</label>
               <input type="text" id="exMuscle" value="${esc(ex?.muscle_group || "")}" />
             </div>
             <div class="field">
@@ -2623,11 +2612,11 @@
               </div>
             </div>
             <div class="field">
-              <label>Critério de Maestria</label>
-              <input type="text" id="exCriteria" value="${esc(ex?.mastery_criteria || "")}" placeholder="Ex.: 4x10 E>=8" />
+              <label>Meta para dominar</label>
+              <input type="text" id="exCriteria" value="${esc(ex?.mastery_criteria || "")}" placeholder="Ex.: 4x10 com boa execução" />
             </div>
             <div class="field full">
-              <label>Cues Técnicos Quíron</label>
+              <label>Dicas de execução</label>
               <input type="text" id="exCues" value="${esc(ex?.maestri_cues || ex?.notes || "")}" />
             </div>
           </div>
@@ -2693,17 +2682,17 @@
       : [];
     const selectedSet = new Set(existingIds);
     MaestriAPI.openModal({
-      title: tpl ? `Editar Template: ${tpl.name}` : "Novo Template de Treino",
+      title: tpl ? `Editar modelo: ${tpl.name}` : "Novo modelo de treino",
       size: "md",
       html: `
         <form id="wkTplForm">
           <div class="form-grid" style="margin-bottom:12px">
             <div class="field full">
-              <label>Nome do Template *</label>
-              <input type="text" id="tplName" required value="${esc(tpl?.name || "")}" placeholder="Ex.: Upper Foco Barra + Bands" />
+              <label>Nome *</label>
+              <input type="text" id="tplName" required value="${esc(tpl?.name || "")}" placeholder="Ex.: Superiores completo" />
             </div>
             <div class="field">
-              <label>Modalidade</label>
+              <label>Tipo</label>
               <select id="tplMod">
                 ${["calistenia", "circuito_chuva", "mobilidade"].map((m) => `<option value="${m}" ${(tpl?.modality || "calistenia") === m ? "selected" : ""}>${m}</option>`).join("")}
               </select>
@@ -2714,7 +2703,7 @@
             </div>
           </div>
           <div class="field">
-            <label>Exercícios do Template</label>
+            <label>Exercícios</label>
             <div class="m-stack" style="gap:5px;max-height:260px;overflow-y:auto">
               ${st.exercises.map((e) => `
                 <label class="m-check-row">
@@ -2775,7 +2764,7 @@
         prefill,
         autoSend,
         focusContext: { tab: "workouts", template_id: st.selectedTemplateId },
-        focusLabel: "Treinos 2.0 (Bands + P/E)",
+        focusLabel: "Treinos",
       });
     } else {
       MaestriAPI.switchTab("copilot");
@@ -2868,6 +2857,12 @@
 
   window.addEventListener("maestri:ai-status", () => {
     if (MaestriAPI.state.activeTab === "workouts") render();
+  });
+  window.addEventListener("quiron:theme-change", () => {
+    if (MaestriAPI.state.activeTab === "workouts") {
+      if (st.subtab === "history") renderExerciseChart();
+      else if (st.subtab === "trees" && st.treeViewMode === "visual") drawAllSkillTreeConnectors();
+    }
   });
   window.addEventListener("resize", () => {
     if (MaestriAPI.state.activeTab === "workouts" && st.subtab === "trees" && st.treeViewMode === "visual") {

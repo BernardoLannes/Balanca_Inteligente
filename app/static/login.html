@@ -1,178 +1,161 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="light-sage">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0a0c0f" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Entrar • Quíron</title>
+  <meta name="theme-color" content="#f7f7f5" />
+  <title>Entrar — Quíron</title>
   <link rel="icon" type="image/png" href="/static/favicon.png" />
   <link rel="apple-touch-icon" href="/static/icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215d" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("quiron_theme");
+        if (t && ["light-sage", "light-sand", "dark-graphite", "dark-amber"].indexOf(t) >= 0) {
+          document.documentElement.setAttribute("data-theme", t);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #0a0c0f;
-      --surface: #12151a;
-      --surface-2: #191d24;
-      --border: rgba(242, 239, 233, 0.1);
-      --text: #f2efe9;
-      --muted: #98958e;
-      --accent: #d4a359;
-      --accent-hover: #e2b672;
-      --red: #f1a798;
-    }
-    * { box-sizing: border-box; }
     body {
-      margin: 0;
       min-height: 100vh;
-      display: grid;
-      place-items: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       padding: 20px;
-      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background:
-        radial-gradient(60% 45% at 50% 0%, rgba(212, 163, 89, 0.09) 0%, transparent 70%),
-        var(--bg);
-      color: var(--text);
     }
-    .card {
+    .login-shell {
       width: 100%;
-      max-width: 396px;
+      max-width: 380px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 32px 28px;
-      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+      border-radius: var(--radius-lg);
+      padding: 28px 24px;
+      box-shadow: var(--shadow-sm);
     }
-    .head {
+    .login-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+    .login-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .login-sub {
+      color: var(--text-secondary);
+      font-size: 13px;
+      margin-bottom: 18px;
+    }
+    .login-form {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
-      margin-bottom: 26px;
+      gap: 14px;
     }
-    .icon {
-      width: 64px;
-      height: 64px;
-      border-radius: 14px;
-      overflow: hidden;
-      margin-bottom: 14px;
-      border: 1px solid rgba(212, 163, 89, 0.35);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
-    }
-    .icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    h1 {
-      margin: 0;
-      font-family: "Space Grotesk", sans-serif;
-      font-size: 1.45rem;
-      font-weight: 700;
-      letter-spacing: -0.025em;
-    }
-    p { margin: 6px 0 0; font-size: 0.82rem; color: var(--muted); letter-spacing: 0.01em; }
-    .field { margin-bottom: 15px; }
-    label { display: block; font-size: 0.76rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; letter-spacing: 0.02em; text-transform: uppercase; }
-    input {
-      width: 100%;
-      padding: 11px 13px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      font-size: 0.94rem;
-      font-family: inherit;
-      transition: border-color 0.15s ease;
-    }
-    input:focus { outline: none; border-color: var(--accent); }
-    button {
-      width: 100%;
-      padding: 11px 14px;
-      margin-top: 8px;
-      border: 1px solid var(--accent);
-      border-radius: 9px;
-      background: var(--accent);
-      color: #0a0c0f;
-      font-family: "Space Grotesk", sans-serif;
-      font-size: 0.94rem;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      cursor: pointer;
-      transition: background 0.15s ease, transform 0.1s ease;
-    }
-    button:hover { background: var(--accent-hover); }
-    button:disabled { opacity: 0.55; cursor: wait; }
-    .err {
+    .login-err {
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      background: var(--danger-soft);
+      border-left: 3px solid var(--danger);
+      color: var(--danger);
+      font-size: 12.5px;
       display: none;
-      margin-bottom: 14px;
-      padding: 10px 12px;
-      border-radius: 9px;
-      font-size: 0.82rem;
-      background: rgba(212, 104, 84, 0.14);
-      border: 1px solid rgba(212, 104, 84, 0.42);
-      color: var(--red);
     }
-    .err.show { display: block; }
+    .login-err.show { display: block; }
+    .login-themes {
+      display: flex;
+      gap: 6px;
+    }
+    .login-dot-btn {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border-radius: 999px;
+      border: 1.5px solid var(--border-strong);
+      cursor: pointer;
+    }
+    .login-dot-btn.active { border-color: var(--accent); transform: scale(1.1); }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="head">
-      <div class="icon"><img src="/static/icon.png" alt="Quíron" /></div>
-      <h1>Quíron</h1>
-      <p>Corpo, Nutrição, Treino e Infusões</p>
+  <main class="login-shell">
+    <div class="login-head">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="q-ico" viewBox="0 0 24 24"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/><path d="M12 11l1.5-1.5"/></svg>
+        </span>
+        <h1>Quíron</h1>
+      </div>
+      <div class="login-themes" aria-label="Escolher tema">
+        <button type="button" class="login-dot-btn" data-t="light-sage" title="Claro · Sálvia" style="background:#f7f7f5" onclick="pickTheme('light-sage')"></button>
+        <button type="button" class="login-dot-btn" data-t="light-sand" title="Claro · Areia" style="background:#eee9e1" onclick="pickTheme('light-sand')"></button>
+        <button type="button" class="login-dot-btn" data-t="dark-graphite" title="Escuro · Grafite" style="background:#181a1d" onclick="pickTheme('dark-graphite')"></button>
+        <button type="button" class="login-dot-btn" data-t="dark-amber" title="Escuro · Âmbar" style="background:#2a2218" onclick="pickTheme('dark-amber')"></button>
+      </div>
     </div>
 
-    <div class="err" id="errBox"></div>
+    <p class="login-sub">Entre para acessar seu painel pessoal.</p>
 
-    <form onsubmit="doLogin(event)">
+    <form class="login-form" id="loginForm">
+      <div class="login-err" id="errBox"></div>
       <div class="field">
-        <label for="u">Usuário</label>
-        <input id="u" type="text" autocomplete="username" required autofocus />
+        <label for="username">Usuário</label>
+        <input id="username" type="text" autocomplete="username" required autofocus />
       </div>
       <div class="field">
-        <label for="p">Senha</label>
-        <input id="p" type="password" autocomplete="current-password" required />
+        <label for="password">Senha</label>
+        <input id="password" type="password" autocomplete="current-password" required />
       </div>
-      <button id="btn" type="submit">Entrar</button>
+      <button type="submit" class="primary" id="submitBtn" style="width:100%;padding:10px">Entrar</button>
     </form>
-  </div>
+  </main>
 
   <script>
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    function pickTheme(id) {
+      document.documentElement.setAttribute("data-theme", id);
+      try { localStorage.setItem("quiron_theme", id); } catch (e) {}
+      document.querySelectorAll(".login-dot-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-t") === id);
+      });
     }
+    pickTheme(document.documentElement.getAttribute("data-theme") || "light-sage");
 
-    async function doLogin(ev) {
-      ev.preventDefault();
-      const err = document.getElementById("errBox");
-      const btn = document.getElementById("btn");
-      err.classList.remove("show");
-      btn.disabled = true;
-      btn.textContent = "Entrando...";
+    const form = document.getElementById("loginForm");
+    const errBox = document.getElementById("errBox");
+    const submitBtn = document.getElementById("submitBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.classList.remove("show");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Entrando...";
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            username: document.getElementById("u").value.trim(),
-            password: document.getElementById("p").value,
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value,
           }),
         });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.detail || "Usuário ou senha inválidos.");
-        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Usuário ou senha incorretos.");
         window.location.href = "/";
-      } catch (e) {
-        err.textContent = e.message;
-        err.classList.add("show");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Entrar";
+      } catch (err) {
+        errBox.textContent = err.message || "Não foi possível entrar agora.";
+        errBox.classList.add("show");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Entrar";
       }
-    }
+    });
   </script>
 </body>
 </html>

@@ -8,8 +8,8 @@
 
   const MODES = [
     { id: "geral", label: "Geral" },
-    { id: "treino", label: "Treino" },
-    { id: "nutricao", label: "Nutrição" },
+    { id: "treino", label: "Treinos" },
+    { id: "nutricao", label: "Alimentação" },
     { id: "chadex", label: "CháDex" },
     { id: "executivo", label: "Metas" },
   ];
@@ -18,27 +18,27 @@
 
   const MODE_PROMPTS = {
     geral: [
-      { label: "Panorama do dia", text: "Analise meus dados reais de hoje (peso, dieta, treinos e chás) e aponte a prioridade #1." },
-      { label: "Registrar +500ml água", text: "Prepare o registro de +500ml de água para minha confirmação." },
-      { label: "Cadastrar alimento", text: "Quero cadastrar um novo alimento na base. O que você precisa saber?" },
+      { label: "Resumo de hoje", text: "Analise meus dados de hoje (peso, alimentação, treinos e chás) e aponte a principal prioridade." },
+      { label: "+500 ml de água", text: "Prepare o registro de +500ml de água para minha confirmação." },
+      { label: "Cadastrar alimento", text: "Quero cadastrar um novo alimento. O que você precisa saber?" },
     ],
     treino: [
-      { label: "Montar treino hoje", text: "Monte um treino de calistenia com bands adaptado para hoje (~40 min) usando meus equipamentos disponíveis." },
-      { label: "Plano B chuva", text: "Está chovendo hoje. Proponha um circuito indoor de 25 min com bands pronto para execução." },
-      { label: "Revisar Skill Trees", text: "Analise minhas árvores de progressão e últimas sessões (P e E) e diga qual skill priorizar agora." },
+      { label: "Montar treino hoje", text: "Monte um treino em casa com elásticos para hoje (~40 min) usando meus equipamentos disponíveis." },
+      { label: "Treino dia de chuva", text: "Está chovendo hoje. Proponha um circuito em casa de 25 min pronto para começar." },
+      { label: "Próximo passo", text: "Analise meus últimos treinos e minha evolução nos exercícios e diga o que priorizar agora." },
     ],
     nutricao: [
-      { label: "Otimizar proteína", text: "Analise minha dieta de hoje e sugira ajustes econômicos para bater proteína sem estourar calorias." },
-      { label: "Corrigir micros", text: "Quais micronutrientes estão abaixo de 75% hoje e qual ajuste barato resolve?" },
-      { label: "Cadastrar alimento", text: "Proponha o cadastro de Batata Doce Cozida (Feira, R$ 6,50/kg) com tabela TACO/TBCA para eu confirmar." },
+      { label: "Bater proteína", text: "Analise minha alimentação de hoje e sugira ajustes econômicos para bater a proteína sem passar das calorias." },
+      { label: "Vitaminas baixas", text: "Quais vitaminas e minerais estão baixos hoje e o que posso ajustar gastando pouco?" },
+      { label: "Cadastrar alimento", text: "Proponha o cadastro de Batata Doce Cozida (Feira, R$ 6,50/kg) para eu confirmar." },
     ],
     chadex: [
-      { label: "Blend ideal agora", text: "Qual blend do meu estoque devo preparar agora respeitando horário, cafeína e taninos?" },
-      { label: "Criar tisana sem base", text: "Crie uma tisana sem base zero cafeína com meu estoque atual (verificando se já existe no álbum) e peça minha confirmação para salvar." },
+      { label: "Chá ideal agora", text: "Qual chá do meu álbum devo preparar agora respeitando horário e cafeína?" },
+      { label: "Criar chá sem base", text: "Crie uma infusão sem folha base e sem cafeína com o que tenho em estoque (verificando se já existe no álbum) e peça confirmação para salvar." },
     ],
     executivo: [
-      { label: "Avaliar ritmo cutting", text: "Cruze minha curva de peso 7d/EMA, adesão alimentar e treinos da semana para avaliar se devo manter o modo atual." },
-      { label: "Projeção meta", text: "Calcule meu saldo até a meta atual e o ritmo semanal necessário." },
+      { label: "Avaliar ritmo", text: "Cruze meu peso recente, alimentação e treinos da semana para avaliar se devo manter o plano atual." },
+      { label: "Previsão da meta", text: "Calcule quanto falta até minha meta e o ritmo semanal necessário." },
     ],
   };
 
@@ -131,10 +131,10 @@
     fab.id = "maestriFabBtn";
     fab.type = "button";
     fab.className = "m-fab";
-    fab.setAttribute("aria-label", "Abrir Quíron AI");
+    fab.setAttribute("aria-label", "Abrir Quíron");
     fab.innerHTML = `
-      <svg class="q-ico" viewBox="0 0 24 24" style="color:var(--accent)"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-      <span>Quíron AI</span>
+      <svg class="q-ico" viewBox="0 0 24 24" style="color:var(--accent)" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>Quíron</span>
       <span class="m-fab-dot" data-ai-status-dot></span>
     `;
     fab.addEventListener("click", () => toggle());
@@ -595,15 +595,14 @@
     drawer.innerHTML = `
       <div class="m-drawer-head">
         <div class="m-row" style="gap:8px">
-          <strong style="font-size:0.96rem;font-family:var(--font-display)">Quíron AI</strong>
-          <span class="m-badge ${configured ? "ok" : "warn"}" style="font-size:0.67rem">
+          <strong style="font-size:0.96rem">Quíron</strong>
+          <span class="m-badge ${configured ? "ok" : "warn"}">
             ${configured ? "Online" : "Offline"}
           </span>
-          <span class="m-badge" title="Quíron sempre pede sua confirmação antes de gravar qualquer alteração">Confirmação ativa</span>
         </div>
         <div class="m-row" style="gap:5px">
-          <button type="button" class="small" title="Limpar conversa de ${esc(modeLabel)}" onclick="MaestriFab.clearChat()">Limpar</button>
-          <button type="button" class="small" title="Fechar (Esc)" onclick="MaestriFab.close()">×</button>
+          <button type="button" class="small ghost" title="Limpar conversa de ${esc(modeLabel)}" onclick="MaestriFab.clearChat()">Limpar</button>
+          <button type="button" class="small ghost" title="Fechar (Esc)" onclick="MaestriFab.close()">Fechar</button>
         </div>
       </div>
 
@@ -620,23 +619,23 @@
 
       ${st.focusLabel ? `
         <div class="m-drawer-focus">
-          <span>Contexto: <strong>${esc(st.focusLabel)}</strong></span>
-          <button type="button" class="small" onclick="MaestriFab.clearFocus()">×</button>
+          <span>Assunto: <strong>${esc(st.focusLabel)}</strong></span>
+          <button type="button" class="small ghost" onclick="MaestriFab.clearFocus()">Limpar</button>
         </div>
       ` : ""}
 
       <div class="m-drawer-messages" id="mDrawerMessages">
         ${!st.loadedByMode[st.mode] ? `
-          <div class="m-loading">Carregando conversa (${esc(modeLabel)})...</div>
+          ${MaestriAPI.skeletonHtml(2)}
         ` : (msgs.length ? msgs.map((m, idx) => renderMessage(m, idx, msgs.length)).join("") : `
           <div class="m-drawer-welcome">
-            <strong style="font-family:var(--font-display)">Quíron • ${esc(modeLabel)}</strong>
+            <strong>Quíron · ${esc(modeLabel)}</strong>
             <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Conversa isolada para <strong>${esc(modeLabel)}</strong>. Qualquer alteração sugerida só será gravada após sua confirmação explícita.
+              Conversa dedicada a <strong>${esc(modeLabel)}</strong>. Qualquer alteração no app só é aplicada depois da sua confirmação.
             </p>
           </div>
         `)}
-        ${st.busy ? `<div class="m-chat-msg is-ai"><div class="m-chat-bubble m-muted">Analisando seus dados de ${esc(modeLabel)}...</div></div>` : ""}
+        ${st.busy ? `<div class="m-chat-msg is-ai"><div class="m-chat-bubble m-muted">Analisando seus dados...</div></div>` : ""}
       </div>
 
       <div class="m-drawer-quick">
@@ -647,9 +646,9 @@
       </div>
 
       <form class="m-drawer-form" onsubmit="event.preventDefault(); MaestriFab.sendMessage();">
-        <button type="button" class="small" title="Ler Cupom Fiscal (Foto)"
-          onclick="MaestriFab.close(); if(window.MaestriCopilot) MaestriCopilot.openReceiptModal({ source: 'copilot' });">Cupom</button>
-        <input type="text" id="mDrawerInput" placeholder="Pergunte ou solicite um ajuste (${esc(modeLabel)})..." ${st.busy ? "disabled" : ""} />
+        <button type="button" class="small" title="Ler cupom fiscal"
+          onclick="MaestriFab.close(); if(window.MaestriCopilot) MaestriCopilot.openReceiptModal({ source: 'copilot' });">Nota</button>
+        <input type="text" id="mDrawerInput" placeholder="Pergunte ou peça um ajuste (${esc(modeLabel)})..." ${st.busy ? "disabled" : ""} />
         <button type="submit" class="primary small" ${st.busy ? "disabled" : ""}>Enviar</button>
       </form>
     `;
