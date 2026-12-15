@@ -731,6 +731,15 @@ class MaestriDB:
             self._ensure_column(conn, "tea_blend_logs", "version_tested", "INTEGER NOT NULL DEFAULT 1")
             self._ensure_column(conn, "tea_blend_logs", "prep_tips", "TEXT NOT NULL DEFAULT ''")
 
+            # Migrações idempotentes de telemetria ao vivo de treinos (séries concluídas, descanso real, aderência)
+            self._ensure_column(conn, "workout_sessions", "planned_sets", "INTEGER")
+            self._ensure_column(conn, "workout_sessions", "completed_sets", "INTEGER")
+            self._ensure_column(conn, "workout_sessions", "completion_pct", "REAL")
+            self._ensure_column(conn, "workout_sessions", "avg_rest_sec", "INTEGER")
+            self._ensure_column(conn, "workout_sets", "completed", "INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "workout_sets", "completed_at", "TEXT")
+            self._ensure_column(conn, "workout_sets", "actual_rest_sec", "INTEGER")
+
             # Seed Maestri biometrics (row id=1)
             conn.execute(
                 """

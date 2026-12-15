@@ -1,44 +1,44 @@
 /* ==========================================================================
-   Quíron AI — Co-Piloto Agêntico Flutuante (FAB + Drawer com Chat Isolado
-   por Modo + Autonomia + Ação start_live_workout direto na aba Treinos)
+   Quíron AI — Assistente Contextual Flutuante com Confirmação Obrigatória
+   Conversas isoladas por modo, pré-preenchimento contextual e aprovação
+   explícita antes de qualquer alteração no banco de dados.
    ========================================================================== */
 (function () {
   "use strict";
 
   const MODES = [
-    { id: "geral", icon: "🧠", label: "Geral" },
-    { id: "treino", icon: "🏋️", label: "Treino" },
-    { id: "nutricao", icon: "🥗", label: "Nutrição" },
-    { id: "chadex", icon: "🍵", label: "CháDex" },
-    { id: "executivo", icon: "📊", label: "Metas" },
+    { id: "geral", label: "Geral" },
+    { id: "treino", label: "Treino" },
+    { id: "nutricao", label: "Nutrição" },
+    { id: "chadex", label: "CháDex" },
+    { id: "executivo", label: "Metas" },
   ];
 
   const MODE_LABELS = Object.fromEntries(MODES.map((m) => [m.id, m.label]));
 
   const MODE_PROMPTS = {
     geral: [
-      { label: "📊 Panorama do dia", text: "Faça um diagnóstico rápido do meu dia hoje (peso, dieta, treinos e chás) e me diga a prioridade #1." },
-      { label: "💧 +500ml água", text: "Registra +500ml de água agora para mim." },
-      { label: "🥗 Cadastrar alimento", text: "Quero cadastrar um novo alimento na base. Pergunte qual ou me diga o que precisa." },
+      { label: "Panorama do dia", text: "Analise meus dados reais de hoje (peso, dieta, treinos e chás) e aponte a prioridade #1." },
+      { label: "Registrar +500ml água", text: "Prepare o registro de +500ml de água para minha confirmação." },
+      { label: "Cadastrar alimento", text: "Quero cadastrar um novo alimento na base. O que você precisa saber?" },
     ],
     treino: [
-      { label: "⚡ Montar treino agora", text: "Monte um treino de calistenia com bands adaptado para hoje (~40 min) usando meus equipamentos disponíveis e abra na tela de execução." },
-      { label: "🌧️ Plano B Dia de Chuva", text: "Está chovendo hoje. Monte um circuito indoor de 25 min com bands e abra pronto para eu executar agora." },
-      { label: "🌳 Evoluir nas Skill Trees", text: "Analise minhas 7 árvores de progressão e últimas sessões (P e E) e sugira qual skill devo priorizar nas próximas 4 semanas." },
-      { label: "📈 Revisão P/E vs Dieta", text: "Cruze minha curva de peso normalizado, adesão à dieta e performance (P/E e volume) desta semana." },
+      { label: "Montar treino hoje", text: "Monte um treino de calistenia com bands adaptado para hoje (~40 min) usando meus equipamentos disponíveis." },
+      { label: "Plano B chuva", text: "Está chovendo hoje. Proponha um circuito indoor de 25 min com bands pronto para execução." },
+      { label: "Revisar Skill Trees", text: "Analise minhas árvores de progressão e últimas sessões (P e E) e diga qual skill priorizar agora." },
     ],
     nutricao: [
-      { label: "🍠 Cadastrar novo alimento", text: "Cadastre Batata Doce Cozida (Feira, R$ 6,50/kg) com macros TACO/TBCA na base de alimentos." },
-      { label: "💸 Bater proteína barato", text: "Analise minha dieta de hoje e sugira ajustes econômicos para bater proteína gastando menos." },
-      { label: "🧪 Corrigir micros em atenção", text: "Quais micronutrientes estão abaixo de 75% hoje e qual microajuste barato resolve?" },
+      { label: "Otimizar proteína", text: "Analise minha dieta de hoje e sugira ajustes econômicos para bater proteína sem estourar calorias." },
+      { label: "Corrigir micros", text: "Quais micronutrientes estão abaixo de 75% hoje e qual ajuste barato resolve?" },
+      { label: "Cadastrar alimento", text: "Proponha o cadastro de Batata Doce Cozida (Feira, R$ 6,50/kg) com tabela TACO/TBCA para eu confirmar." },
     ],
     chadex: [
-      { label: "🍵 Blend ideal agora", text: "Qual blend do meu estoque devo preparar agora respeitando o horário e o corte de cafeína?" },
-      { label: "👑 Criar Boss Blend novo", text: "Crie e salve no meu CháDex um Boss Blend inédito zero cafeína usando os potinhos que tenho em estoque." },
+      { label: "Blend ideal agora", text: "Qual blend do meu estoque devo preparar agora respeitando horário, cafeína e taninos?" },
+      { label: "Criar tisana sem base", text: "Crie uma tisana sem base zero cafeína com meu estoque atual (verificando se já existe no álbum) e peça minha confirmação para salvar." },
     ],
     executivo: [
-      { label: "⚖️ Avaliar ritmo do cutting", text: "Cruze minha curva de peso 7d/EMA, adesão à dieta e treinos da semana e diga se devo manter ou ajustar o modo de dieta." },
-      { label: "🎯 Revisar meta Carnaval 2027", text: "Analise meu saldo até a meta de 73 kg para o Carnaval 2027 e o ritmo semanal necessário." },
+      { label: "Avaliar ritmo cutting", text: "Cruze minha curva de peso 7d/EMA, adesão alimentar e treinos da semana para avaliar se devo manter o modo atual." },
+      { label: "Projeção meta", text: "Calcule meu saldo até a meta atual e o ritmo semanal necessário." },
     ],
   };
 
@@ -51,36 +51,64 @@
     copilot: "geral",
   };
 
+  const ACTION_KIND_LABEL = {
+    create_: { label: "Criar", cls: "ok" },
+    add_: { label: "Adicionar", cls: "ok" },
+    update_: { label: "Editar", cls: "info" },
+    set_: { label: "Ajustar", cls: "info" },
+    toggle_: { label: "Alternar", cls: "info" },
+    activate_: { label: "Ativar", cls: "info" },
+    mark_: { label: "Marcar", cls: "info" },
+    log_: { label: "Registrar", cls: "purple" },
+    restock_: { label: "Repor", cls: "ok" },
+    delete_: { label: "Remover", cls: "err" },
+    remove_: { label: "Remover", cls: "err" },
+    start_: { label: "Treino", cls: "purple" },
+  };
+
   const st = {
     open: false,
     mode: "geral",
-    autoExecute: true,
     busy: false,
-    messagesByMode: {
-      geral: [],
-      treino: [],
-      nutricao: [],
-      chadex: [],
-      executivo: [],
-    },
+    messagesByMode: { geral: [], treino: [], nutricao: [], chadex: [], executivo: [] },
     loadedByMode: {},
     focusContext: null,
     focusLabel: "",
   };
 
   function currentMessages() {
-    if (!Array.isArray(st.messagesByMode[st.mode])) {
-      st.messagesByMode[st.mode] = [];
-    }
+    if (!Array.isArray(st.messagesByMode[st.mode])) st.messagesByMode[st.mode] = [];
     return st.messagesByMode[st.mode];
   }
 
+  function actionBadgeMeta(type) {
+    const t = String(type || "").toLowerCase();
+    for (const [prefix, meta] of Object.entries(ACTION_KIND_LABEL)) {
+      if (t.startsWith(prefix)) return meta;
+    }
+    return { label: "Alteração", cls: "info" };
+  }
+
+  function summarizeParams(params) {
+    if (!params || typeof params !== "object") return "";
+    const parts = [];
+    for (const [k, v] of Object.entries(params)) {
+      if (v === null || v === undefined || v === "") continue;
+      if (Array.isArray(v)) {
+        parts.push(`${k}: ${v.length} item(ns)`);
+      } else if (typeof v === "object") {
+        continue;
+      } else {
+        const s = String(v);
+        parts.push(`${k}: ${s.length > 42 ? s.slice(0, 42) + "…" : s}`);
+      }
+      if (parts.length >= 5) break;
+    }
+    return parts.join(" • ");
+  }
+
   function extractLiveWorkout(res, msg) {
-    const candidates = [
-      res && res.live_workout,
-      msg && msg.live_workout,
-      msg && msg._live_workout,
-    ];
+    const candidates = [res && res.live_workout, msg && msg.live_workout, msg && msg._live_workout];
     const actions = (msg && Array.isArray(msg.actions) ? msg.actions : []).concat(
       res && Array.isArray(res.results) ? res.results : []
     );
@@ -91,9 +119,7 @@
       }
     }
     for (const c of candidates) {
-      if (c && typeof c === "object" && Array.isArray(c.exercises) && c.exercises.length > 0) {
-        return c;
-      }
+      if (c && typeof c === "object" && Array.isArray(c.exercises) && c.exercises.length > 0) return c;
     }
     return null;
   }
@@ -107,8 +133,8 @@
     fab.className = "m-fab";
     fab.setAttribute("aria-label", "Abrir Quíron AI");
     fab.innerHTML = `
-      <span class="m-fab-ico">🏹</span>
-      <span class="m-fab-text">Quíron AI</span>
+      <svg class="q-ico" viewBox="0 0 24 24" style="color:var(--accent)"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>Quíron AI</span>
       <span class="m-fab-dot" data-ai-status-dot></span>
     `;
     fab.addEventListener("click", () => toggle());
@@ -117,9 +143,7 @@
     const backdrop = document.createElement("div");
     backdrop.id = "maestriDrawerBackdrop";
     backdrop.className = "m-drawer-backdrop";
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) close();
-    });
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
 
     const drawer = document.createElement("aside");
     drawer.id = "maestriDrawer";
@@ -129,9 +153,7 @@
     backdrop.appendChild(drawer);
     document.body.appendChild(backdrop);
 
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && st.open) close();
-    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && st.open) close(); });
   }
 
   function refreshActiveModule() {
@@ -149,11 +171,8 @@
   async function loadHistory(mode = st.mode) {
     const targetMode = MODE_LABELS[mode] ? mode : "geral";
     try {
-      const res = await MaestriAPI.fetchJson(
-        `/api/maestri/ai/chat/history?mode=${encodeURIComponent(targetMode)}&limit=40`
-      );
+      const res = await MaestriAPI.fetchJson(`/api/maestri/ai/chat/history?mode=${encodeURIComponent(targetMode)}&limit=40`);
       const raw = Array.isArray(res.messages) ? res.messages : [];
-      // Isola defensivamente apenas mensagens do modo selecionado caso o backend antigo retorne mista
       const filtered = raw.filter((m) => !m.mode || m.mode === targetMode);
       filtered.forEach((m) => {
         const lw = extractLiveWorkout(null, m);
@@ -189,18 +208,18 @@
     render();
     scrollBottom();
 
-    if (opts.prefill) {
-      const inp = document.getElementById("mDrawerInput");
+    const prefillText = opts.prefill || opts.prompt || "";
+    const inp = document.getElementById("mDrawerInput");
+    if (prefillText) {
       if (inp) {
-        inp.value = opts.prefill;
+        inp.value = prefillText;
         inp.focus();
       }
       if (opts.autoSend) {
-        sendMessage(opts.prefill);
+        sendMessage(prefillText);
       }
-    } else {
-      const inp = document.getElementById("mDrawerInput");
-      if (inp) setTimeout(() => inp.focus(), 60);
+    } else if (inp) {
+      setTimeout(() => inp.focus(), 60);
     }
   }
 
@@ -226,16 +245,7 @@
     scrollBottom();
   }
 
-  function toggleAutoExecute() {
-    st.autoExecute = !st.autoExecute;
-    render();
-  }
-
-  function clearFocus() {
-    st.focusContext = null;
-    st.focusLabel = "";
-    render();
-  }
+  function clearFocus() { st.focusContext = null; st.focusLabel = ""; render(); }
 
   function scrollBottom() {
     setTimeout(() => {
@@ -246,11 +256,9 @@
 
   async function clearChat() {
     const modeName = MODE_LABELS[st.mode] || st.mode;
-    if (!confirm(`Limpar apenas o histórico da conversa "${modeName}" do Quíron AI?`)) return;
+    if (!confirm(`Limpar o histórico da conversa "${modeName}"?`)) return;
     try {
-      await MaestriAPI.fetchJson(`/api/maestri/ai/chat/history?mode=${encodeURIComponent(st.mode)}`, {
-        method: "DELETE",
-      });
+      await MaestriAPI.fetchJson(`/api/maestri/ai/chat/history?mode=${encodeURIComponent(st.mode)}`, { method: "DELETE" });
       st.messagesByMode[st.mode] = [];
       st.loadedByMode[st.mode] = true;
       render();
@@ -264,47 +272,68 @@
     const msgs = currentMessages();
     const msg = msgs[msgIdx];
     const lw = msg && (msg._live_workout || extractLiveWorkout(null, msg));
-    if (!lw) {
-      MaestriAPI.showToast("Treino não encontrado nesta mensagem.", "warn");
-      return;
-    }
+    if (!lw) return;
     close();
-    if (window.MaestriAPI) {
-      MaestriAPI.switchTab("workouts");
-    }
+    if (window.MaestriAPI) MaestriAPI.switchTab("workouts");
     if (window.MaestriWorkouts && typeof window.MaestriWorkouts.loadLiveWorkout === "function") {
       await window.MaestriWorkouts.loadLiveWorkout(lw);
     } else {
-      MaestriAPI.showToast("Módulo de Treinos carregando...", "info");
       setTimeout(() => {
-        if (window.MaestriWorkouts && window.MaestriWorkouts.loadLiveWorkout) {
-          window.MaestriWorkouts.loadLiveWorkout(lw);
-        }
+        if (window.MaestriWorkouts && window.MaestriWorkouts.loadLiveWorkout) window.MaestriWorkouts.loadLiveWorkout(lw);
       }, 450);
     }
+  }
+
+  function cancelPendingActions(msgIdx) {
+    const msgs = currentMessages();
+    const msg = msgs[msgIdx];
+    if (!msg || !Array.isArray(msg.actions)) return;
+    msg.actions = msg.actions.map((a) => (a.pending && !a.executed ? { ...a, pending: false, cancelled: true } : a));
+    render();
+    MaestriAPI.showToast("Alterações descartadas. Nada foi modificado.", "info");
   }
 
   async function executePendingActions(msgIdx) {
     const msgs = currentMessages();
     const msg = msgs[msgIdx];
     if (!msg || !Array.isArray(msg.actions)) return;
-    const pending = msg.actions.filter((a) => a.pending && !a.executed);
-    if (!pending.length) return;
+
+    const checkedBoxes = document.querySelectorAll(`input[name="qAct_${msgIdx}"]:checked`);
+    const selectedIndices = new Set(Array.from(checkedBoxes).map((el) => Number(el.value)));
+    const toRun = msg.actions
+      .map((a, i) => ({ a, i }))
+      .filter(({ a, i }) => a.pending && !a.executed && (checkedBoxes.length === 0 || selectedIndices.has(i)));
+
+    if (!toRun.length) {
+      MaestriAPI.showToast("Selecione ao menos uma alteração para confirmar.", "warn");
+      return;
+    }
+
     try {
-      MaestriAPI.showToast("Executando ações no Quíron...", "info");
+      MaestriAPI.showToast("Aplicando alterações confirmadas...", "info");
       const res = await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
         method: "POST",
-        body: { actions: pending },
+        body: { actions: toRun.map((x) => x.a) },
       });
-      msg.actions = res.results || msg.actions;
+      const results = res.results || [];
+      let rPtr = 0;
+      msg.actions = msg.actions.map((a, i) => {
+        if (!a.pending || a.executed) return a;
+        if (checkedBoxes.length === 0 || selectedIndices.has(i)) {
+          const out = results[rPtr++] || { ...a, pending: false, executed: true, ok: true };
+          return out;
+        }
+        return { ...a, pending: false, cancelled: true };
+      });
+
       const lw = extractLiveWorkout(res, msg);
       if (lw) msg._live_workout = lw;
       render();
       refreshActiveModule();
-      const okCount = (res.results || []).filter((r) => r.ok).length;
-      MaestriAPI.showToast(`${okCount} ação(ões) executada(s) com sucesso!`, "ok");
+      const okCount = results.filter((r) => r.ok).length;
+      MaestriAPI.showToast(`${okCount} alteração(ões) confirmada(s) e aplicada(s).`, "ok");
     } catch (err) {
-      MaestriAPI.showToast(`Erro ao executar ações: ${err.message}`, "err");
+      MaestriAPI.showToast(`Erro ao aplicar: ${err.message}`, "err");
     }
   }
 
@@ -316,17 +345,11 @@
 
     const targetMode = st.mode;
     const msgs = currentMessages();
-
     if (inp) inp.value = "";
     st.busy = true;
     msgs.push({
-      role: "user",
-      mode: targetMode,
-      content: text,
-      actions: [],
-      highlights: [],
-      follow_ups: [],
-      created_at: new Date().toISOString(),
+      role: "user", mode: targetMode, content: text,
+      actions: [], highlights: [], follow_ups: [], created_at: new Date().toISOString(),
     });
     render();
     scrollBottom();
@@ -337,7 +360,7 @@
         body: {
           message: text,
           mode: targetMode,
-          auto_execute: st.autoExecute,
+          auto_execute: false, // Confirmação obrigatória sempre!
           active_tab: (window.MaestriAPI && MaestriAPI.state.activeTab) || "scale",
           focus_context: st.focusContext,
         },
@@ -349,25 +372,10 @@
         if (lw) res.message._live_workout = lw;
         st.messagesByMode[targetMode].push(res.message);
       }
-      if (res && res.mutated) {
-        refreshActiveModule();
-        const okCount = ((res.message && res.message.actions) || []).filter((a) => a.ok && a.executed).length;
-        if (okCount > 0) {
-          MaestriAPI.showToast(`🏹 Quíron AI executou ${okCount} alteração(ões)!`, "ok");
-        }
-      }
-      if (res && extractLiveWorkout(res, res.message)) {
-        MaestriAPI.showToast("🏋️ Treino montado pelo Quíron AI! Clique em 'Iniciar Treino Agora'.", "ok");
-      }
     } catch (err) {
       st.messagesByMode[targetMode].push({
-        role: "assistant",
-        mode: targetMode,
-        content: `Não consegui concluir agora: ${err.message}`,
-        actions: [],
-        highlights: [],
-        follow_ups: [],
-        _offline: true,
+        role: "assistant", mode: targetMode, content: `Não consegui concluir agora: ${err.message}`,
+        actions: [], highlights: [], follow_ups: [], _offline: true,
       });
     } finally {
       st.busy = false;
@@ -377,8 +385,7 @@
   }
 
   function formatChatText(raw) {
-    const safe = MaestriAPI.esc(raw || "");
-    return safe
+    return MaestriAPI.esc(raw || "")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/`([^`]+)`/g, "<code>$1</code>");
   }
@@ -389,26 +396,19 @@
     return `
       <div class="m-chat-workout-card">
         <div class="m-row-between">
-          <strong style="font-size:0.84rem;color:#e0f2fe">🏋️ ${esc(lw.name || "Treino Quíron")}</strong>
+          <strong style="font-size:0.84rem">${esc(lw.name || "Treino Quíron")}</strong>
           ${lw.estimated_duration_min ? `<span class="m-badge info">~${lw.estimated_duration_min} min</span>` : ""}
         </div>
-        ${lw.rationale ? `<div class="m-xs" style="color:#cbd5e1">${esc(lw.rationale)}</div>` : ""}
+        ${lw.rationale ? `<div class="m-xs">${esc(lw.rationale)}</div>` : ""}
         <ul class="m-chat-workout-list">
           ${exs.slice(0, 8).map((e) => {
-            const target = (e.target_min && e.target_max && e.target_min !== e.target_max)
-              ? `${e.target_min}–${e.target_max}`
-              : (e.target_max || e.target_min || e.reps || 10);
+            const target = (e.target_min && e.target_max && e.target_min !== e.target_max) ? `${e.target_min}–${e.target_max}` : (e.target_max || e.target_min || e.reps || 10);
             const unit = e.metric_type === "tempo_seg" ? "s" : "r";
-            const bandTxt = (e.band_mode && e.band_mode !== "nenhum")
-              ? ` • ${e.band_mode}${e.band_id ? ` (${e.band_id})` : ""}`
-              : "";
-            return `<li><strong>${esc(e.exercise_name || e.exercise_id)}</strong> — ${e.sets || 3}×${target}${unit}${esc(bandTxt)}</li>`;
+            return `<li><strong>${esc(e.exercise_name || e.exercise_id)}</strong> — ${e.sets || 3}×${target}${unit}</li>`;
           }).join("")}
-          ${exs.length > 8 ? `<li>+${exs.length - 8} exercício(s)...</li>` : ""}
         </ul>
-        <button type="button" class="primary small" style="width:100%;justify-content:center;font-weight:700"
-          onclick="MaestriFab.launchLiveWorkout(${idx})">
-          ▶ Iniciar Treino Agora
+        <button type="button" class="primary small" style="width:100%;justify-content:center" onclick="MaestriFab.launchLiveWorkout(${idx})">
+          Abrir na tela de Treinos
         </button>
       </div>
     `;
@@ -416,59 +416,74 @@
 
   function renderMessage(m, idx, totalLen) {
     const { esc } = MaestriAPI;
-    const isUser = m.role === "user";
-    if (isUser) {
-      return `
-        <div class="m-chat-msg is-user">
-          <div class="m-chat-bubble">${esc(m.content)}</div>
-        </div>
-      `;
+    if (m.role === "user") {
+      return `<div class="m-chat-msg is-user"><div class="m-chat-bubble">${esc(m.content)}</div></div>`;
     }
 
     const actions = Array.isArray(m.actions) ? m.actions : [];
     const highlights = Array.isArray(m.highlights) ? m.highlights : [];
     const followUps = Array.isArray(m.follow_ups) ? m.follow_ups : [];
     const hasPending = actions.some((a) => a.pending && !a.executed);
-    const liveWorkout = m._live_workout || extractLiveWorkout(null, m);
+    const liveWorkout = !hasPending ? (m._live_workout || extractLiveWorkout(null, m)) : null;
 
     const actionsHtml = actions.length ? `
       <div class="m-chat-actions-box">
-        <div class="m-xs" style="font-weight:700;color:#c4b5fd;margin-bottom:4px">
-          ${hasPending ? "⚡ Ações propostas (aguardando confirmação):" : "⚡ Ações executadas automaticamente:"}
+        <div class="m-row-between" style="margin-bottom:2px">
+          <span class="m-xs" style="font-weight:700;color:${hasPending ? "var(--accent)" : "var(--muted)"}">
+            ${hasPending ? "Confirmação necessária antes de alterar:" : "Alterações:"}
+          </span>
+          ${hasPending ? `<span class="m-badge warn">${actions.filter((a) => a.pending).length} pendente(s)</span>` : ""}
         </div>
-        ${actions.map((a) => {
-          const ico = a.pending && !a.executed ? "🕒" : (a.ok ? "✅" : "⚠️");
-          const cls = a.pending && !a.executed ? "pending" : (a.ok ? "ok" : "err");
+
+        ${actions.map((a, aIdx) => {
+          const badge = actionBadgeMeta(a.type);
+          const paramLine = summarizeParams(a.params);
+          if (a.pending && !a.executed) {
+            return `
+              <label class="m-chat-act-check">
+                <input type="checkbox" name="qAct_${idx}" value="${aIdx}" checked />
+                <div style="flex:1;min-width:0">
+                  <div class="m-row" style="gap:5px">
+                    <span class="m-badge ${badge.cls}">${badge.label}</span>
+                    <strong>${esc(a.summary || a.type)}</strong>
+                  </div>
+                  ${paramLine ? `<div class="m-chat-act-params">${esc(paramLine)}</div>` : ""}
+                </div>
+              </label>
+            `;
+          }
+          const statusCls = a.cancelled ? "" : (a.ok ? "ok" : "err");
+          const statusLbl = a.cancelled ? "Cancelada" : (a.ok ? "Aplicada" : "Erro");
           return `
-            <div class="m-chat-act-chip ${cls}">
-              <span>${ico}</span>
+            <div class="m-chat-act-chip ${statusCls}">
+              <span class="m-badge ${statusCls}">${statusLbl}</span>
               <div>
                 <div>${esc(a.summary || a.type)}</div>
-                ${a.error ? `<div class="m-xs" style="color:#fca5a5">${esc(a.error)}</div>` : ""}
+                ${a.error ? `<div class="m-xs" style="color:var(--red)">${esc(a.error)}</div>` : ""}
               </div>
             </div>
           `;
         }).join("")}
+
         ${hasPending ? `
-          <button type="button" class="small btn-ok" style="margin-top:6px;width:100%;justify-content:center"
-            onclick="MaestriFab.executePendingActions(${idx})">
-            ⚡ Aprovar e Executar Agora
-          </button>
+          <div class="m-row" style="gap:6px;margin-top:4px">
+            <button type="button" class="small primary" style="flex:1;justify-content:center"
+              onclick="MaestriFab.executePendingActions(${idx})">
+              Confirmar e Aplicar
+            </button>
+            <button type="button" class="small" onclick="MaestriFab.cancelPendingActions(${idx})">
+              Cancelar
+            </button>
+          </div>
         ` : ""}
       </div>
     ` : "";
 
-    const hlHtml = highlights.length ? `
-      <ul class="m-chat-hl">
-        ${highlights.map((h) => `<li>${esc(h)}</li>`).join("")}
-      </ul>
-    ` : "";
+    const hlHtml = highlights.length ? `<ul class="m-chat-hl">${highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : "";
 
     const fuHtml = (followUps.length && idx === totalLen - 1 && !st.busy) ? `
       <div class="m-chat-followups">
-        ${followUps.map((f) => `
-          <button type="button" class="m-chat-chip" data-prompt="${esc(f)}" onclick="MaestriFab.sendMessage(this.dataset.prompt)">${esc(f)}</button>
-        `).join("")}
+        ${followUps.map((f) => `<button type="button" class="m-chat-chip" data-prompt="${esc(f)}" onclick="MaestriFab.sendMessage(this.dataset.prompt)">${esc(f)}</button>`).join("")}
       </div>
     ` : "";
 
@@ -476,11 +491,11 @@
       <div class="m-chat-msg is-ai">
         <div class="m-chat-bubble">
           ${m._error ? `<div class="m-ai-notice" style="margin-bottom:6px">${esc(m._error)}</div>` : ""}
-          <div style="white-space:pre-wrap;line-height:1.48">${formatChatText(m.content)}</div>
+          <div style="white-space:pre-wrap;line-height:1.5">${formatChatText(m.content)}</div>
           ${hlHtml}
           ${liveWorkout ? renderLiveWorkoutCard(liveWorkout, idx) : ""}
           ${actionsHtml}
-          ${m.model_used ? `<div class="m-xs" style="margin-top:6px;opacity:0.75">✨ ${esc(m.model_used)}</div>` : ""}
+          ${m.model_used ? `<div class="m-xs" style="margin-top:6px;opacity:0.65">${esc(m.model_used)}</div>` : ""}
         </div>
         ${fuHtml}
       </div>
@@ -499,19 +514,15 @@
     drawer.innerHTML = `
       <div class="m-drawer-head">
         <div class="m-row" style="gap:8px">
-          <strong style="font-size:0.98rem">🏹 Quíron AI</strong>
-          <span class="m-badge ${configured ? "ok" : "warn"}" style="font-size:0.68rem">
-            ${configured ? "● Online" : "○ Sem Chave"}
+          <strong style="font-size:0.96rem;font-family:var(--font-display)">Quíron AI</strong>
+          <span class="m-badge ${configured ? "ok" : "warn"}" style="font-size:0.67rem">
+            ${configured ? "Online" : "Offline"}
           </span>
+          <span class="m-badge" title="Quíron sempre pede sua confirmação antes de gravar qualquer alteração">Confirmação ativa</span>
         </div>
         <div class="m-row" style="gap:5px">
-          <button type="button" class="small ${st.autoExecute ? "btn-ok" : ""}"
-            title="Quando ativo, o Quíron AI executa criações e edições automaticamente no banco"
-            onclick="MaestriFab.toggleAutoExecute()">
-            ${st.autoExecute ? "⚡ Autônomo" : "👁️ Sugerir"}
-          </button>
-          <button type="button" class="small" title="Limpar conversa de ${esc(modeLabel)}" onclick="MaestriFab.clearChat()">🗑️</button>
-          <button type="button" class="small" title="Fechar (Esc)" onclick="MaestriFab.close()">✕</button>
+          <button type="button" class="small" title="Limpar conversa de ${esc(modeLabel)}" onclick="MaestriFab.clearChat()">Limpar</button>
+          <button type="button" class="small" title="Fechar (Esc)" onclick="MaestriFab.close()">×</button>
         </div>
       </div>
 
@@ -519,9 +530,8 @@
         ${MODES.map((m) => {
           const count = (st.messagesByMode[m.id] || []).length;
           return `
-            <button type="button" class="m-drawer-mode-btn ${st.mode === m.id ? "active" : ""}"
-              onclick="MaestriFab.setMode('${m.id}')">
-              ${m.icon} ${m.label}${count ? `<span class="m-drawer-mode-badge">(${count})</span>` : ""}
+            <button type="button" class="m-drawer-mode-btn ${st.mode === m.id ? "active" : ""}" onclick="MaestriFab.setMode('${m.id}')">
+              ${m.label}${count ? `<span class="m-drawer-mode-badge">(${count})</span>` : ""}
             </button>
           `;
         }).join("")}
@@ -529,28 +539,23 @@
 
       ${st.focusLabel ? `
         <div class="m-drawer-focus">
-          <span>🎯 Contexto ativo: <strong>${esc(st.focusLabel)}</strong></span>
-          <button type="button" class="small" onclick="MaestriFab.clearFocus()">✕</button>
+          <span>Contexto: <strong>${esc(st.focusLabel)}</strong></span>
+          <button type="button" class="small" onclick="MaestriFab.clearFocus()">×</button>
         </div>
       ` : ""}
 
       <div class="m-drawer-messages" id="mDrawerMessages">
         ${!st.loadedByMode[st.mode] ? `
-          <div class="m-loading">Carregando conversa isolada (${esc(modeLabel)})...</div>
+          <div class="m-loading">Carregando conversa (${esc(modeLabel)})...</div>
         ` : (msgs.length ? msgs.map((m, idx) => renderMessage(m, idx, msgs.length)).join("") : `
           <div class="m-drawer-welcome">
-            <div style="font-size:1.5rem;margin-bottom:6px">🏹</div>
-            <strong>Quíron AI • Modo ${esc(modeLabel)}</strong>
+            <strong style="font-family:var(--font-display)">Quíron • ${esc(modeLabel)}</strong>
             <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Conversa 100% isolada para <strong>${esc(modeLabel)}</strong>. Peça análises, crie/edite registros ou monte um treino ao vivo com bands para iniciar agora.
+              Conversa isolada para <strong>${esc(modeLabel)}</strong>. Qualquer alteração sugerida só será gravada após sua confirmação explícita.
             </p>
           </div>
         `)}
-        ${st.busy ? `
-          <div class="m-chat-msg is-ai">
-            <div class="m-chat-bubble m-muted">⏳ Pensando e verificando seus dados de ${esc(modeLabel)}...</div>
-          </div>
-        ` : ""}
+        ${st.busy ? `<div class="m-chat-msg is-ai"><div class="m-chat-bubble m-muted">Analisando seus dados de ${esc(modeLabel)}...</div></div>` : ""}
       </div>
 
       <div class="m-drawer-quick">
@@ -561,9 +566,9 @@
       </div>
 
       <form class="m-drawer-form" onsubmit="event.preventDefault(); MaestriFab.sendMessage();">
-        <button type="button" class="small" title="Importar Cupom Fiscal (Foto)"
-          onclick="MaestriFab.close(); if(window.MaestriCopilot) MaestriCopilot.openReceiptModal({ source: 'copilot' });">📸</button>
-        <input type="text" id="mDrawerInput" placeholder="Pergunte ou peça uma ação ao Quíron (${esc(modeLabel)})..." ${st.busy ? "disabled" : ""} />
+        <button type="button" class="small" title="Ler Cupom Fiscal (Foto)"
+          onclick="MaestriFab.close(); if(window.MaestriCopilot) MaestriCopilot.openReceiptModal({ source: 'copilot' });">Cupom</button>
+        <input type="text" id="mDrawerInput" placeholder="Pergunte ou solicite um ajuste (${esc(modeLabel)})..." ${st.busy ? "disabled" : ""} />
         <button type="submit" class="primary small" ${st.busy ? "disabled" : ""}>Enviar</button>
       </form>
     `;
@@ -571,27 +576,22 @@
 
   function init() {
     ensureDom();
-    window.addEventListener("maestri:ai-status", () => {
-      if (st.open) render();
-    });
+    window.addEventListener("maestri:ai-status", () => { if (st.open) render(); });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    setTimeout(init, 0);
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else setTimeout(init, 0);
 
   window.MaestriFab = {
     open,
     close,
     toggle,
     setMode,
-    toggleAutoExecute,
     clearFocus,
     clearChat,
     sendMessage,
     executePendingActions,
+    cancelPendingActions,
     launchLiveWorkout,
   };
 })();

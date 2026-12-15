@@ -229,9 +229,9 @@
   }
 
   function renderAiResultHtml(title, data, opts = {}) {
-    if (!data) return `<div class="m-ai-output"><h4>✨ ${esc(title)}</h4><p class="m-muted">Sem retorno.</p></div>`;
+    if (!data) return `<div class="m-ai-output"><h4>${esc(title)}</h4><p class="m-muted">Sem retorno.</p></div>`;
     if (typeof data === "string") {
-      return `<div class="m-ai-output"><h4>✨ ${esc(title)}</h4><p style="white-space:pre-wrap;margin:0">${esc(data)}</p></div>`;
+      return `<div class="m-ai-output"><h4>${esc(title)}</h4><p style="white-space:pre-wrap;margin:0">${esc(data)}</p></div>`;
     }
 
     const isEnvelope = typeof data === "object" && (
@@ -305,7 +305,7 @@
         { k: "training_analysis", ico: "🏋️", label: "Treinos (P/E)" },
       ].filter((p) => payload[p.k]).map((p) => `
         <div class="m-ai-card-item">
-          <div class="m-xs" style="font-weight:700;text-transform:uppercase;color:#c4b5fd;margin-bottom:4px">${p.ico} ${p.label}</div>
+          <div class="m-xs" style="font-weight:700;text-transform:uppercase;color:var(--accent);margin-bottom:4px">${p.label}</div>
           <div class="m-ai-line">${esc(payload[p.k])}</div>
         </div>
       `).join("");
@@ -382,7 +382,7 @@
             <strong>Semana ${w.week ?? idx + 1}${w.focus ? ` — ${esc(w.focus)}` : ""}</strong>
             ${w.target_p || w.target_e ? `<span class="m-badge info">P ${esc(w.target_p ?? "--")} • E≥${esc(w.target_e ?? 8)}</span>` : ""}
           </div>
-          ${w.band_guidance ? `<div class="m-xs" style="color:#7dd3fc;margin-bottom:4px">🎯 Band: ${esc(w.band_guidance)}</div>` : ""}
+          ${w.band_guidance ? `<div class="m-xs" style="color:var(--accent);margin-bottom:4px">Band: ${esc(w.band_guidance)}</div>` : ""}
           ${Array.isArray(w.drills) ? `<ul class="m-ai-list">${w.drills.map((d) => `<li>${esc(typeof d === "string" ? d : `${d.exercise_name || d.exercise_id || ""}: ${d.sets || ""}×${d.reps_or_sec || d.target || ""} ${d.notes || ""}`)}</li>`).join("")}</ul>` : ""}
           ${w.prescription ? `<div class="m-ai-line">${esc(w.prescription)}</div>` : ""}
           ${w.checkpoint ? `<div class="m-ai-prep">✓ Checkpoint: ${esc(w.checkpoint)}</div>` : ""}
@@ -486,7 +486,7 @@
       for (const [k, v] of Object.entries(payload)) {
         if (skipKeys.has(k) || v === null || v === undefined || v === "") continue;
         const label = AI_FIELD_LABELS[k] || k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-        blocks.push(`<div class="m-ai-block"><div class="m-xs" style="text-transform:uppercase;color:#c4b5fd;font-weight:700;margin-bottom:3px">${esc(label)}</div><div>${renderVal(v)}</div></div>`);
+        blocks.push(`<div class="m-ai-block"><div class="m-xs" style="text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:3px">${esc(label)}</div><div>${renderVal(v)}</div></div>`);
       }
       bodyHtml = blocks.join("") || `<p class="m-muted">Resposta vazia.</p>`;
     }
@@ -494,7 +494,7 @@
     return `
       <div class="m-ai-output ${offline ? "is-offline" : ""}">
         <div class="m-row-between" style="gap:8px;margin-bottom:8px">
-          <h4 style="margin:0">✨ ${esc(title)}</h4>
+          <h4 style="margin:0">${esc(title)}</h4>
           <div class="m-row" style="gap:6px">${pills.join("")}${retryBtn}</div>
         </div>
         ${noticeBanner}

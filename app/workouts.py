@@ -1202,6 +1202,9 @@ def _enrich_set_row(
         "rpe_p": rpe_p,
         "exec_e": exec_e,
         "technical_failure": bool(st.get("technical_failure", 0)),
+        "completed": bool(st.get("completed", 1)),
+        "completed_at": st.get("completed_at"),
+        "actual_rest_sec": st.get("actual_rest_sec"),
         "pe_zone": pe_cls["zone"],
         "pe_classification": pe_cls,
         "notes": st.get("notes") or "",
@@ -1468,14 +1471,38 @@ def create_session(
         ex_status_map = {r["id"]: r["status"] for r in ex_rows}
         eq_map = _load_equipment_map(conn)
 
+        planned_sets_val = int(data["planned_sets"]) if data.get("planned_sets") is not None else len(raw_sets)
+        completed_sets_val = (
+            int(data["completed_sets"])
+            if data.get("completed_sets") is not None
+            else sum(1 for st in raw_sets if st.get("completed", True))
+        )
+        completion_pct_val = (
+            round(float(data["completion_pct"]), 1)
+            if data.get("completion_pct") is not None
+            else (round((completed_sets_val / planned_sets_val) * 100.0, 1) if planned_sets_val > 0 else None)
+        )
+        rest_samples = [
+            int(st["actual_rest_sec"])
+            for st in raw_sets
+            if st.get("actual_rest_sec") is not None and int(st["actual_rest_sec"]) > 0
+        ]
+        avg_rest_sec_val = (
+            int(data["avg_rest_sec"])
+            if data.get("avg_rest_sec") is not None
+            else (int(round(sum(rest_samples) / len(rest_samples))) if rest_samples else None)
+        )
+
         cur = conn.execute(
             """
             INSERT INTO workout_sessions (
                 session_date, modality, title, template_id, duration_min,
                 distance_km, pace_min_km, avg_rpe_p, avg_exec_e,
                 weather_rescheduled, reschedule_note, notes,
-                bodyweight_kg, ai_debriefing, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                bodyweight_kg, ai_debriefing,
+                planned_sets, completed_sets, completion_pct, avg_rest_sec,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session_date,
@@ -1492,6 +1519,10 @@ def create_session(
                 notes,
                 bodyweight_kg,
                 ai_debriefing,
+                planned_sets_val if planned_sets_val > 0 else None,
+                completed_sets_val if planned_sets_val > 0 else None,
+                completion_pct_val,
+                avg_rest_sec_val,
                 now,
             ),
         )
@@ -1542,6 +1573,9 @@ def create_session(
             rpe_p = round(max(1.0, min(10.0, float(st.get("rpe_p") if st.get("rpe_p") is not None else 7.0))), 2)
             exec_e = round(max(1.0, min(10.0, float(st.get("exec_e") if st.get("exec_e") is not None else 8.0))), 2)
             tech_fail = 1 if bool(st.get("technical_failure")) else 0
+            completed_flag = 1 if st.get("completed", True) else 0
+            completed_at_val = str(st.get("completed_at") or "").strip() or None
+            actual_rest_val = int(st["actual_rest_sec"]) if st.get("actual_rest_sec") is not None else None
             st_notes = str(st.get("notes") or "").strip()
 
             conn.execute(
@@ -1550,8 +1584,9 @@ def create_session(
                     session_id, exercise_id, exercise_name, set_number,
                     reps, reps_or_sec, load_kg, extra_load_kg,
                     band_id, band_mode, effective_load_kg,
-                    rpe_p, exec_e, technical_failure, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rpe_p, exec_e, technical_failure,
+                    completed, completed_at, actual_rest_sec, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -1568,6 +1603,9 @@ def create_session(
                     rpe_p,
                     exec_e,
                     tech_fail,
+                    completed_flag,
+                    completed_at_val,
+                    actual_rest_val,
                     st_notes,
                 ),
             )

@@ -113,7 +113,7 @@ class SaladAdjustPayload(BaseModel):
 class AgentChatPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     mode: str = "geral"
-    auto_execute: bool = True
+    auto_execute: bool = False
     active_tab: str = ""
     focus_context: dict[str, Any] | None = None
 

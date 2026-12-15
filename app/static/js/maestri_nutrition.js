@@ -94,11 +94,11 @@
     const { esc } = MaestriAPI;
 
     const tabs = [
-      { id: "plan", label: "🍽️ Plano Diário" },
-      { id: "micros", label: "🧪 Micronutrientes" },
-      { id: "shopping", label: "🛒 Compras (7/15/30d)" },
-      { id: "foods", label: "📦 Alimentos (CRUD)" },
-      { id: "prep", label: "⏱️ Preparo & Fome Noturna" },
+      { id: "plan", label: "Plano Diário" },
+      { id: "micros", label: "Micronutrientes" },
+      { id: "shopping", label: "Compras (7/15/30d)" },
+      { id: "foods", label: "Alimentos" },
+      { id: "prep", label: "Preparo & Fome Noturna" },
     ];
 
     let content = "";
@@ -214,10 +214,10 @@
       </div>
 
       <!-- Painel Quíron AI — Comando Nutricional do Dia -->
-      <div class="m-card" style="border-color:rgba(168,85,247,0.38)">
+      <div class="m-card" style="border-color:rgba(212,163,89,0.32)">
         <div class="m-row-between" style="gap:8px;flex-wrap:wrap">
           <div>
-            <strong style="font-size:0.95rem">🏹 Quíron AI — Comando Nutricional</strong>
+            <strong style="font-size:0.95rem">Quíron AI — Comando Nutricional</strong>
             <div class="m-xs" style="margin-top:2px">
               Saldo hoje:
               <span class="m-badge ${Math.abs(kcalDiff) <= 120 ? "ok" : "warn"}">${kcalDiff >= 0 ? "+" : ""}${kcalDiff} kcal</span>
@@ -226,13 +226,13 @@
           </div>
           <div class="m-row" style="gap:6px;flex-wrap:wrap">
             <button type="button" class="small btn-ai" ${aiBtnAttrs("Auditar Plano Diário")} onclick="MaestriNutrition.runAiDailyAudit()">
-              ${st.aiBusy === "audit" ? "⏳ Auditando..." : "🔍 Auditar Dia (Nota & Ajustes)"}
+              ${st.aiBusy === "audit" ? "Auditando..." : "Auditar Dia"}
             </button>
             <button type="button" class="small primary" onclick="MaestriNutrition.openSmartMealModal()">
-              🍽️ Montar Refeição / Fechar Macros IA
+              Montar Refeição IA
             </button>
             <button type="button" class="small" onclick="MaestriNutrition.openQuironNutriChat()">
-              💬 Chat Nutrição
+              Chat Nutrição
             </button>
           </div>
         </div>
@@ -662,8 +662,8 @@
         </div>
       </div>
 
-      <!-- Reposição Automática Bar de Chás (CháDex 3.0) -->
-      <div class="m-card" style="border-color:rgba(168,85,247,0.32)">
+      <!-- Reposição Automática Bar de Chás (CháDex) -->
+      <div class="m-card" style="border-color:rgba(78,163,120,0.32)">
         <div class="m-card-head">
           <div>
             <h2>🍵 Reposição Bar de Chás (Casa do Grão)</h2>
@@ -1626,15 +1626,15 @@
     const actions = d.recommended_actions || [];
     const sc = Number(d.day_score || 0);
     return `
-      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(168,85,247,0.45);background:rgba(15,23,42,0.75)">
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(212,163,89,0.36);background:var(--surface-2)">
         <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
           <div class="m-row" style="gap:6px">
             <span class="m-badge ${sc >= 8.5 ? "ok" : sc >= 7 ? "info" : "warn"}">Nota do Dia: ${fmt.num(sc, 1)}/10</span>
             <strong>${esc(d.headline || "Auditoria Diária Quíron AI")}</strong>
           </div>
-          <span class="m-xs">${res.offline ? "Análise Local" : `✨ ${esc(res.model_used || "Quíron AI")}`}</span>
+          <span class="m-xs">${res.offline ? "Análise Local" : esc(res.model_used || "Quíron AI")}</span>
         </div>
-        <div class="m-xs" style="color:#cbd5e1;margin-bottom:6px">
+        <div class="m-xs" style="color:var(--text-soft);margin-bottom:6px">
           <strong>Macros:</strong> ${esc(d.macro_verdict || "")}<br/>
           <strong>Proteína/Refeição:</strong> ${esc(d.protein_distribution_note || "")}<br/>
           <strong>Custo-Benefício:</strong> ${esc(d.cost_efficiency_note || "")}
@@ -1661,7 +1661,7 @@
     const items = d.items || [];
     const tot = d.totals || {};
     return `
-      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(34,197,94,0.45);background:rgba(15,23,42,0.75)">
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(78,163,120,0.4);background:var(--surface-2)">
         <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
           <div class="m-row" style="gap:6px">
             <strong>🍽️ ${esc(d.meal_title || "Refeição Sugerida")}</strong>
@@ -1687,7 +1687,7 @@
     const { esc, fmt } = MaestriAPI;
     const d = res?.data || {};
     return `
-      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(56,189,248,0.45);background:rgba(15,23,42,0.75)">
+      <div class="m-card-tight" style="margin-top:10px;border-color:rgba(212,163,89,0.36);background:var(--surface-2)">
         <div class="m-row-between" style="margin-bottom:6px">
           <strong>💸 ${esc(d.headline || "Otimização de Compras (Quíron AI)")}</strong>
           ${d.estimated_savings_brl ? `<span class="m-badge ok">Economia est.: ~${fmt.currency(d.estimated_savings_brl)}</span>` : ""}
@@ -1732,6 +1732,7 @@
   async function applyAiAuditAction(idx) {
     const act = (st.aiAuditResult?.data?.recommended_actions || [])[idx];
     if (!act) return;
+    if (!confirm(`Confirmar ajuste sugerido pelo Quíron AI?\n\n${act.label}`)) return;
     try {
       await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
         method: "POST",
@@ -1809,6 +1810,7 @@
   async function applySmartMealToPlan() {
     const d = st.aiSmartMealResult?.data;
     if (!d || !Array.isArray(d.items) || !d.items.length) return;
+    if (!confirm(`Confirmar adição de ${d.items.length} item(ns) da refeição "${d.meal_title || "Sugerida"}" ao plano alimentar?`)) return;
     const mkey = d.target_meal_key || "extra";
     const mealNameMap = {
       cafe: "Café da Manhã",

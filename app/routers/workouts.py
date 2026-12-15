@@ -166,6 +166,9 @@ class WorkoutSetPayload(BaseModel):
     rpe_p: float = Field(default=7.0, ge=1.0, le=10.0)
     exec_e: float = Field(default=8.0, ge=1.0, le=10.0)
     technical_failure: bool = False
+    completed: bool = True
+    completed_at: str | None = Field(default=None, max_length=60)
+    actual_rest_sec: int | None = Field(default=None, ge=0, le=7200)
     notes: str = Field(default="", max_length=300)
 
 
@@ -186,6 +189,10 @@ class WorkoutSessionCreate(BaseModel):
     ai_debriefing: str = Field(default="", max_length=4000)
     weather_rescheduled: bool = False
     reschedule_note: str = Field(default="", max_length=300)
+    planned_sets: int | None = Field(default=None, ge=0, le=500)
+    completed_sets: int | None = Field(default=None, ge=0, le=500)
+    completion_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    avg_rest_sec: int | None = Field(default=None, ge=0, le=7200)
     notes: str = Field(default="", max_length=1000)
     sets: list[WorkoutSetPayload] = Field(default_factory=list)
 

@@ -12,10 +12,12 @@ from app.chadex import (
     delete_custom_blend,
     delete_tea_jar,
     drink_blend,
+    get_chadex_overview,
     list_tea_jars,
     update_tea_blend,
     update_tea_jar,
 )
+from app.chadex_v3 import restock_tea_jar
 from app.database import Database
 from app.gemini_service import (
     _execute_ai_feature,
@@ -986,6 +988,30 @@ def execute_single_action(
                 "params": params,
             }
 
+        if atype == "restock_tea_jar":
+            jid = str(params.get("jar_id") or params.get("id") or "").strip().upper()
+            if not jid:
+                raise ValueError("Informe 'jar_id' para repor o potinho.")
+            grams = float(params.get("grams_added") or params.get("grams") or 50.0)
+            rs = restock_tea_jar(
+                maestri_db,
+                jar_id=jid,
+                grams_added=grams,
+                price_per_kg=params.get("price_per_kg"),
+                lot_code=params.get("lot_code"),
+                expires_at=params.get("expires_at"),
+                source="quiron_ai",
+                notes=str(params.get("notes") or "Reposição confirmada via Quíron AI"),
+            )
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": jid,
+                "summary": f"Estoque reposto: {rs['jar']['name']} (+{rs['grams_added']}g • R$ {rs['total_cost_brl']})",
+                "params": params,
+            }
+
         if atype == "delete_tea_jar":
             jid = str(params.get("jar_id") or params.get("id") or "").strip().upper()
             if not jid:
@@ -1148,94 +1174,83 @@ def _build_agent_context(
         all_eq = _load_equipment_rows(maestri_db, only_available=False)
         ctx["available_equipment"] = [eq for eq in all_eq if eq["available"]]
         ctx["all_equipment"] = all_eq
+
+    try:
+        ch_ov = get_chadex_overview(maestri_db)
+        ctx["chadex_live"] = {
+            "level": ch_ov["profile"]["level"],
+            "streak_days": ch_ov["streak"]["current_streak_days"],
+            "brewed_today": ch_ov["streak"]["brewed_today"],
+            "caffeine_cutoff_active": ch_ov["caffeine_cutoff_active"],
+            "tannin_guard_active": ch_ov["tannin_guard_active"],
+            "low_stock_jars": [j["id"] for j in (ch_ov["analytics"].get("low_stock_jars") or [])],
+            "active_cold_brews": [
+                {"blend_name": cb["blend_name"], "status": cb["status"]}
+                for cb in (ch_ov.get("cold_brews") or [])
+            ],
+        }
+    except Exception:
+        pass
     return ctx
 
 
 def _build_system_prompt(mode: str, auto_execute: bool) -> str:
     mode_focus = {
         "treino": (
-            "FOCO ATUAL: TREINOS 2.0, CALISTENIA COM BANDS, SKILL TREES & MAESTRIA (P e E). "
-            "Acompanhe progressão real (E >= 8), alerte sobrecarga técnica (P >= 9 e E <= 6), gerencie equipamentos e status das árvores de skill. "
-            "REGRA CRÍTICA DO MODO TREINO: SEMPRE que o usuário pedir para montar, adaptar, sugerir ou iniciar um treino agora, "
-            "retorne a ação `start_live_workout` com a lista completa de exercícios usando EXCLUSIVAMENTE `exercise_id` reais presentes em `catalog_ids.exercises` "
-            "(e opcionalmente também `create_workout_template` se o usuário pedir explicitamente para salvar como template). "
-            "Respeite estritamente `available_equipment` e NUNCA invente IDs de exercícios."
+            "FOCO ATUAL: TREINOS, CALISTENIA COM BANDS, SKILL TREES & QUALIDADE DE EXECUÇÃO (P e E). "
+            "Avalie progressão real (E >= 8), alerte perda técnica (P >= 9 e E <= 6), gerencie equipamentos e árvores de skill. "
+            "Quando o usuário pedir para montar, adaptar ou iniciar um treino agora, proponha a ação `start_live_workout` usando EXCLUSIVAMENTE `exercise_id` existentes em `catalog_ids.exercises`, respeitando `available_equipment`."
         ),
         "nutricao": (
-            "FOCO ATUAL: NUTRIÇÃO (TACO/TBCA, AUTO-ESCALA E CUSTO-BENEFÍCIO). "
-            "Cadastre novos alimentos com tabela TACO/TBCA realista (kcal, protein, carbs, fat, fiber e micros principais + preço médio BR), "
-            "adicione/ajuste itens nas refeições, troque modos de dieta e ajuste a disponibilidade da salada."
+            "FOCO ATUAL: NUTRIÇÃO (TACO/TBCA, AUTO-ESCALA, MICRONUTRIENTES E CUSTO-BENEFÍCIO). "
+            "Analise o consumo real do dia, micros em atenção (<75%) e custo/dia. Ao propor cadastro de alimento (`create_food`), use macros/micros TACO/TBCA realistas e preço BR plausível."
         ),
         "chadex": (
-            "FOCO ATUAL: ALQUIMISTA & SOMMELIER DO CHÁDEX 2.0. "
-            "REGRA DE ÁLBUM & DEDUPLICAÇÃO: Antes de criar ou sugerir um chá, SEMPRE verifique se ele já existe no álbum "
-            "(1.040 blends de 1 base + 0..1 fruta + 0..1 flor + 0..1 especiaria, 79 tisanas sem base de 0..1 fruta + 0..1 lavanda + 0..1 especiaria, "
-            "mais todos os Boss/Custom listados em `catalog_ids.tea_blends_custom_and_boss`). "
-            "Se já existir, cite o `blend_id` real e use `update_tea_blend` para revisar/editar e gravar `prep_tips` — NUNCA duplique! "
-            "Você NÃO é obrigado a usar folha/erva base — sinta-se livre para criar tisanas SEM BASE (2,5g a 4,5g/250ml com `decoccao_leve` ou `infusao_dupla`). "
-            "SEMPRE informe especificações completas e dicas práticas de preparo (`water_ml`, `temp_c`, `prep_method`, `decoction_sec`, `steep_sec`, ordem de entrada dos ingredientes e `prep_tips`). "
-            "Você pode revisar/editar (`update_tea_blend`), adicionar (`create_custom_tea_blend`), remover (`delete_tea_blend`), cadastrar/repor potinhos (`create_tea_jar`/`update_tea_jar`/`delete_tea_jar`) e registrar xícaras (`log_tea_cup`)."
+            "FOCO ATUAL: SOMMELIER E ALQUIMISTA DO CHÁDEX. "
+            "Antes de propor um chá novo, verifique se ele já existe no álbum (1.040 com base, 79 sem base e `catalog_ids.tea_blends_custom_and_boss`). "
+            "Se já existir, cite o `blend_id` real e proponha `update_tea_blend` para gravar `prep_tips`/ajustes sem duplicar. "
+            "Tisanas SEM BASE são primeira classe (2,5g–4,5g/250ml com `decoccao_leve` ou `infusao_dupla`). "
+            "Respeite `caffeine_cutoff_active` e `tannin_guard_active`, e sempre detalhe temperatura, tempo, método e dicas práticas."
         ),
         "executivo": (
-            "FOCO ATUAL: REVISÃO EXECUTIVA & METAS. "
-            "Cruze peso normalizado 7d/EMA, dieta, treinos P/E e ajuste metas biométricas, prazo ou modo de dieta quando solicitado."
+            "FOCO ATUAL: ESTRATÉGIA, BIOMETRIA E REVISÃO CRUZADA. "
+            "Cruze tendência real da balança (7d/EMA), TDEE adaptativo, adesão alimentar, treinos (P/E) e constância de hidratação/chás para propor 1 a 3 decisões objetivas de alto impacto."
         ),
     }.get(
         mode,
-        "FOCO ATUAL: QUÍRON GERAL com autonomia completa sobre Treinos (incluindo start_live_workout), Nutrição, Biometria e CháDex.",
+        "FOCO ATUAL: ASSISTENTE INTEGRADO QUÍRON (visão completa de Balança, Biometria, Nutrição, Treinos e CháDex).",
     )
 
     actions_doc = """
-AÇÕES AUTÔNOMAS DISPONÍVEIS (retorne no array `actions` com `type`, `summary` em PT-BR e `params_json` como string JSON válida):
+AÇÕES SUPORTADAS (retorne no array `actions` com `type`, `summary` claro em PT-BR indicando o antes/depois ou valores exatos, e `params_json` como string JSON válida):
 1. start_live_workout: {"name","modality":"calistenia|circuito_chuva|mobilidade|corrida|futebol","rationale","estimated_duration_min":40,"exercises":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":"band_media"|null,"target_p":8.0,"target_e":8.5,"notes":""}]}
 2. update_equipment: {"equipment_id","available?":true|false,"band_tension_min_kg?":5,"band_tension_max_kg?":15}
 3. update_exercise_status: {"exercise_id","status":"bloqueado_meta_futura|desbloqueado|em_progresso|dominado"}
-4. create_exercise: {"name","modality":"calistenia|corrida|futebol","muscle_group","default_sets":3,"default_reps":10,"default_rest_sec":90,"notes"}
-5. update_exercise: {"exercise_id","name?","muscle_group?","default_sets?","default_reps?","default_rest_sec?","notes?"}
-6. delete_exercise: {"exercise_id"}
-7. create_workout_template: {"name","modality":"calistenia|circuito_chuva|mobilidade","goal_tag?":"hipertrofia","estimated_duration_min?":45,"exercise_ids":["id1","id2"],"exercises?":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":null,"target_p":8.5,"target_e":8.0,"notes":""}]}
-8. update_workout_template: {"template_id","name?","goal_tag?","estimated_duration_min?","add_exercise_ids?":["id"],"remove_exercise_ids?":["id"],"exercise_ids?":["..."],"exercises?":[...]}
-9. create_workout_session: {"session_date":"YYYY-MM-DD","modality","title","duration_min","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?":false,"notes?","sets?":[{"exercise_id","reps","load_kg":0,"rpe_p":8,"exec_e":8.5}]}
-10. update_workout_session: {"session_id":123 ou "latest","title?","session_date?","duration_min?","distance_km?","avg_rpe_p?","avg_exec_e?","weather_rescheduled?","reschedule_note?","notes?"}
-11. create_food: {"name","store":"Mercado|Feira|Granel","unit":"kg|un","price":12.0,"yield_factor":1.0,"unit_weight_g":1000,"kcal":100,"protein":10,"carbs":10,"fat":2,"fiber":2,"calcium":20,"iron":1.0,"magnesium":25,"potassium":250,"zinc":0.8,"sodium":10,"vit_c":5,"vit_d":0,"vit_b12":0,"vit_a":10,"folate":20,"vit_e":0.5,"omega3":0.05}
-12. update_food: {"food_id","price?","name?","kcal?","protein?","carbs?","fat?"}
-13. add_meal_item: {"meal_key":"cafe|almoco|lanche|jantar|extra","meal_name?","food_id","base_qty":100,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias","is_extra?":false}
-14. update_meal_item: {"item_id" ou ("meal_key"+"food_id"),"base_qty?","scale_rule?","enabled?"}
-15. remove_meal_item: {"item_id" ou ("meal_key"+"food_id")}
-16. activate_diet_mode: {"mode_id":"cutting_agressivo|cutting_padrao|cutting_leve|manutencao|lean_bulking|bulking_classico"}
-17. set_salad_availability: {"food_id","enabled":true|false}
-18. update_biometrics: {"target_weight_kg?","goal_title?","goal_deadline?","activity_level?","body_fat_pct?","weight_source?","auto_scale_enabled?"}
-19. log_hydration: {"delta_ml":500} ou {"water_ml":2000}
-20. create_custom_tea_blend: {"name","has_base":false|true,"base_id?":null|"BASE_...","architecture":"alquimia_ia|tisana_sem_base|boss_blend|custom_usuario","ingredients":[{"ingredient_id","grams":1.2,"role":"...","prep_step":"ferver|abafar"}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","water_ml":250,"temp_c":95,"decoction_sec":240,"steep_sec":180,"description","prep_tips":"Dicas práticas de preparo (ordem, temperatura, esmagar cardamomo, etc.)","is_boss":false}
-21. log_tea_cup: {"blend_id","cups":1}
-22. create_tea_jar: {"id?":"FRUT_MACA","name","group_type":"Base|Flor/Base|Flor|Fruta|Especiaria","caffeine":"Zero|Baixa|Média|Alta","bought_g":50,"price_per_kg":89.9,"dose_g":0.7,"dose_base_free_g?":1.5,"base_dose_g?":1.5,"can_act_as_base?":false,"decoction_mode?":"nao|opcional|sim","decoction_min?":3,"temp_c":95,"steep_min":5,"low_stock_alert_g?":10,"flavor_tags?":["doce_natural"],"notes?":""}
-23. update_tea_jar: {"jar_id":"ESP_CANELA","add_bought_g?":50,"bought_g?":80,"consumed_g?":0,"price_per_kg?":129.9,"dose_g?":0.3,"dose_base_free_g?":0.8,"decoction_mode?":"sim","low_stock_alert_g?":10,"notes?":""}
-24. delete_tea_jar: {"jar_id":"FRUT_MACA"}
-25. delete_food: {"food_id":"alimento_slug"}
-26. toggle_auto_scale: {"enabled":true|false}
-27. mark_meal_completed: {"meal_key":"cafe|almoco|lanche|jantar","completed":true|false,"swapped_pts?":true|false,"notes?":""}
-28. update_bulk_stock: {"food_id":"aveia|girassol|gergelim|linhaca","bought_g":500}
-29. update_diet_mode: {"mode_id":"cutting_padrao","cal_adjust_pct?":-25,"protein_g_per_kg?":2.1,"fat_g_per_kg?":0.75}
-30. update_tea_blend: {"blend_id":"CHA-L007 ou CHA-0001","name?":"...","description?":"...","prep_tips?":"Dicas de preparo...","prep_method?":"infusao|decoccao_leve|infusao_dupla|cold_brew","water_ml?":250,"temp_c?":95,"decoction_sec?":240,"steep_sec?":180,"ingredients?":[{"ingredient_id","grams":1.5,"prep_step":"ferver|abafar"}]}
-31. delete_tea_blend: {"blend_id":"CHA-AI-0001"}
+4. create_exercise / update_exercise / delete_exercise
+5. create_workout_template / update_workout_template
+6. create_workout_session / update_workout_session
+7. create_food / update_food / delete_food
+8. add_meal_item / update_meal_item / remove_meal_item
+9. activate_diet_mode / update_diet_mode / toggle_auto_scale / mark_meal_completed / set_salad_availability / update_bulk_stock
+10. update_biometrics / log_hydration
+11. create_custom_tea_blend / update_tea_blend / delete_tea_blend / log_tea_cup
+12. create_tea_jar / update_tea_jar / restock_tea_jar / delete_tea_jar
 
-REGRAS DE AUTONOMIA:
-- Se o usuário pedir para montar um treino agora, SEMPRE use `start_live_workout` com `exercise_id` reais do catálogo `catalog_ids.exercises` (e adicione `create_workout_template` se pedir para salvar como template).
-- Se o usuário pedir para criar, cadastrar, alterar, renomear, adicionar, remover ou registrar algo, INCLUA as ações correspondentes em `actions` na ordem lógica (ex.: primeiro `create_exercise` com `id` explícito slug, depois `update_workout_template` usando esse mesmo `id`!).
-- Se for apenas uma pergunta consultiva/análise (sem pedido de alteração ou treino para executar), retorne `actions: []`.
-- Ao cadastrar um novo alimento (`create_food`), preencha valores nutricionais TACO/TBCA realistas por 100g pronto e um `id` curto em minúsculas sem acentos (ex.: `batata_doce`).
-- Ao criar exercício (`create_exercise`), informe também um `id` curto em minúsculas (ex.: `barra_australiana`) se for referenciá-lo em seguida num template!
-- Mantenha `reply` conciso, técnico, motivador sem clichês e em português do Brasil.
+DIRETRIZES DE INTELIGÊNCIA E SEGURANÇA:
+1. PENSE A PARTIR DOS DADOS REAIS em `live_state`: cite números concretos do usuário (peso 7d/EMA, kcal/proteína do dia, micros em atenção, último treino, estoque real de chás) — nunca dê respostas genéricas de livro.
+2. CONFIRMAÇÃO OBRIGATÓRIA: Toda e qualquer alteração no banco (`actions`) será exibida ao usuário em um cartão de confirmação antes de ser aplicada. Por isso, explique objetivamente em `reply` O QUE você propõe alterar e POR QUÊ, e peça para ele revisar e clicar em "Confirmar e Aplicar". Nunca diga "já alterei" se `auto_execute` estiver desativado; diga "Preparei a alteração abaixo para sua confirmação".
+3. PRECISÃO DE IDs: Use APENAS IDs reais existentes em `catalog_ids`. Se faltar alguma informação essencial para uma alteração (ex.: peso ou quantidade incerta), pergunte antes ou proponha um valor sensato deixando claro no resumo.
+4. SEM CONVERSA FIADA: Seja direto, técnico, estruturado e útil em português do Brasil. Se for apenas uma pergunta analítica sem pedido de mudança, retorne `actions: []`.
 """
 
     exec_mode_note = (
-        "MODO AUTÔNOMO ATIVO: as ações retornadas em `actions` serão executadas automaticamente agora."
-        if auto_execute
-        else "MODO SUGESTÃO: as ações retornadas em `actions` ficarão prontas para o usuário aprovar com 1 clique."
+        "ESTADO DE EXECUÇÃO: Confirmação obrigatória ativa — NENHUMA ação será gravada no banco até o usuário confirmar explicitamente na interface."
+        if not auto_execute
+        else "ESTADO DE EXECUÇÃO: Execução direta autorizada."
     )
 
     return (
-        "Você é Quíron AI, o estrategista e mentor pessoal do usuário (inspirado no centauro Quíron da mitologia grega — mestre em força física, ervas/infusões e estratégia). "
+        "Você é Quíron, estrategista pessoal de saúde, força física, nutrição e infusões do usuário. "
         f"{mode_focus}\n{exec_mode_note}\n{actions_doc}"
     )
 
@@ -1246,7 +1261,7 @@ async def chat_with_copilot(
     *,
     message: str,
     mode: str = "geral",
-    auto_execute: bool = True,
+    auto_execute: bool = False,
     active_tab: str = "",
     focus_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:

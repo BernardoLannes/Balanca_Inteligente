@@ -20,37 +20,38 @@ from app.workouts import get_session, get_weekly_cross_dashboard, list_sessions
 
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODEL_FAST = "gemini-3.5-flash-lite"
-DEFAULT_MODEL_DEEP = "gemini-3.1-flash-lite"
+DEFAULT_MODEL_FAST = "gemini-3.5-flash"
+DEFAULT_MODEL_DEEP = "gemini-2.5-pro"
 MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,80}$")
 
 AVAILABLE_MODELS: list[dict[str, str]] = [
     {
-        "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite (Padrão rápido / Chat / OCR)",
-        "tier": "fast",
-    },
-    {
-        "id": "gemini-3.1-flash-lite",
-        "label": "Gemini 3.1 Flash-Lite (Estável / Backup automático)",
-        "tier": "fast",
-    },
-    {
-        "id": "gemini-flash-lite-latest",
-        "label": "Gemini Flash-Lite Latest (Alias automático)",
-        "tier": "balanced",
-    },
-    {
         "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash (Revisão profunda)",
+        "label": "Gemini 3.5 Flash (Padrão inteligente / Chat / OCR)",
+        "tier": "fast",
+    },
+    {
+        "id": "gemini-2.5-flash",
+        "label": "Gemini 2.5 Flash (Equilibrado / Backup rápido)",
+        "tier": "fast",
+    },
+    {
+        "id": "gemini-2.5-pro",
+        "label": "Gemini 2.5 Pro (Análise profunda / Revisão executiva)",
         "tier": "deep",
+    },
+    {
+        "id": "gemini-3.5-flash-lite",
+        "label": "Gemini 3.5 Flash-Lite (Econômico / Ultra-rápido)",
+        "tier": "fast",
     },
 ]
 
 FALLBACK_MODEL_CHAIN: list[str] = [
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-flash-lite-latest",
 ]
 
 # Palavras-chave para ajudar o match de cupons fiscais abreviados (PT-BR)

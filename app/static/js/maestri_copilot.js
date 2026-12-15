@@ -60,10 +60,10 @@
     const rawModels = Array.isArray(cfg.available_models) && cfg.available_models.length
       ? cfg.available_models
       : [
-          { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Padrão rápido / OCR)" },
-          { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Rápido / Backup)" },
-          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Equilibrado)" },
-          { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Revisão semanal / Profundo)" },
+          { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Padrão inteligente / Chat / OCR)" },
+          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Equilibrado / Backup)" },
+          { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Análise profunda / Revisão)" },
+          { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Econômico)" },
         ];
 
     const normalizeModels = (list, currentId) => {
@@ -145,26 +145,22 @@
           </form>
         </div>
 
-        <!-- Pergunta Livre ao Co-Piloto Maestri -->
-        <div class="m-card">
+        <!-- Central de Conversas Unificada (sem chat duplicado!) -->
+        <div class="m-card" style="border-color:rgba(212,163,89,0.34)">
           <div class="m-card-head">
             <div>
-              <h2>💬 Conversar com Quíron AI</h2>
-              <div class="m-xs">Responde usando seu peso real (7d/EMA), dieta ativa, micros, treinos P/E e estoque de chás (com fallback automático entre modelos Gemini 3.x).</div>
+              <h2>Assistente Conversacional Quíron</h2>
+              <div class="m-xs">Conversas isoladas por área, conectadas aos seus dados reais e com confirmação obrigatória antes de qualquer alteração.</div>
             </div>
+            <span class="m-badge ok">Confirmação ativa</span>
           </div>
-          <form onsubmit="MaestriCopilot.runAsk(event)" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <input type="text" id="cpAskInput" value="${esc(st.askQuestion)}" placeholder="Ex.: Como bater proteína hoje gastando menos? Ou qual chá zero cafeína fazer agora?" style="flex:1;min-width:240px" />
-            <button type="submit" class="btn-ai" ${aiBtnAttrs("Perguntar ao Quíron AI")}>
-              ${st.busyAction === "ask" ? "⏳ Pensando..." : "🏹 Perguntar"}
-            </button>
-          </form>
-          <div class="m-row" style="gap:6px;margin-bottom:${st.askResult ? "12px" : "0"}">
-            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Como ajustar minha dieta hoje para bater proteína gastando menos?')">💸 Bater proteína barato</button>
-            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Qual melhor chá do meu estoque para tomar agora respeitando o horário?')">🍵 Melhor chá agora</button>
-            <button type="button" class="small" ${aiBtnAttrs("Sugestão rápida")} onclick="MaestriCopilot.quickAsk('Analise minha tendência de peso atual e diga se devo manter o Cutting Padrão')">⚖️ Avaliar ritmo do cutting</button>
+          <div class="m-row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="primary" onclick="MaestriFab && MaestriFab.open({ mode: 'geral' })">Abrir Chat Geral</button>
+            <button type="button" onclick="MaestriFab && MaestriFab.open({ mode: 'treino' })">Chat Treinos</button>
+            <button type="button" onclick="MaestriFab && MaestriFab.open({ mode: 'nutricao' })">Chat Nutrição</button>
+            <button type="button" onclick="MaestriFab && MaestriFab.open({ mode: 'chadex' })">Chat CháDex</button>
+            <button type="button" onclick="MaestriFab && MaestriFab.open({ mode: 'executivo' })">Chat Metas &amp; Review</button>
           </div>
-          ${st.askResult ? renderAiResultHtml("Quíron AI", st.askResult, { retryOnClick: "MaestriCopilot.retryAsk()" }) : ""}
         </div>
 
         <!-- Briefing Executivo + Leitor de Cupom Fiscal -->

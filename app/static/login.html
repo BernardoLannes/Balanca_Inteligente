@@ -3,22 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b1120" />
+  <meta name="theme-color" content="#0a0c0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Entrar • Quíron AI</title>
+  <title>Entrar • Quíron</title>
   <link rel="icon" type="image/png" href="/static/favicon.png" />
   <link rel="apple-touch-icon" href="/static/icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: rgba(17, 24, 39, 0.9);
-      --border: rgba(148, 163, 184, 0.18);
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #0284c7;
-      --red: #fca5a5;
+      --bg: #0a0c0f;
+      --surface: #12151a;
+      --surface-2: #191d24;
+      --border: rgba(242, 239, 233, 0.1);
+      --text: #f2efe9;
+      --muted: #98958e;
+      --accent: #d4a359;
+      --accent-hover: #e2b672;
+      --red: #f1a798;
     }
     * { box-sizing: border-box; }
     body {
@@ -27,72 +32,85 @@
       display: grid;
       place-items: center;
       padding: 20px;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 52%);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(60% 45% at 50% 0%, rgba(212, 163, 89, 0.09) 0%, transparent 70%),
+        var(--bg);
       color: var(--text);
     }
     .card {
       width: 100%;
-      max-width: 390px;
+      max-width: 396px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 28px 24px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-      backdrop-filter: blur(10px);
+      border-radius: 16px;
+      padding: 32px 28px;
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
     }
     .head {
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      margin-bottom: 22px;
+      margin-bottom: 26px;
     }
     .icon {
-      width: 72px;
-      height: 72px;
-      border-radius: 18px;
+      width: 64px;
+      height: 64px;
+      border-radius: 14px;
       overflow: hidden;
-      margin-bottom: 12px;
-      box-shadow: 0 12px 28px rgba(14, 165, 233, 0.35);
+      margin-bottom: 14px;
+      border: 1px solid rgba(212, 163, 89, 0.35);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
     }
     .icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    h1 { margin: 0; font-size: 1.3rem; letter-spacing: -0.02em; }
-    p { margin: 5px 0 0; font-size: 0.84rem; color: var(--muted); }
-    .field { margin-bottom: 14px; }
-    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
+    h1 {
+      margin: 0;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    p { margin: 6px 0 0; font-size: 0.82rem; color: var(--muted); letter-spacing: 0.01em; }
+    .field { margin-bottom: 15px; }
+    label { display: block; font-size: 0.76rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; letter-spacing: 0.02em; text-transform: uppercase; }
     input {
       width: 100%;
-      padding: 10px 12px;
-      border-radius: 10px;
+      padding: 11px 13px;
+      border-radius: 9px;
       border: 1px solid var(--border);
-      background: #0f172a;
+      background: var(--surface-2);
       color: var(--text);
       font-size: 0.94rem;
+      font-family: inherit;
+      transition: border-color 0.15s ease;
     }
-    input:focus { outline: none; border-color: #38bdf8; }
+    input:focus { outline: none; border-color: var(--accent); }
     button {
       width: 100%;
       padding: 11px 14px;
-      margin-top: 6px;
-      border: 1px solid #38bdf8;
-      border-radius: 10px;
+      margin-top: 8px;
+      border: 1px solid var(--accent);
+      border-radius: 9px;
       background: var(--accent);
-      color: #fff;
+      color: #0a0c0f;
+      font-family: "Space Grotesk", sans-serif;
       font-size: 0.94rem;
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: 0.01em;
       cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease;
     }
-    button:hover { background: #0369a1; }
-    button:disabled { opacity: 0.6; cursor: wait; }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: wait; }
     .err {
       display: none;
       margin-bottom: 14px;
-      padding: 9px 12px;
-      border-radius: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
       font-size: 0.82rem;
-      background: rgba(239, 68, 68, 0.16);
-      border: 1px solid rgba(239, 68, 68, 0.45);
+      background: rgba(212, 104, 84, 0.14);
+      border: 1px solid rgba(212, 104, 84, 0.42);
       color: var(--red);
     }
     .err.show { display: block; }
@@ -101,9 +119,9 @@
 <body>
   <div class="card">
     <div class="head">
-      <div class="icon"><img src="/static/icon.png" alt="Quíron AI" /></div>
-      <h1>Quíron AI</h1>
-      <p>Acesso protegido • CasaOS</p>
+      <div class="icon"><img src="/static/icon.png" alt="Quíron" /></div>
+      <h1>Quíron</h1>
+      <p>Corpo, Nutrição, Treino e Infusões</p>
     </div>
 
     <div class="err" id="errBox"></div>

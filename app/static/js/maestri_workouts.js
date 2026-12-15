@@ -82,12 +82,16 @@
     futSurface: "society",
     futNotes: "",
 
-    // Timers
+    // Timers (timestamp-backed so reload / screen-lock never loses time)
     sessionElapsedSec: 0,
+    sessionAccumulatedSec: 0,
+    sessionStartedAt: null,
     sessionTimerRunning: false,
-    sessionTimerId: null,
     restRemainingSec: 0,
-    restTimerId: null,
+    restEndsAt: null,
+    lastCompletedSetAt: null,
+    draftRestored: false,
+    tickerId: null,
 
     // Post-session & AI outputs
     lastSavedSessionId: null,
@@ -96,6 +100,232 @@
     aiWeeklyResult: null,
     aiRainResult: null,
   };
+
+  const DRAFT_KEY = "quiron_active_workout_v1";
+
+  function getElapsedSec() {
+    const base = Math.max(0, Number(st.sessionAccumulatedSec) || 0);
+    if (st.sessionTimerRunning && st.sessionStartedAt) {
+      return base + Math.max(0, Math.floor((Date.now() - st.sessionStartedAt) / 1000));
+    }
+    return base;
+  }
+
+  function getRestRemainingSec() {
+    if (!st.restEndsAt) return 0;
+    return Math.max(0, Math.ceil((st.restEndsAt - Date.now()) / 1000));
+  }
+
+  function getCompletionStats() {
+    let totalSets = 0;
+    let doneSets = 0;
+    let doneBlocks = 0;
+    const restSamples = [];
+    (st.blocks || []).forEach((b) => {
+      const sets = b.sets || [];
+      totalSets += sets.length;
+      let blkDone = 0;
+      sets.forEach((s) => {
+        if (s.completed) {
+          doneSets += 1;
+          blkDone += 1;
+          if (s.actual_rest_sec && s.actual_rest_sec > 0) restSamples.push(Number(s.actual_rest_sec));
+        }
+      });
+      if (sets.length > 0 && blkDone === sets.length) doneBlocks += 1;
+    });
+    const pct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
+    const avgRestSec = restSamples.length ? Math.round(restSamples.reduce((a, c) => a + c, 0) / restSamples.length) : null;
+    return { totalSets, doneSets, pct, avgRestSec, doneBlocks, totalBlocks: (st.blocks || []).length };
+  }
+
+  function isWorkoutActiveInProgress() {
+    const stats = getCompletionStats();
+    return Boolean(st.sessionTimerRunning || getElapsedSec() > 0 || getRestRemainingSec() > 0 || stats.doneSets > 0);
+  }
+
+  function saveDraft() {
+    try {
+      const payload = {
+        savedAt: Date.now(),
+        sessionDate: st.sessionDate,
+        modality: st.modality,
+        selectedTemplateId: st.selectedTemplateId,
+        sessionTitle: st.sessionTitle,
+        sessionNotes: st.sessionNotes,
+        liveRationale: st.liveRationale,
+        blocks: st.blocks,
+        sessionAccumulatedSec: st.sessionAccumulatedSec,
+        sessionStartedAt: st.sessionStartedAt,
+        sessionTimerRunning: st.sessionTimerRunning,
+        restEndsAt: st.restEndsAt,
+        lastCompletedSetAt: st.lastCompletedSetAt,
+        runDist: st.runDist,
+        runDur: st.runDur,
+        runP: st.runP,
+        runSurface: st.runSurface,
+        runRain: st.runRain,
+        runRainNote: st.runRainNote,
+        runNotes: st.runNotes,
+        futDur: st.futDur,
+        futP: st.futP,
+        futSurface: st.futSurface,
+        futNotes: st.futNotes,
+      };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+    } catch (_) {}
+    syncGlobalWorkoutPill();
+  }
+
+  function clearDraft() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
+    st.draftRestored = false;
+    st.lastCompletedSetAt = null;
+    syncGlobalWorkoutPill();
+  }
+
+  function loadDraftIfAny() {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return false;
+      const d = JSON.parse(raw);
+      if (!d || typeof d !== "object") return false;
+      // Expire drafts older than 24 hours automatically
+      if (d.savedAt && (Date.now() - Number(d.savedAt)) > 24 * 3600 * 1000) {
+        localStorage.removeItem(DRAFT_KEY);
+        return false;
+      }
+      const hasContent = (Array.isArray(d.blocks) && d.blocks.length > 0)
+        || d.sessionTimerRunning
+        || (Number(d.sessionAccumulatedSec) || 0) > 0
+        || (d.restEndsAt && Number(d.restEndsAt) > Date.now());
+      if (!hasContent) return false;
+
+      if (d.sessionDate) st.sessionDate = d.sessionDate;
+      if (d.modality) st.modality = d.modality;
+      st.selectedTemplateId = d.selectedTemplateId || "";
+      st.sessionTitle = d.sessionTitle || "";
+      st.sessionNotes = d.sessionNotes || "";
+      st.liveRationale = d.liveRationale || "";
+      if (Array.isArray(d.blocks)) {
+        st.blocks = d.blocks.map((b) => ({
+          ...b,
+          sets: (b.sets || []).map((s) => ({
+            completed: false,
+            completed_at: null,
+            actual_rest_sec: null,
+            ...s,
+          })),
+        }));
+      }
+      st.sessionAccumulatedSec = Math.max(0, Number(d.sessionAccumulatedSec) || 0);
+      st.sessionStartedAt = d.sessionStartedAt ? Number(d.sessionStartedAt) : null;
+      st.sessionTimerRunning = Boolean(d.sessionTimerRunning && st.sessionStartedAt);
+      st.restEndsAt = d.restEndsAt && Number(d.restEndsAt) > Date.now() ? Number(d.restEndsAt) : null;
+      st.lastCompletedSetAt = d.lastCompletedSetAt ? Number(d.lastCompletedSetAt) : null;
+      if (d.runDist !== undefined) st.runDist = Number(d.runDist);
+      if (d.runDur !== undefined) st.runDur = Number(d.runDur);
+      if (d.runP !== undefined) st.runP = Number(d.runP);
+      if (d.runSurface) st.runSurface = d.runSurface;
+      if (d.runRain !== undefined) st.runRain = Boolean(d.runRain);
+      if (d.runRainNote !== undefined) st.runRainNote = d.runRainNote;
+      if (d.runNotes !== undefined) st.runNotes = d.runNotes;
+      if (d.futDur !== undefined) st.futDur = Number(d.futDur);
+      if (d.futP !== undefined) st.futP = Number(d.futP);
+      if (d.futSurface) st.futSurface = d.futSurface;
+      if (d.futNotes !== undefined) st.futNotes = d.futNotes;
+
+      st.sessionElapsedSec = getElapsedSec();
+      st.restRemainingSec = getRestRemainingSec();
+      st.draftRestored = isWorkoutActiveInProgress();
+      ensureTicker();
+      syncGlobalWorkoutPill();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function playBeep(freq = 880, dur = 0.18) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch (_) {}
+  }
+
+  function ensureTicker() {
+    if (st.tickerId) return;
+    st.tickerId = setInterval(() => {
+      const prevRest = st.restRemainingSec;
+      st.sessionElapsedSec = getElapsedSec();
+      st.restRemainingSec = getRestRemainingSec();
+
+      const sessEl = document.getElementById("wkSessionTimer");
+      if (sessEl) sessEl.textContent = MaestriAPI.fmt.duration(st.sessionElapsedSec);
+
+      const restEl = document.getElementById("wkRestTimer");
+      if (restEl) {
+        restEl.textContent = st.restRemainingSec > 0 ? MaestriAPI.fmt.duration(st.restRemainingSec) : "Pronto";
+        restEl.classList.toggle("done", st.restRemainingSec === 0);
+      }
+      const hudBar = document.getElementById("wkTimerHud");
+      if (hudBar) hudBar.classList.toggle("is-resting", st.restRemainingSec > 0);
+
+      if (prevRest > 0 && st.restRemainingSec === 0) {
+        st.restEndsAt = null;
+        saveDraft();
+        MaestriAPI.showToast("Descanso concluído! Próxima série.", "ok");
+        playBeep(880, 0.22);
+        if (MaestriAPI.state.activeTab === "workouts" && st.subtab === "log") {
+          render();
+        }
+      }
+
+      syncGlobalWorkoutPill();
+
+      if (!st.sessionTimerRunning && !st.restEndsAt) {
+        clearInterval(st.tickerId);
+        st.tickerId = null;
+      }
+    }, 500);
+  }
+
+  function syncGlobalWorkoutPill() {
+    const active = isWorkoutActiveInProgress();
+    const onLiveTab = MaestriAPI.state.activeTab === "workouts" && st.subtab === "log";
+    let pill = document.getElementById("quironWorkoutLivePill");
+    if (!active || onLiveTab) {
+      if (pill) pill.style.display = "none";
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement("button");
+      pill.id = "quironWorkoutLivePill";
+      pill.type = "button";
+      pill.className = "m-workout-live-pill";
+      pill.addEventListener("click", () => {
+        st.subtab = "log";
+        MaestriAPI.switchTab("workouts");
+        setTimeout(() => { render(); syncGlobalWorkoutPill(); }, 50);
+      });
+      document.body.appendChild(pill);
+    }
+    const stats = getCompletionStats();
+    const restSec = getRestRemainingSec();
+    const timerTxt = MaestriAPI.fmt.duration(getElapsedSec());
+    const restTxt = restSec > 0 ? ` • Desc. ${MaestriAPI.fmt.duration(restSec)}` : "";
+    pill.innerHTML = `<span class="m-workout-live-dot"></span><span>Treino ${timerTxt}${restTxt} • ${stats.doneSets}/${stats.totalSets} séries</span>`;
+    pill.style.display = "inline-flex";
+  }
 
   function container() {
     return document.getElementById("view-workouts");
@@ -160,13 +390,17 @@
         const pref = st.exercises.find((e) => e.id === "pullup_strict") || st.exercises[0];
         st.selectedExId = pref.id;
       }
-      if (!st.blocks.length && st.templates.length) {
-        await applyTemplate(st.templates[0].id, false);
+      if (!st.blocks.length) {
+        const restored = loadDraftIfAny();
+        if (!restored && st.templates.length) {
+          await applyTemplate(st.templates[0].id, false, { silent: true });
+        }
       }
       if (st.subtab === "history" && st.selectedExId) {
         await fetchExerciseHistory(st.selectedExId);
       }
       render();
+      syncGlobalWorkoutPill();
     } catch (err) {
       el.innerHTML = `<div class="m-card"><div class="m-alert m-alert-danger">Erro ao carregar Treinos: ${MaestriAPI.esc(err.message)}</div></div>`;
     }
@@ -257,6 +491,9 @@
         rpe_p: g ? Number(g.rpe_p ?? targetP) : targetP,
         exec_e: g ? Number(g.exec_e ?? targetE) : targetE,
         technical_failure: false,
+        completed: false,
+        completed_at: null,
+        actual_rest_sec: null,
       });
     }
 
@@ -279,12 +516,22 @@
     };
   }
 
-  async function applyTemplate(tplId, shouldRender = true) {
+  async function applyTemplate(tplId, shouldRender = true, opts = {}) {
+    if (!opts.silent && isWorkoutActiveInProgress() && tplId !== st.selectedTemplateId) {
+      if (!confirm("Você tem um treino em andamento com séries marcadas ou cronômetro ativo. Substituir pelo novo template?")) {
+        if (shouldRender) render();
+        return;
+      }
+      resetSessionTimer(true);
+      stopRestTimer(true);
+      clearDraft();
+    }
     st.selectedTemplateId = tplId;
     st.liveRationale = "";
     const tpl = st.templates.find((t) => t.id === tplId);
     if (!tpl) {
       st.blocks = [];
+      saveDraft();
       if (shouldRender) render();
       return;
     }
@@ -302,6 +549,7 @@
       const gSets = (ghosts[i] && ghosts[i].ghost_last_session) || [];
       return buildBlockFromItem(it, null, gSets);
     });
+    saveDraft();
     if (shouldRender) render();
   }
 
@@ -322,8 +570,9 @@
       const gSets = (ghosts[i] && ghosts[i].ghost_last_session) || [];
       return buildBlockFromItem(it, null, gSets);
     });
+    saveDraft();
     render();
-    MaestriAPI.showToast(`🏋️ Treino "${st.sessionTitle}" carregado para execução!`, "ok");
+    MaestriAPI.showToast(`Treino "${st.sessionTitle}" carregado para execução!`, "ok");
   }
 
   async function startTemplateNow(tplId) {
@@ -342,6 +591,7 @@
     const exists = st.blocks.some((b) => b.exercise_id === ex.id);
     if (!exists) {
       st.blocks.unshift(buildBlockFromItem({ exercise_id: ex.id }, ex, gSets));
+      saveDraft();
     }
     render();
     MaestriAPI.showToast(`"${ex.name}" adicionado ao treino atual!`, "ok");
@@ -359,6 +609,7 @@
       } catch (_) {}
     }
     render();
+    syncGlobalWorkoutPill();
   }
 
   function render() {
@@ -367,10 +618,10 @@
     const { esc, aiBtnAttrs } = MaestriAPI;
 
     const tabs = [
-      { id: "log", label: "🏋️ Executar Treino" },
-      { id: "trees", label: `🌳 Skill Trees (${st.exercises.length})` },
-      { id: "history", label: "📈 Histórico & PRs" },
-      { id: "crud", label: `🧩 Templates (${st.templates.length}) & Equip.` },
+      { id: "log", label: "Executar Treino" },
+      { id: "trees", label: `Skill Trees (${st.exercises.length})` },
+      { id: "history", label: "Histórico & PRs" },
+      { id: "crud", label: `Templates (${st.templates.length}) & Equip.` },
     ];
 
     let body = "";
@@ -382,13 +633,13 @@
     el.innerHTML = `
       <div class="m-coach-banner" style="margin-bottom:14px">
         <div>
-          <strong style="font-size:0.93rem">🏹 Quíron AI • Treinos 2.0 (Bands + Maestria P/E)</strong>
+          <strong style="font-size:0.95rem">Quíron AI • Treinos &amp; Progressão (P/E)</strong>
           <div class="m-xs">Peso corporal ativo: <strong>${MaestriAPI.fmt.num(st.bodyweightKg, 1)} kg</strong> • 7 árvores de calistenia • Adaptação, Debriefing, Roadmap e Troca ao vivo.</div>
         </div>
         <div class="m-row" style="gap:6px">
-          <button type="button" class="small btn-ai" onclick="MaestriWorkouts.openAdaptModal()">⚡ Adaptar Treino Hoje</button>
-          <button type="button" class="small" ${aiBtnAttrs("Revisão Semanal Treinos")} onclick="MaestriWorkouts.runWeeklyReview()">📊 Revisão Semanal</button>
-          <button type="button" class="small" onclick="MaestriWorkouts.openCoachChat('', false)">💬 Chat Quíron Treinos</button>
+          <button type="button" class="small btn-ai" onclick="MaestriWorkouts.openAdaptModal()">Adaptar Treino Hoje</button>
+          <button type="button" class="small" ${aiBtnAttrs("Revisão Semanal Treinos")} onclick="MaestriWorkouts.runWeeklyReview()">Revisão Semanal</button>
+          <button type="button" class="small" onclick="MaestriWorkouts.openCoachChat('', false)">Chat Quíron Treinos</button>
         </div>
       </div>
 
@@ -483,30 +734,58 @@
     const { esc, fmt } = MaestriAPI;
     const bands = getBands();
     const anyAlert = st.blocks.some((b) => (b.sets || []).some((s) => classifySetZone(s.rpe_p, s.exec_e) === "alerta_tecnico"));
+    const stats = getCompletionStats();
+    const elapsedSec = getElapsedSec();
+    const restSec = getRestRemainingSec();
 
     return `
-      <!-- Cronômetro de Sessão + Timer de Descanso -->
-      <div class="m-timer-bar">
+      <!-- HUD Sticky Sempre Visível (Cronômetro + Descanso + Progresso + Salvar) -->
+      <div class="m-timer-bar ${restSec > 0 ? "is-resting" : ""}" id="wkTimerHud">
         <div>
-          <div class="m-xs" style="text-transform:uppercase">Cronômetro da Sessão</div>
-          <div class="m-row" style="margin-top:3px">
-            <span class="m-timer-display" id="wkSessionTimer">${fmt.duration(st.sessionElapsedSec)}</span>
+          <div class="m-xs m-hud-label" style="text-transform:uppercase">Sessão ${st.draftRestored ? `<span class="m-badge ok" style="margin-left:4px">Salvo automático</span>` : ""}</div>
+          <div class="m-row" style="margin-top:2px;gap:5px">
+            <span class="m-timer-display" id="wkSessionTimer">${fmt.duration(elapsedSec)}</span>
             <button type="button" class="small ${st.sessionTimerRunning ? "btn-warn" : "primary"}" onclick="MaestriWorkouts.toggleSessionTimer()">
-              ${st.sessionTimerRunning ? "⏸ Pausar" : "▶ Iniciar"}
+              ${st.sessionTimerRunning ? "Pausar" : "Iniciar"}
             </button>
-            <button type="button" class="small" onclick="MaestriWorkouts.resetSessionTimer()">↺ Zerar</button>
+            <button type="button" class="small" title="Zerar cronômetro" onclick="MaestriWorkouts.resetSessionTimer()">↺</button>
           </div>
         </div>
+
         <div>
-          <div class="m-xs" style="text-transform:uppercase">Descanso Regressivo</div>
-          <div class="m-row" style="margin-top:3px">
-            <span class="m-rest-display ${st.restRemainingSec === 0 ? "done" : ""}" id="wkRestTimer">
-              ${st.restRemainingSec > 0 ? fmt.duration(st.restRemainingSec) : "Pronto"}
+          <div class="m-xs m-hud-label" style="text-transform:uppercase">Descanso Regressivo</div>
+          <div class="m-row" style="margin-top:2px;gap:4px">
+            <span class="m-rest-display ${restSec === 0 ? "done" : ""}" id="wkRestTimer">
+              ${restSec > 0 ? fmt.duration(restSec) : "Pronto"}
             </span>
-            ${[45, 60, 90, 120, 150, 180].map((sec) => `
-              <button type="button" class="small" onclick="MaestriWorkouts.startRestTimer(${sec})">${sec}s</button>
-            `).join("")}
-            ${st.restRemainingSec > 0 ? `<button type="button" class="small danger" onclick="MaestriWorkouts.stopRestTimer()">✕</button>` : ""}
+            ${restSec > 0 ? `
+              <button type="button" class="small" onclick="MaestriWorkouts.adjustRestTimer(-15)">-15s</button>
+              <button type="button" class="small" onclick="MaestriWorkouts.adjustRestTimer(15)">+15s</button>
+              <button type="button" class="small danger" onclick="MaestriWorkouts.stopRestTimer()">✕</button>
+            ` : `
+              <button type="button" class="small" onclick="MaestriWorkouts.startRestTimer(60)">60s</button>
+              <button type="button" class="small" onclick="MaestriWorkouts.startRestTimer(90)">90s</button>
+              <button type="button" class="small m-rest-presets-extra" onclick="MaestriWorkouts.startRestTimer(120)">120s</button>
+              <button type="button" class="small m-rest-presets-extra" onclick="MaestriWorkouts.startRestTimer(150)">150s</button>
+            `}
+          </div>
+        </div>
+
+        <div class="m-hud-progress">
+          <div class="m-hud-progress-bar-wrap">
+            <div class="m-row-between m-xs">
+              <span class="m-hud-label" style="text-transform:uppercase">Progresso</span>
+              <strong class="m-num" id="wkHudProgressText">${stats.doneSets}/${stats.totalSets} (${stats.pct}%)</strong>
+            </div>
+            <div class="m-progress slim" style="margin-top:3px">
+              <div class="m-progress-bar ok" style="width:${stats.pct}%"></div>
+            </div>
+          </div>
+          <div class="m-row" style="gap:5px">
+            <button type="button" class="small btn-ok" style="flex:1;justify-content:center" onclick="MaestriWorkouts.saveStrengthSession()">
+              Finalizar${stats.doneSets > 0 ? ` (${stats.doneSets})` : ""}
+            </button>
+            ${isWorkoutActiveInProgress() ? `<button type="button" class="small danger" title="Descartar rascunho em andamento" onclick="MaestriWorkouts.discardDraft()">✕</button>` : ""}
           </div>
         </div>
       </div>
@@ -593,33 +872,38 @@
         }).join("  •  ")
       : "Sem sessão anterior (1ª referência)";
 
+    const doneInBlock = (blk.sets || []).filter((s) => s.completed).length;
+    const allDone = (blk.sets || []).length > 0 && doneInBlock === blk.sets.length;
+
     return `
-      <div class="m-exercise-block">
+      <div class="m-exercise-block ${allDone ? "is-all-done" : ""}">
         <div class="m-row-between">
           <div class="m-row" style="gap:6px">
             <span class="m-lvl-pill l${blk.level || 1}">Nv ${blk.level || 1}</span>
             <strong>${esc(blk.exercise_name)}</strong>
+            <span class="m-badge ${allDone ? "ok" : doneInBlock > 0 ? "info" : ""}">${allDone ? "✓ Concluído" : `${doneInBlock}/${blk.sets.length} feitas`}</span>
             ${targetRange ? `<span class="m-badge info">${esc(targetRange)} • P${blk.target_p || 8} / E≥${blk.target_e || 8}</span>` : ""}
             ${blk.tempo && blk.tempo !== "0-0-0-0" ? `<span class="m-badge">Tempo ${esc(blk.tempo)}</span>` : ""}
           </div>
           <div class="m-row" style="gap:5px">
             <button type="button" class="small" title="Timer de descanso do exercício" onclick="MaestriWorkouts.startRestTimer(${blk.rest_sec || 90})">⏱ ${blk.rest_sec || 90}s</button>
-            <button type="button" class="small btn-ai" title="Substituir exercício em tempo real com Quíron AI" onclick="MaestriWorkouts.openSwapModal(${bIdx})">🔄 Trocar</button>
+            <button type="button" class="small btn-ai" title="Substituir exercício em tempo real com Quíron AI" onclick="MaestriWorkouts.openSwapModal(${bIdx})">Trocar</button>
             <button type="button" class="small" onclick="MaestriWorkouts.addSet(${bIdx})">+ Série</button>
             <button type="button" class="small danger" title="Remover exercício" onclick="MaestriWorkouts.removeBlock(${bIdx})">✕</button>
           </div>
         </div>
 
         ${blk.cues || blk.mastery_criteria ? `
-          <div class="m-xs" style="margin-top:5px;color:#cbd5e1">
-            ${blk.cues ? `🎯 ${esc(blk.cues)}` : ""}
+          <div class="m-xs" style="margin-top:5px;color:var(--text-soft)">
+            ${blk.cues ? `${esc(blk.cues)}` : ""}
             ${blk.mastery_criteria ? ` <span class="m-badge ok" style="margin-left:4px">Gate: ${esc(blk.mastery_criteria)}</span>` : ""}
           </div>
         ` : ""}
 
-        <div class="m-ghost-box">👻 <strong>Ghost (última sessão):</strong> ${esc(ghostText)}</div>
+        <div class="m-ghost-box"><strong>Última sessão:</strong> ${esc(ghostText)}</div>
 
-        <div class="m-set-row-v2" style="border-bottom:1px solid var(--border);padding-bottom:4px;font-size:0.69rem;color:var(--muted);text-transform:uppercase;font-weight:700">
+        <div class="m-set-row-v2" style="border-bottom:1px solid var(--border);padding-bottom:4px;font-size:0.68rem;color:var(--muted);text-transform:uppercase;font-weight:700">
+          <span>Feito</span>
           <span>#</span>
           <span>${unitLbl}</span>
           <span class="m-set-hide-sm">Modo Band</span>
@@ -637,9 +921,13 @@
           const zm = ZONE_META[zone] || ZONE_META.controle;
           const effKg = computeEffectiveLoad(s.band_mode, s.band_id, s.extra_load_kg);
           const bandObj = findBand(s.band_id);
+          const isDone = Boolean(s.completed);
+          const restHint = s.actual_rest_sec ? `Descanso real: ${fmt.duration(s.actual_rest_sec)}` : "Marcar série concluída (inicia descanso automático)";
           return `
-            <div class="m-set-row-v2 zone-${zone}">
-              <span class="m-xs mono">#${sIdx + 1}</span>
+            <div class="m-set-row-v2 zone-${zone} ${isDone ? "is-completed" : ""}">
+              <button type="button" class="m-set-check-btn ${isDone ? "done" : ""}" title="${esc(restHint)}"
+                onclick="MaestriWorkouts.toggleSetCompleted(${bIdx},${sIdx})">${isDone ? "✓" : ""}</button>
+              <span class="m-xs mono" title="${s.actual_rest_sec ? `Descanso ${fmt.duration(s.actual_rest_sec)}` : ""}">#${sIdx + 1}</span>
               <input type="number" min="0" max="600" value="${s.reps_or_sec}" title="${unitLbl}"
                 onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'reps_or_sec',Number(this.value))" />
               <select class="m-set-hide-sm" onchange="MaestriWorkouts.updateSet(${bIdx},${sIdx},'band_mode',this.value)">
@@ -665,7 +953,7 @@
                 ${bandObj && s.band_mode !== "nenhum" && bandObj.band_color ? `<span class="m-band-dot" style="background:${esc(bandObj.band_color)}"></span>` : ""}
                 <strong>${fmt.num(effKg, 1)}kg</strong>
               </span>
-              <span class="m-zone-pill ${zm.cls}">${zm.label}</span>
+              <span class="m-zone-pill ${zm.cls}">${isDone && s.actual_rest_sec ? `${zm.label} · ${fmt.duration(s.actual_rest_sec)}` : zm.label}</span>
               <button type="button" class="small danger" title="Remover série" onclick="MaestriWorkouts.removeSet(${bIdx},${sIdx})">✕</button>
             </div>
           `;
@@ -707,7 +995,7 @@
           </div>
         </div>
 
-        <div style="margin-top:12px;padding:11px 13px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28)">
+        <div style="margin-top:12px;padding:11px 13px;border-radius:10px;background:rgba(212,163,89,0.06);border:1px solid rgba(212,163,89,0.26)">
           <div class="m-row-between">
             <label class="m-row" style="cursor:pointer">
               <input type="checkbox" ${st.runRain ? "checked" : ""} style="width:17px;height:17px;accent-color:var(--accent)"
@@ -985,14 +1273,14 @@
 
         const fromMastered = fromEl.classList.contains("st-dominado");
         const toLocked = toEl.classList.contains("st-bloqueado_meta_futura");
-        let stroke = "rgba(56, 189, 248, 0.55)";
+        let stroke = "rgba(212, 163, 89, 0.62)";
         let dash = "";
         let width = "2.2";
         if (fromMastered && !toLocked) {
-          stroke = "#22c55e";
+          stroke = "#4ea378";
           width = "2.8";
         } else if (toLocked) {
-          stroke = "rgba(148, 163, 184, 0.35)";
+          stroke = "rgba(154, 163, 178, 0.30)";
           dash = 'stroke-dasharray="5 5"';
           width = "1.8";
         }
@@ -1040,7 +1328,7 @@
 
           ${node.mastery_criteria ? `
             <div class="m-card-tight">
-              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:#7dd3fc">🎯 Critério para Dominar (2 sessões consecutivas)</div>
+              <div class="m-xs" style="text-transform:uppercase;font-weight:700;color:var(--accent)">Critério para Dominar (2 sessões consecutivas)</div>
               <div style="font-size:0.95rem;font-weight:700;margin-top:3px">${esc(node.mastery_criteria)}</div>
             </div>
           ` : ""}
@@ -1165,9 +1453,9 @@
       <!-- Legenda da Árvore -->
       ${st.treeViewMode === "visual" ? `
         <div class="m-row m-xs" style="gap:12px;padding:0 4px">
-          <span><strong style="color:#22c55e">━━</strong> Caminho Dominado</span>
-          <span><strong style="color:#38bdf8">━━</strong> Liberado / Em Progresso</span>
-          <span><strong style="color:#94a3b8">╌╌</strong> Meta Futura (Bloqueada)</span>
+          <span><strong style="color:#4ea378">━━</strong> Caminho Dominado</span>
+          <span><strong style="color:#d4a359">━━</strong> Liberado / Em Progresso</span>
+          <span><strong style="color:#9aa3b2">╌╌</strong> Meta Futura (Bloqueada)</span>
         </div>
       ` : ""}
 
@@ -1207,7 +1495,7 @@
                           </div>
                           ${e.maestri_cues ? `<div class="m-xs" style="margin-top:3px;color:#cbd5e1">${esc(e.maestri_cues)}</div>` : ""}
                           ${best ? `
-                            <div class="m-xs" style="margin-top:5px;color:#7dd3fc">
+                            <div class="m-xs" style="margin-top:5px;color:var(--accent)">
                               PR: <strong>${best.reps_or_sec ?? best.reps ?? 0}${unit}</strong>
                               ${e.avg_e ? ` • Média E ${fmt.num(e.avg_e, 1)} / P ${fmt.num(e.avg_p, 1)}` : ""}
                             </div>
@@ -1301,7 +1589,7 @@
               ${filteredSessions.length ? filteredSessions.map((s) => {
                 const detail = s.modality === "corrida"
                   ? `${s.distance_km ? `${fmt.num(s.distance_km, 2)} km` : "--"}${s.pace_label ? ` (${s.pace_label})` : ""}`
-                  : `${fmt.num(s.duration_min, 0)} min${s.sets?.length ? ` • ${s.sets.length} séries` : ""}${s.bodyweight_kg ? ` • ${fmt.num(s.bodyweight_kg, 1)}kg` : ""}`;
+                  : `${fmt.num(s.duration_min, 0)} min${s.sets?.length ? ` • ${s.sets.length} séries` : ""}${s.completion_pct != null && s.planned_sets ? ` (${fmt.num(s.completion_pct, 0)}%)` : ""}${s.avg_rest_sec ? ` • desc. ${fmt.duration(s.avg_rest_sec)}` : ""}${s.bodyweight_kg ? ` • ${fmt.num(s.bodyweight_kg, 1)}kg` : ""}`;
                 return `
                   <tr>
                     <td class="m-num">${fmt.date(s.session_date)}</td>
@@ -1309,7 +1597,7 @@
                     <td class="wrap">
                       <strong>${esc(s.title)}</strong>
                       ${s.notes ? `<div class="m-xs">${esc(s.notes)}</div>` : ""}
-                      ${s.ai_debriefing ? `<div class="m-xs" style="color:#c4b5fd;margin-top:2px">🔬 Debriefing salvo</div>` : ""}
+                      ${s.ai_debriefing ? `<div class="m-xs" style="color:var(--accent);margin-top:2px">Debriefing salvo</div>` : ""}
                     </td>
                     <td class="m-num">${esc(detail)}</td>
                     <td class="m-num">P ${s.avg_rpe_p !== null && s.avg_rpe_p !== undefined ? fmt.num(s.avg_rpe_p, 1) : "--"} / E ${s.avg_exec_e !== null && s.avg_exec_e !== undefined ? fmt.num(s.avg_exec_e, 1) : "--"}</td>
@@ -1354,8 +1642,8 @@
           {
             label: "Reps / Seg Totais",
             data: rows.map((r) => r.total_reps),
-            borderColor: "#38bdf8",
-            backgroundColor: "rgba(56, 189, 248, 0.16)",
+            borderColor: "#d4a359",
+            backgroundColor: "rgba(212, 163, 89, 0.14)",
             fill: true,
             tension: 0.25,
             yAxisID: "y",
@@ -1363,16 +1651,16 @@
           {
             label: "Média E (Execução)",
             data: rows.map((r) => r.avg_e),
-            borderColor: "#22c55e",
-            backgroundColor: "#22c55e",
+            borderColor: "#4ea378",
+            backgroundColor: "#4ea378",
             tension: 0.2,
             yAxisID: "y1",
           },
           {
             label: "Média P (RPE)",
             data: rows.map((r) => r.avg_p),
-            borderColor: "#f59e0b",
-            backgroundColor: "#f59e0b",
+            borderColor: "#e09f3e",
+            backgroundColor: "#e09f3e",
             borderDash: [5, 4],
             tension: 0.2,
             yAxisID: "y1",
@@ -1388,16 +1676,16 @@
           x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
           y: {
             position: "left",
-            title: { display: true, text: "Reps / Seg", color: "#38bdf8" },
-            ticks: { color: "#94a3b8" },
-            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Reps / Seg", color: "#d4a359" },
+            ticks: { color: "#8b93a2" },
+            grid: { color: "rgba(255,255,255,0.06)" },
           },
           y1: {
             position: "right",
             min: 1,
             max: 10,
-            title: { display: true, text: "P / E (1–10)", color: "#22c55e" },
-            ticks: { color: "#94a3b8" },
+            title: { display: true, text: "P / E (1–10)", color: "#4ea378" },
+            ticks: { color: "#8b93a2" },
             grid: { drawOnChartArea: false },
           },
         },
@@ -1543,73 +1831,134 @@
     `;
   }
 
-  /* ---------- TIMERS & MUTATIONS ---------- */
+  /* ---------- TIMERS & MUTATIONS (PERSISTIDOS EM LOCALSTORAGE) ---------- */
 
   function toggleSessionTimer() {
-    st.sessionTimerRunning = !st.sessionTimerRunning;
-    clearInterval(st.sessionTimerId);
     if (st.sessionTimerRunning) {
-      st.sessionTimerId = setInterval(() => {
-        st.sessionElapsedSec += 1;
-        const el = document.getElementById("wkSessionTimer");
-        if (el) el.textContent = MaestriAPI.fmt.duration(st.sessionElapsedSec);
-      }, 1000);
+      st.sessionAccumulatedSec = getElapsedSec();
+      st.sessionStartedAt = null;
+      st.sessionTimerRunning = false;
+    } else {
+      st.sessionStartedAt = Date.now();
+      st.sessionTimerRunning = true;
+      ensureTicker();
     }
+    st.sessionElapsedSec = getElapsedSec();
+    saveDraft();
     render();
   }
 
-  function resetSessionTimer() {
-    clearInterval(st.sessionTimerId);
+  function resetSessionTimer(silent = false) {
     st.sessionTimerRunning = false;
+    st.sessionStartedAt = null;
+    st.sessionAccumulatedSec = 0;
     st.sessionElapsedSec = 0;
-    render();
+    if (!silent) {
+      saveDraft();
+      render();
+    }
   }
 
   function startRestTimer(seconds) {
-    clearInterval(st.restTimerId);
-    st.restRemainingSec = Number(seconds) || 90;
-    const updateDisp = () => {
-      const el = document.getElementById("wkRestTimer");
-      if (el) {
-        el.textContent = st.restRemainingSec > 0 ? MaestriAPI.fmt.duration(st.restRemainingSec) : "Pronto!";
-        el.classList.toggle("done", st.restRemainingSec === 0);
-      }
-    };
+    const dur = Math.max(5, Number(seconds) || 90);
+    st.restEndsAt = Date.now() + dur * 1000;
+    st.restRemainingSec = dur;
+    ensureTicker();
+    saveDraft();
     render();
-    st.restTimerId = setInterval(() => {
-      st.restRemainingSec = Math.max(0, st.restRemainingSec - 1);
-      updateDisp();
-      if (st.restRemainingSec === 0) {
-        clearInterval(st.restTimerId);
-        MaestriAPI.showToast("⏱️ Descanso concluído! Próxima série.", "ok");
-        try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const osc = ctx.createOscillator();
-          osc.type = "sine";
-          osc.frequency.value = 880;
-          osc.connect(ctx.destination);
-          osc.start();
-          osc.stop(ctx.currentTime + 0.18);
-        } catch (_) {}
-      }
-    }, 1000);
   }
 
-  function stopRestTimer() {
-    clearInterval(st.restTimerId);
+  function adjustRestTimer(deltaSec) {
+    const cur = getRestRemainingSec();
+    const next = Math.max(0, cur + Number(deltaSec || 0));
+    if (next <= 0) {
+      stopRestTimer();
+      return;
+    }
+    st.restEndsAt = Date.now() + next * 1000;
+    st.restRemainingSec = next;
+    ensureTicker();
+    saveDraft();
+    render();
+  }
+
+  function stopRestTimer(silent = false) {
+    st.restEndsAt = null;
     st.restRemainingSec = 0;
+    if (!silent) {
+      saveDraft();
+      render();
+    }
+  }
+
+  function toggleSetCompleted(bIdx, sIdx) {
+    const blk = st.blocks[bIdx];
+    const s = blk && blk.sets[sIdx];
+    if (!s) return;
+    const now = Date.now();
+    if (!s.completed) {
+      s.completed = true;
+      s.completed_at = new Date(now).toISOString();
+      if (st.lastCompletedSetAt) {
+        const diffSec = Math.round((now - st.lastCompletedSetAt) / 1000);
+        if (diffSec >= 5 && diffSec <= 1800) {
+          s.actual_rest_sec = diffSec;
+        }
+      }
+      st.lastCompletedSetAt = now;
+      // Inicia cronômetro da sessão automaticamente na primeira série concluída
+      if (!st.sessionTimerRunning) {
+        st.sessionStartedAt = now;
+        st.sessionTimerRunning = true;
+        ensureTicker();
+      }
+      // Inicia descanso regressivo automaticamente se ainda restarem séries
+      const stats = getCompletionStats();
+      if (stats.doneSets < stats.totalSets) {
+        const restDur = Math.max(15, Number(blk.rest_sec) || 90);
+        st.restEndsAt = now + restDur * 1000;
+        st.restRemainingSec = restDur;
+        ensureTicker();
+      } else {
+        st.restEndsAt = null;
+        st.restRemainingSec = 0;
+        MaestriAPI.showToast("Todas as séries concluídas! Pronto para finalizar a sessão.", "ok");
+      }
+    } else {
+      s.completed = false;
+      s.completed_at = null;
+      s.actual_rest_sec = null;
+    }
+    saveDraft();
     render();
   }
 
-  function setModality(mod) { st.modality = mod; render(); }
-  function setSessionDate(val) { st.sessionDate = val; }
-  function setSessionField(field, val) { st[field] = val; }
+  async function discardDraft() {
+    if (!confirm("Descartar o treino em andamento e zerar os cronômetros?")) return;
+    resetSessionTimer(true);
+    stopRestTimer(true);
+    clearDraft();
+    st.sessionNotes = "";
+    st.liveRationale = "";
+    if (st.templates.length) {
+      await applyTemplate(st.selectedTemplateId || st.templates[0].id, true, { silent: true });
+    } else {
+      st.blocks = [];
+      render();
+    }
+    MaestriAPI.showToast("Treino em andamento descartado.", "info");
+  }
+
+  function setModality(mod) { st.modality = mod; saveDraft(); render(); }
+  function setSessionDate(val) { st.sessionDate = val; saveDraft(); }
+  function setSessionField(field, val) { st[field] = val; saveDraft(); }
   function selectTree(tid) { st.activeTreeId = tid; render(); }
   function setTreeFilter(field, val) { st[field] = val; render(); }
   function setCrudFilter(field, val) { st[field] = val; render(); }
 
   function updateRunField(field, val) {
     st[field] = typeof val === "boolean" ? val : (["runRainNote", "runNotes", "runSurface"].includes(field) ? val : Number(val));
+    saveDraft();
     if (field === "runRain") { render(); return; }
     const paceEl = document.getElementById("wkPacePreview");
     if (paceEl) {
@@ -1626,16 +1975,18 @@
     const hist = await fetchGhost(ex.id);
     const gSets = (hist && hist.ghost_last_session) || [];
     st.blocks.push(buildBlockFromItem({ exercise_id: ex.id }, ex, gSets));
+    saveDraft();
     render();
   }
 
-  function removeBlock(idx) { st.blocks.splice(idx, 1); render(); }
+  function removeBlock(idx) { st.blocks.splice(idx, 1); saveDraft(); render(); }
 
   function addSet(bIdx) {
     const blk = st.blocks[bIdx];
     if (!blk) return;
     const last = blk.sets[blk.sets.length - 1] || { reps_or_sec: 10, band_mode: "nenhum", band_id: "", extra_load_kg: 0, rpe_p: 8, exec_e: 8 };
-    blk.sets.push({ ...last });
+    blk.sets.push({ ...last, completed: false, completed_at: null, actual_rest_sec: null });
+    saveDraft();
     render();
   }
 
@@ -1643,6 +1994,7 @@
     const blk = st.blocks[bIdx];
     if (!blk) return;
     blk.sets.splice(sIdx, 1);
+    saveDraft();
     render();
   }
 
@@ -1655,13 +2007,18 @@
       const firstAvail = getBands().find((b) => b.available) || getBands()[0];
       if (firstAvail) s.band_id = firstAvail.id;
     }
+    saveDraft();
     render();
   }
 
-  async function saveStrengthSession() {
+  async function _commitStrengthSession(onlyCompleted) {
+    const stats = getCompletionStats();
     const flatSets = [];
     st.blocks.forEach((b) => {
-      b.sets.forEach((s, idx) => {
+      let setIdxOut = 0;
+      b.sets.forEach((s) => {
+        if (onlyCompleted && !s.completed) return;
+        setIdxOut += 1;
         const val = Math.max(0, Math.round(Number(s.reps_or_sec) || 0));
         const extra = Math.max(0, Number(s.extra_load_kg) || 0);
         const rpe = Math.min(10, Math.max(1, Number(s.rpe_p) || 7));
@@ -1671,7 +2028,7 @@
         flatSets.push({
           exercise_id: b.exercise_id,
           exercise_name: b.exercise_name,
-          set_number: idx + 1,
+          set_number: setIdxOut,
           reps: val,
           reps_or_sec: val,
           load_kg: extra,
@@ -1681,14 +2038,21 @@
           rpe_p: rpe,
           exec_e: exc,
           technical_failure: rpe >= 9 && exc <= 6,
+          completed: true,
+          completed_at: s.completed_at || new Date().toISOString(),
+          actual_rest_sec: s.actual_rest_sec || null,
         });
       });
     });
     if (!flatSets.length) {
-      MaestriAPI.showToast("Adicione pelo menos uma série antes de salvar.", "warn");
+      MaestriAPI.showToast("Nenhuma série para salvar.", "warn");
       return;
     }
-    const durMin = st.sessionElapsedSec > 0 ? Math.round((st.sessionElapsedSec / 60) * 10) / 10 : 40;
+    const elapsedSec = getElapsedSec();
+    const durMin = elapsedSec > 0 ? Math.max(1, Math.round((elapsedSec / 60) * 10) / 10) : 40;
+    const plannedCount = stats.totalSets;
+    const completedCount = flatSets.length;
+    const completionPct = plannedCount > 0 ? Math.round((completedCount / plannedCount) * 1000) / 10 : 100.0;
     try {
       const saved = await MaestriAPI.fetchJson("/api/maestri/workouts/sessions", {
         method: "POST",
@@ -1698,6 +2062,10 @@
           title: st.sessionTitle || "Treino Quíron",
           template_id: st.selectedTemplateId || null,
           duration_min: durMin,
+          planned_sets: plannedCount,
+          completed_sets: completedCount,
+          completion_pct: completionPct,
+          avg_rest_sec: stats.avgRestSec,
           notes: st.sessionNotes,
           sets: flatSets,
         },
@@ -1710,13 +2078,76 @@
       st.ghostCache = {};
       st.sessionNotes = "";
       st.liveRationale = "";
-      resetSessionTimer();
+      resetSessionTimer(true);
+      stopRestTimer(true);
+      clearDraft();
+      // Desmarca checkboxes locais para próxima sessão limpa
+      st.blocks.forEach((b) => (b.sets || []).forEach((s) => {
+        s.completed = false;
+        s.completed_at = null;
+        s.actual_rest_sec = null;
+      }));
       MaestriAPI.markAllStale("workouts");
-      MaestriAPI.showToast("Sessão salva com Carga Efetiva e Maestria P/E!", "ok");
+      MaestriAPI.showToast(`Sessão salva (${completedCount}/${plannedCount} séries • ${durMin} min)!`, "ok");
       await load();
     } catch (err) {
       MaestriAPI.showToast(`Erro ao salvar sessão: ${err.message}`, "err");
     }
+  }
+
+  async function saveStrengthSession() {
+    const stats = getCompletionStats();
+    if (!stats.totalSets) {
+      MaestriAPI.showToast("Adicione pelo menos uma série antes de salvar.", "warn");
+      return;
+    }
+    // Se marcou algumas séries (mas não todas), confirma se quer salvar só as concluídas ou todas
+    if (stats.doneSets > 0 && stats.doneSets < stats.totalSets) {
+      const { fmt } = MaestriAPI;
+      const elapsedSec = getElapsedSec();
+      MaestriAPI.openModal({
+        title: "Finalizar Sessão de Treino",
+        size: "sm",
+        html: `
+          <div class="m-stack">
+            <div class="m-card-tight">
+              <div class="m-row-between">
+                <span>Séries concluídas</span>
+                <strong class="m-num">${stats.doneSets} / ${stats.totalSets} (${stats.pct}%)</strong>
+              </div>
+              <div class="m-row-between" style="margin-top:4px">
+                <span>Duração cronometrada</span>
+                <strong class="m-num">${elapsedSec > 0 ? fmt.duration(elapsedSec) : "40 min (est.)"}</strong>
+              </div>
+              ${stats.avgRestSec ? `
+                <div class="m-row-between" style="margin-top:4px">
+                  <span>Descanso médio real</span>
+                  <strong class="m-num">${fmt.duration(stats.avgRestSec)}</strong>
+                </div>
+              ` : ""}
+            </div>
+            <div class="m-xs m-muted">Existem ${stats.totalSets - stats.doneSets} série(s) ainda não marcadas como feitas. Como deseja registrar?</div>
+            <div class="m-stack" style="gap:8px;margin-top:4px">
+              <button type="button" class="btn-ok" id="btnSaveOnlyDone">Salvar apenas as ${stats.doneSets} concluídas (Recomendado)</button>
+              <button type="button" class="primary" id="btnSaveAllSets">Marcar todas e salvar (${stats.totalSets} séries)</button>
+              <button type="button" onclick="MaestriAPI.closeModal()">Continuar treinando</button>
+            </div>
+          </div>
+        `,
+        onMount(body, close) {
+          body.querySelector("#btnSaveOnlyDone").addEventListener("click", async () => {
+            close();
+            await _commitStrengthSession(true);
+          });
+          body.querySelector("#btnSaveAllSets").addEventListener("click", async () => {
+            close();
+            await _commitStrengthSession(false);
+          });
+        },
+      });
+      return;
+    }
+    await _commitStrengthSession(stats.doneSets > 0);
   }
 
   async function saveRunningSession() {
@@ -1823,7 +2254,7 @@
             </div>
             <div class="field">
               <label>Cor da Band (hex)</label>
-              <input type="color" id="eqColor" value="${esc(eq?.band_color || "#38bdf8")}" style="height:36px;padding:3px;width:100%" />
+              <input type="color" id="eqColor" value="${esc(eq?.band_color || "#d4a359")}" style="height:36px;padding:3px;width:100%" />
             </div>
             <div class="field">
               <label>Tensão Mín. (kg)</label>
@@ -2009,7 +2440,7 @@
                       <button type="button" class="small primary" data-pick="${idx}">✓ Usar Este</button>
                     </div>
                     <div class="m-xs">${MaestriAPI.esc(o.reason || o.rationale || o.notes || "")}</div>
-                    ${o.band_mode && o.band_mode !== "nenhum" ? `<div class="m-xs" style="color:#7dd3fc;margin-top:3px">Band sugerida: ${MaestriAPI.esc(o.band_mode)} ${MaestriAPI.esc(o.band_id || "")}</div>` : ""}
+                    ${o.band_mode && o.band_mode !== "nenhum" ? `<div class="m-xs" style="color:var(--accent);margin-top:3px">Band sugerida: ${MaestriAPI.esc(o.band_mode)} ${MaestriAPI.esc(o.band_id || "")}</div>` : ""}
                   </div>
                 `).join("")}
               </div>
@@ -2029,6 +2460,7 @@
                   band_id: pick.band_id || "",
                   notes: pick.notes || pick.reason || "",
                 }, exObj, gSets);
+                saveDraft();
                 close();
                 render();
                 MaestriAPI.showToast(`Exercício trocado para ${st.blocks[blockIdx].exercise_name}!`, "ok");
@@ -2442,6 +2874,18 @@
       drawAllSkillTreeConnectors();
     }
   });
+  // Atualiza mini-pill global ao trocar de aba ou recarregar a página
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-maestri-tab], .maestri-tab-btn[data-tab], .maestri-bnav-btn[data-tab]")) {
+      setTimeout(syncGlobalWorkoutPill, 40);
+    }
+  });
+  // Restaura rascunho de treino ativo mesmo antes do usuário abrir a aba Treinos (para mostrar o pill flutuante)
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => { loadDraftIfAny(); });
+  } else {
+    setTimeout(() => { loadDraftIfAny(); }, 80);
+  }
 
   window.MaestriWorkouts = {
     load,
@@ -2458,10 +2902,13 @@
     addSet,
     removeSet,
     updateSet,
+    toggleSetCompleted,
     toggleSessionTimer,
     resetSessionTimer,
     startRestTimer,
+    adjustRestTimer,
     stopRestTimer,
+    discardDraft,
     updateRunField,
     saveStrengthSession,
     saveCalisthenicsSession: saveStrengthSession,

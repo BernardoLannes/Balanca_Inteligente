@@ -84,21 +84,21 @@
     el.innerHTML = `
       <div class="m-stack">
         <!-- Central Quíron AI Biométrica & Estratégia -->
-        <div class="m-card" style="border-color:rgba(56,189,248,0.4);background:linear-gradient(135deg, rgba(15,23,42,0.96), rgba(30,41,59,0.92))">
+        <div class="m-card" style="border-color:rgba(212,163,89,0.34);background:linear-gradient(155deg, rgba(212,163,89,0.06), rgba(18,21,26,0.98) 58%)">
           <div class="m-card-head" style="margin-bottom:10px">
             <div>
-              <h2>🏹 Quíron AI — Inteligência Biométrica &amp; TDEE Real</h2>
-              <div class="m-muted">Cruza suas pesagens (7d / EMA), TMB, GET, dieta e treinos para calibrar calorias, detectar platô e projetar sua meta.</div>
+              <h2>Quíron AI — Inteligência Biométrica &amp; TDEE Real</h2>
+              <div class="m-muted">Cruza pesagens (7d / EMA), TMB, GET, dieta e treinos para calibrar calorias, detectar platô e projetar sua meta.</div>
             </div>
             <div class="m-row" style="gap:6px;flex-wrap:wrap">
               <button type="button" class="btn-ai small" ${aiBtnAttrs("Analisar Tendência Biométrica")} onclick="MaestriBiometrics.runAiTrendAnalysis()">
-                ${_busyAi === "trend" ? "⏳ Analisando..." : "🧠 Analisar Tendência & TDEE Real"}
+                ${_busyAi === "trend" ? "Analisando..." : "Analisar Tendência & TDEE"}
               </button>
               <button type="button" class="small primary" onclick="MaestriBiometrics.openGoalStrategyModal()">
-                🎯 Simular Estratégia de Meta
+                Simular Meta
               </button>
               <button type="button" class="small" onclick="MaestriBiometrics.openQuironBioChat()">
-                💬 Conversar (Executivo)
+                Conversar (Executivo)
               </button>
             </div>
           </div>
@@ -386,29 +386,29 @@
     const d = res?.data || {};
     const actions = d.recommended_actions || [];
     return `
-      <div class="m-card-tight" style="border-color:rgba(168,85,247,0.45);background:rgba(15,23,42,0.75);margin-bottom:8px">
+      <div class="m-card-tight" style="border-color:rgba(212,163,89,0.36);background:var(--surface-2);margin-bottom:8px">
         <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
           <div class="m-row" style="gap:6px">
             <span class="m-badge purple">${esc(d.status_badge || "Diagnóstico")}</span>
             <strong>${esc(d.headline || "Análise Biométrica Quíron AI")}</strong>
           </div>
-          <span class="m-xs">${res.offline ? "Análise Local" : `✨ ${esc(res.model_used || "Quíron AI")}`}</span>
+          <span class="m-xs">${res.offline ? "Análise Local" : esc(res.model_used || "Quíron AI")}</span>
         </div>
         <div class="m-grid-2" style="gap:8px;margin-bottom:8px">
-          <div class="m-xs" style="color:#cbd5e1"><strong>📈 Tendência:</strong> ${esc(d.trend_diagnosis || "")}</div>
-          <div class="m-xs" style="color:#cbd5e1"><strong>🔥 TDEE / GET:</strong> ${esc(d.tdee_assessment || "")}</div>
-          <div class="m-xs" style="color:#cbd5e1"><strong>🎯 Viabilidade:</strong> ${esc(d.goal_feasibility || "")}</div>
-          <div class="m-xs" style="color:#cbd5e1"><strong>💧 Hidratação:</strong> ${esc(d.hydration_note || "")}</div>
+          <div class="m-xs" style="color:var(--text-soft)"><strong>Tendência:</strong> ${esc(d.trend_diagnosis || "")}</div>
+          <div class="m-xs" style="color:var(--text-soft)"><strong>TDEE / GET:</strong> ${esc(d.tdee_assessment || "")}</div>
+          <div class="m-xs" style="color:var(--text-soft)"><strong>Viabilidade:</strong> ${esc(d.goal_feasibility || "")}</div>
+          <div class="m-xs" style="color:var(--text-soft)"><strong>Hidratação:</strong> ${esc(d.hydration_note || "")}</div>
         </div>
         ${(d.practical_recommendations || []).length ? `
-          <ul class="m-xs" style="margin:0 0 8px 18px;color:#e2e8f0">
+          <ul class="m-xs" style="margin:0 0 8px 18px;color:var(--text)">
             ${d.practical_recommendations.map((r) => `<li>${esc(r)}</li>`).join("")}
           </ul>
         ` : ""}
         ${actions.length ? `
           <div class="m-row" style="gap:6px;flex-wrap:wrap">
             ${actions.map((a, idx) => `
-              <button type="button" class="small primary" onclick="MaestriBiometrics.applyAiTrendAction(${idx})">⚡ ${esc(a.label)}</button>
+              <button type="button" class="small primary" onclick="MaestriBiometrics.applyAiTrendAction(${idx})">Aplicar: ${esc(a.label)}</button>
             `).join("")}
           </div>
         ` : ""}
@@ -421,15 +421,15 @@
     const d = res?.data || {};
     const phases = d.phases || [];
     return `
-      <div class="m-card-tight" style="border-color:rgba(34,197,94,0.45);background:rgba(15,23,42,0.75)">
+      <div class="m-card-tight" style="border-color:rgba(78,163,120,0.4);background:var(--surface-2)">
         <div class="m-row-between" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
-          <strong>🎯 ${esc(d.strategy_name || "Estratégia Simulada")}</strong>
+          <strong>${esc(d.strategy_name || "Estratégia Simulada")}</strong>
           <div class="m-row" style="gap:6px">
             <span class="m-badge info">Ritmo: ${fmt.signed(d.required_weekly_kg, 2, " kg/sem")}</span>
-            <button type="button" class="small btn-ok" onclick="MaestriBiometrics.applySimulatedStrategy()">⚡ Aplicar na Biometria &amp; Dieta</button>
+            <button type="button" class="small btn-ok" onclick="MaestriBiometrics.applySimulatedStrategy()">Aplicar na Biometria &amp; Dieta</button>
           </div>
         </div>
-        <div class="m-xs" style="color:#cbd5e1;margin-bottom:8px">${esc(d.verdict || "")}</div>
+        <div class="m-xs" style="color:var(--text-soft);margin-bottom:8px">${esc(d.verdict || "")}</div>
         <div class="m-grid-2" style="gap:8px;margin-bottom:6px">
           ${phases.map((ph) => `
             <div class="m-card-tight" style="padding:8px 10px">
@@ -437,11 +437,11 @@
                 <strong>${esc(ph.phase_name)}</strong>
                 <span class="m-badge purple">${ph.duration_weeks} sem • ${esc(ph.mode_id)}</span>
               </div>
-              <div class="m-xs" style="margin-top:4px;color:#cbd5e1">${esc(ph.focus)}</div>
+              <div class="m-xs" style="margin-top:4px;color:var(--text-soft)">${esc(ph.focus)}</div>
             </div>
           `).join("")}
         </div>
-        ${(d.risk_warnings || []).length ? `<div class="m-xs" style="color:var(--m-gold)">⚠️ ${d.risk_warnings.map((w) => esc(w)).join(" • ")}</div>` : ""}
+        ${(d.risk_warnings || []).length ? `<div class="m-xs" style="color:var(--m-gold)">Atenção: ${d.risk_warnings.map((w) => esc(w)).join(" • ")}</div>` : ""}
       </div>
     `;
   }
@@ -474,8 +474,8 @@
       {
         label: "Tendência EMA α=0,2",
         data: emaVals,
-        borderColor: "#38bdf8",
-        backgroundColor: "rgba(56, 189, 248, 0.14)",
+        borderColor: "#d4a359",
+        backgroundColor: "rgba(212, 163, 89, 0.14)",
         pointRadius: 2,
         borderWidth: 2.6,
         tension: 0.35,
@@ -486,7 +486,7 @@
       datasets.push({
         label: `Meta (${targetW} kg)`,
         data: tail.map(() => targetW),
-        borderColor: "#22c55e",
+        borderColor: "#4ea378",
         borderDash: [6, 5],
         pointRadius: 0,
         borderWidth: 1.6,
@@ -536,28 +536,28 @@
           </div>
         </div>
         <div class="m-grid-4">
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Treinos (7d)</div>
+          <button type="button" class="m-card-tight m-clickable-row" style="text-align:left;cursor:pointer" onclick="MaestriAPI.switchTab('workouts')">
+            <div class="m-xs" style="text-transform:uppercase">Treinos (7d) →</div>
             <div class="m-num" style="font-size:1.35rem;font-weight:700;margin-top:3px">${_weekly.workouts_7d ?? 0} sessões</div>
             <div class="m-xs">Calis: ${byMod.calistenia || 0} • Corrida: ${byMod.corrida || 0} • Fut: ${byMod.futebol || 0}</div>
-          </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Adesão Dieta (7d)</div>
+          </button>
+          <button type="button" class="m-card-tight m-clickable-row" style="text-align:left;cursor:pointer" onclick="MaestriAPI.switchTab('nutrition')">
+            <div class="m-xs" style="text-transform:uppercase">Adesão Dieta (7d) →</div>
             <div class="m-num" style="font-size:1.35rem;font-weight:700;margin-top:3px;color:${(_weekly.diet_adherence_7d_pct || 0) >= 80 ? "var(--green)" : "var(--amber)"}">${fmt.pct(_weekly.diet_adherence_7d_pct, 0)}</div>
             <div class="m-progress slim" style="margin-top:6px">
               <div class="m-progress-bar ${(_weekly.diet_adherence_7d_pct || 0) >= 80 ? "ok" : "warn"}" style="width:${Math.min(100, _weekly.diet_adherence_7d_pct || 0)}%"></div>
             </div>
-          </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Peso 7d / EMA</div>
+          </button>
+          <button type="button" class="m-card-tight m-clickable-row" style="text-align:left;cursor:pointer" onclick="MaestriAPI.switchTab('scale')">
+            <div class="m-xs" style="text-transform:uppercase">Peso 7d / EMA →</div>
             <div class="m-num" style="font-size:1.35rem;font-weight:700;margin-top:3px">${fmt.num(_weekly.weight_7d_kg, 2)} / ${fmt.num(_weekly.weight_ema_kg, 2)} kg</div>
             <div class="m-xs">Variação 7d: ${fmt.signed(_weekly.weight_delta_7d, 2, " kg")}</div>
-          </div>
-          <div class="m-card-tight">
-            <div class="m-xs" style="text-transform:uppercase">Qualidade P/E</div>
+          </button>
+          <button type="button" class="m-card-tight m-clickable-row" style="text-align:left;cursor:pointer" onclick="MaestriAPI.switchTab('workouts')">
+            <div class="m-xs" style="text-transform:uppercase">Qualidade P/E →</div>
             <div class="m-num" style="font-size:1.35rem;font-weight:700;margin-top:3px">${progs.length} prog. • ${alerts.length} alert.</div>
             <div class="m-xs">${alerts.length ? "Atenção técnica em séries recentes" : "Execução técnica consistente"}</div>
-          </div>
+          </button>
         </div>
         ${alerts.length ? `
           <div class="m-alert m-alert-danger" style="margin-top:10px">
@@ -587,6 +587,7 @@
   async function applyAiTrendAction(idx) {
     const act = (_aiTrendResult?.data?.recommended_actions || [])[idx];
     if (!act) return;
+    if (!confirm(`Confirmar alteração sugerida pelo Quíron AI?\n\n${act.label}`)) return;
     try {
       await MaestriAPI.fetchJson("/api/maestri/ai/chat/execute", {
         method: "POST",
@@ -664,6 +665,7 @@
   async function applySimulatedStrategy() {
     const d = _aiStrategyResult?.data;
     if (!d) return;
+    if (!confirm(`Confirmar aplicação da estratégia "${d.strategy_name || "Simulada"}" na Biometria e Modo de Dieta?`)) return;
     const actions = [];
     if (d.apply_biometrics_patch) {
       actions.push({ type: "update_biometrics", params: d.apply_biometrics_patch });

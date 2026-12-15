@@ -1145,6 +1145,84 @@ class MaestriEcosystemTests(unittest.TestCase):
         self.assertEqual(st_grace["current_streak_days"], 4)
         self.assertEqual(st_grace["grace_days_used_this_week"], 1)
 
+        # Verifica confirmação obrigatória padrão (auto_execute=False) + modelos upgraded + ação restock_tea_jar
+        from app.gemini_service import DEFAULT_MODEL_FAST, DEFAULT_MODEL_DEEP
+        from app.routers.copilot import AgentChatPayload
+        self.assertEqual(DEFAULT_MODEL_FAST, "gemini-3.5-flash")
+        self.assertEqual(DEFAULT_MODEL_DEEP, "gemini-2.5-pro")
+        self.assertFalse(AgentChatPayload(message="Adicione 50g de gengibre").auto_execute)
+
+        before_geng = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}["ESP_GENGIBRE"]["bought_g"]
+        r_restock_act = client.post(
+            "/api/maestri/ai/chat/execute",
+            json={
+                "actions": [
+                    {
+                        "type": "restock_tea_jar",
+                        "params": {
+                            "jar_id": "ESP_GENGIBRE",
+                            "grams_added": 40.0,
+                            "price_per_kg": 105.0,
+                            "lot_code": "LOT-QA",
+                        },
+                    }
+                ]
+            },
+        )
+        self.assertEqual(r_restock_act.status_code, 200)
+        self.assertTrue(r_restock_act.json()["results"][0]["ok"])
+        after_geng = {j["id"]: j for j in client.get("/api/maestri/chadex/jars").json()}["ESP_GENGIBRE"]["bought_g"]
+        self.assertAlmostEqual(after_geng - before_geng, 40.0, places=2)
+
+        # Telemetria ao vivo de treino: séries concluídas, timestamps, descanso real e % de conclusão
+        r_live_wk = client.post(
+            "/api/maestri/workouts/sessions",
+            json={
+                "session_date": "2026-12-15",
+                "modality": "calistenia",
+                "title": "Treino Telemetria Ao Vivo",
+                "duration_min": 32.5,
+                "planned_sets": 4,
+                "completed_sets": 3,
+                "completion_pct": 75.0,
+                "sets": [
+                    {
+                        "exercise_id": "pullup_strict",
+                        "reps_or_sec": 8,
+                        "rpe_p": 8.0,
+                        "exec_e": 8.5,
+                        "completed": True,
+                        "completed_at": "2026-12-15T19:00:00Z",
+                    },
+                    {
+                        "exercise_id": "pullup_strict",
+                        "reps_or_sec": 8,
+                        "rpe_p": 8.5,
+                        "exec_e": 8.5,
+                        "completed": True,
+                        "completed_at": "2026-12-15T19:02:00Z",
+                        "actual_rest_sec": 120,
+                    },
+                    {
+                        "exercise_id": "pullup_strict",
+                        "reps_or_sec": 7,
+                        "rpe_p": 9.0,
+                        "exec_e": 8.0,
+                        "completed": True,
+                        "completed_at": "2026-12-15T19:04:10Z",
+                        "actual_rest_sec": 130,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(r_live_wk.status_code, 201)
+        lw_data = r_live_wk.json()
+        self.assertEqual(lw_data["planned_sets"], 4)
+        self.assertEqual(lw_data["completed_sets"], 3)
+        self.assertAlmostEqual(lw_data["completion_pct"], 75.0, places=1)
+        self.assertEqual(lw_data["avg_rest_sec"], 125)
+        self.assertEqual(lw_data["sets"][1]["actual_rest_sec"], 120)
+
 
 if __name__ == "__main__":
     unittest.main()
