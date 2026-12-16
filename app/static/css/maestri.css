@@ -1561,45 +1561,167 @@ tbody tr:hover td { background: var(--surface-subtle); }
   border: 1px solid var(--accent-border);
 }
 
-/* Skill Tree Visual Graph */
-.m-tree-canvas-wrap {
-  position: relative;
-  overflow-x: auto;
-  padding: 16px 8px;
+/* Skill Tree Summary Grid & Visual Graph */
+.m-tree-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 8px;
 }
-.m-tree-svg {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-.m-tree-layers {
-  position: relative;
-  z-index: 2;
+.m-tree-tab-card {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  min-width: 560px;
-}
-.m-tree-layer {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 14px;
-}
-.m-tree-vnode {
-  width: 185px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--ease), background var(--ease);
 }
-.m-tree-vnode:hover { border-color: var(--accent); background: var(--surface-subtle); }
-.m-tree-vnode.st-dominado { border-color: var(--accent); background: var(--accent-soft); }
-.m-tree-vnode.st-bloqueado_meta_futura { opacity: 0.55; border-style: dashed; }
+.m-tree-tab-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+.m-tree-tab-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.m-st-card {
+  overflow: hidden;
+}
+.m-st-scroll {
+  position: relative;
+  overflow-x: auto;
+  padding: 12px 4px 16px;
+}
+.m-st-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  min-width: 560px;
+  padding: 6px 8px 12px;
+}
+.m-st-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+.m-st-tier {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.m-st-tier-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+}
+.m-st-tier-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+}
+.m-st-node {
+  width: 215px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ease), background var(--ease), transform var(--ease);
+}
+.m-st-node:hover {
+  border-color: var(--accent);
+  background: var(--surface-subtle);
+}
+.m-st-node.st-dominado {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.m-st-node.st-em_progresso {
+  border-color: var(--accent-border);
+}
+.m-st-node.st-bloqueado_meta_futura {
+  opacity: 0.62;
+  border-style: dashed;
+}
+.m-st-dimmed {
+  opacity: 0.25;
+}
+.m-st-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.m-st-node-name {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text);
+}
+.m-st-node-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.m-st-band-tag {
+  color: var(--text-tertiary);
+}
+.m-st-node-pr {
+  font-size: 11.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.m-st-node-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.m-st-node-actions button {
+  flex: 1;
+  justify-content: center;
+}
+.m-st-accessories {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.m-st-acc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 12px;
+}
+.m-st-acc-grid .m-st-node {
+  width: 100%;
+}
+
 .m-tree-nodes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1615,7 +1737,8 @@ tbody tr:hover td { background: var(--surface-subtle); }
   justify-content: space-between;
   gap: 8px;
 }
-.m-tree-node.st-dominado { border-color: var(--accent-border); }
+.m-tree-node.st-dominado { border-color: var(--accent-border); background: var(--accent-soft); }
+.m-tree-node.st-bloqueado_meta_futura { opacity: 0.65; border-style: dashed; }
 
 /* ---------- CháDex: Album, Brew HUD, Wheel & Lab ---------- */
 

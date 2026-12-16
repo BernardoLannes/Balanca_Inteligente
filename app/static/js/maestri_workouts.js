@@ -1941,7 +1941,16 @@
   function setModality(mod) { st.modality = mod; saveDraft(); render(); }
   function setSessionDate(val) { st.sessionDate = val; saveDraft(); }
   function setSessionField(field, val) { st[field] = val; saveDraft(); }
-  function selectTree(tid) { st.activeTreeId = tid; render(); }
+  function selectTree(tid) {
+    st.activeTreeId = tid;
+    render();
+    if (tid && tid !== "all") {
+      requestAnimationFrame(() => {
+        const card = document.querySelector("#view-workouts .m-st-card, #view-workouts .m-tree-nodes");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+  }
   function setTreeFilter(field, val) { st[field] = val; render(); }
   function setCrudFilter(field, val) { st[field] = val; render(); }
 
