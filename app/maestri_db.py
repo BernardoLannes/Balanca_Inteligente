@@ -283,7 +283,7 @@ SEED_BOSS_BLENDS: list[dict[str, Any]] = [
 MAESTRI_DEFAULT_SETTINGS: dict[str, str] = {
     "gemini_api_key": "",
     "gemini_model_fast": "gemini-3.5-flash-lite",
-    "gemini_model_deep": "gemini-3.1-flash-lite",
+    "gemini_model_deep": "gemini-3.5-flash-lite",
     "caffeine_cutoff_hour": "16",
 }
 
@@ -549,6 +549,22 @@ class MaestriDB:
 
                 CREATE INDEX IF NOT EXISTS idx_copilot_messages_created
                     ON copilot_messages(id DESC);
+
+                CREATE TABLE IF NOT EXISTS ai_usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    feature TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    thought_tokens INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    est_cost_usd REAL NOT NULL DEFAULT 0.0,
+                    est_cost_brl REAL NOT NULL DEFAULT 0.0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_ai_usage_created
+                    ON ai_usage_logs(created_at DESC);
 
                 CREATE TABLE IF NOT EXISTS equipment (
                     id TEXT PRIMARY KEY,

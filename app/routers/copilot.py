@@ -45,6 +45,7 @@ from app.gemini_service import (
     create_custom_boss_blend,
     generate_weekly_briefing,
     get_ai_config,
+    get_ai_usage_summary,
     night_hunger_assistant,
     optimize_micronutrients,
     suggest_nutrition_swap,
@@ -182,6 +183,11 @@ def api_update_ai_config(payload: AIConfigUpdate):
         return update_ai_config(get_maestri_db(), payload.model_dump(exclude_unset=True))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/ai/usage")
+def api_get_ai_usage():
+    return get_ai_usage_summary(get_maestri_db())
 
 
 @router.post("/ai/receipt-ocr")

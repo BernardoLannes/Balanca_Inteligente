@@ -20,38 +20,75 @@ from app.workouts import get_session, get_weekly_cross_dashboard, list_sessions
 
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODEL_FAST = "gemini-3.5-flash"
-DEFAULT_MODEL_DEEP = "gemini-2.5-pro"
+DEFAULT_MODEL_FAST = "gemini-3.5-flash-lite"
+DEFAULT_MODEL_DEEP = "gemini-3.5-flash-lite"
 MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,80}$")
+
+# Estimativa de preço (USD por 1M tokens: input, output/thinking) para controle de gastos
+USD_TO_BRL = 5.80
+MODEL_PRICING_USD_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gemini-3.1-flash-lite-preview": (0.25, 1.50),
+    "gemini-3.5-flash-lite": (0.25, 1.50),
+    "gemini-flash-lite-latest": (0.25, 1.50),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-flash-latest": (0.30, 2.50),
+    "gemini-3.5-flash": (0.75, 3.75),
+    "gemini-3.6-flash": (0.75, 3.75),
+    "gemini-3.7-flash": (0.75, 3.75),
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-2.5-pro": (1.25, 10.00),
+    "gemini-3.1-pro-preview": (2.00, 12.00),
+    "gemini-pro-latest": (2.00, 12.00),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-4-carbon": (4.00, 20.00),
+}
 
 AVAILABLE_MODELS: list[dict[str, str]] = [
     {
-        "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash (Padrão inteligente / Chat / OCR)",
+        "id": "gemini-2.5-flash-lite",
+        "label": "Gemini 2.5 Flash-Lite — Ultra-econômico (~R$ 0,002/msg)",
+        "tier": "fast",
+    },
+    {
+        "id": "gemini-3.5-flash-lite",
+        "label": "Gemini 3.5 Flash-Lite — Econômico recomendado (~R$ 0,006/msg)",
+        "tier": "fast",
+    },
+    {
+        "id": "gemini-3.1-flash-lite",
+        "label": "Gemini 3.1 Flash-Lite — Econômico alternativo (~R$ 0,006/msg)",
         "tier": "fast",
     },
     {
         "id": "gemini-2.5-flash",
-        "label": "Gemini 2.5 Flash (Equilibrado / Backup rápido)",
-        "tier": "fast",
-    },
-    {
-        "id": "gemini-2.5-pro",
-        "label": "Gemini 2.5 Pro (Análise profunda / Revisão executiva)",
+        "label": "Gemini 2.5 Flash — Intermediário (~R$ 0,012/msg)",
         "tier": "deep",
     },
     {
-        "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite (Econômico / Ultra-rápido)",
-        "tier": "fast",
+        "id": "gemini-3.5-flash",
+        "label": "Gemini 3.5 Flash — Mais capaz / custo médio (~R$ 0,025/msg)",
+        "tier": "deep",
+    },
+    {
+        "id": "gemini-2.5-pro",
+        "label": "Gemini 2.5 Pro — Análise pesada / custo alto (~R$ 0,08+/msg)",
+        "tier": "deep",
+    },
+    {
+        "id": "gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen — Avançado / custo alto (~R$ 0,06+/msg)",
+        "tier": "deep",
     },
 ]
 
 FALLBACK_MODEL_CHAIN: list[str] = [
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
-    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
 ]
 
 # Palavras-chave para ajudar o match de cupons fiscais abreviados (PT-BR)
@@ -156,6 +193,145 @@ def _validate_model_name(model: str) -> str:
     return clean
 
 
+def estimate_call_cost(
+    model: str,
+    prompt_tokens: int,
+    output_tokens: int,
+    thought_tokens: int = 0,
+) -> tuple[float, float]:
+    """Estima custo em (USD, BRL) com base na tabela de preços por 1M tokens."""
+    low = (model or "").strip().lower()
+    in_rate, out_rate = MODEL_PRICING_USD_PER_1M.get(low, (0.75, 3.75))
+    if low not in MODEL_PRICING_USD_PER_1M:
+        if "flash-lite" in low:
+            in_rate, out_rate = (0.25, 1.50)
+        elif "flash" in low:
+            in_rate, out_rate = (0.50, 3.00)
+        elif "pro" in low or "neon" in low or "carbon" in low:
+            in_rate, out_rate = (2.00, 12.00)
+    billable_out = max(0, int(output_tokens)) + max(0, int(thought_tokens))
+    usd = (max(0, int(prompt_tokens)) * in_rate + billable_out * out_rate) / 1_000_000.0
+    brl = usd * USD_TO_BRL
+    return round(usd, 6), round(brl, 4)
+
+
+def log_ai_usage(
+    maestri_db: MaestriDB,
+    *,
+    feature: str,
+    model: str,
+    prompt_tokens: int,
+    output_tokens: int,
+    thought_tokens: int = 0,
+    total_tokens: int = 0,
+) -> dict[str, Any]:
+    usd, brl = estimate_call_cost(model, prompt_tokens, output_tokens, thought_tokens)
+    tot = int(total_tokens) or (int(prompt_tokens) + int(output_tokens) + int(thought_tokens))
+    now = _now_iso()
+    try:
+        with maestri_db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_usage_logs (
+                    feature, model, prompt_tokens, output_tokens, thought_tokens,
+                    total_tokens, est_cost_usd, est_cost_brl, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    feature,
+                    model,
+                    int(prompt_tokens),
+                    int(output_tokens),
+                    int(thought_tokens),
+                    tot,
+                    usd,
+                    brl,
+                    now,
+                ),
+            )
+    except Exception:
+        pass
+    return {
+        "prompt_tokens": int(prompt_tokens),
+        "output_tokens": int(output_tokens),
+        "thought_tokens": int(thought_tokens),
+        "total_tokens": tot,
+        "est_cost_usd": usd,
+        "est_cost_brl": brl,
+    }
+
+
+def get_ai_usage_summary(maestri_db: MaestriDB) -> dict[str, Any]:
+    """Retorna resumo de chamadas, tokens e estimativa em R$ (hoje e últimos 30 dias)."""
+    today = _today_iso()
+    try:
+        with maestri_db.connect() as conn:
+            row_today = conn.execute(
+                """
+                SELECT COUNT(*) AS calls,
+                       COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                       COALESCE(SUM(output_tokens + thought_tokens), 0) AS output_tokens,
+                       COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                       COALESCE(SUM(est_cost_brl), 0.0) AS est_cost_brl
+                FROM ai_usage_logs
+                WHERE substr(created_at, 1, 10) = ?
+                """,
+                (today,),
+            ).fetchone()
+            row_30d = conn.execute(
+                """
+                SELECT COUNT(*) AS calls,
+                       COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                       COALESCE(SUM(output_tokens + thought_tokens), 0) AS output_tokens,
+                       COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                       COALESCE(SUM(est_cost_brl), 0.0) AS est_cost_brl
+                FROM ai_usage_logs
+                WHERE created_at >= datetime('now', '-30 days')
+                """,
+            ).fetchone()
+            by_model = conn.execute(
+                """
+                SELECT model,
+                       COUNT(*) AS calls,
+                       COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                       COALESCE(SUM(est_cost_brl), 0.0) AS est_cost_brl
+                FROM ai_usage_logs
+                WHERE created_at >= datetime('now', '-30 days')
+                GROUP BY model
+                ORDER BY est_cost_brl DESC
+                """,
+            ).fetchall()
+    except Exception:
+        return {
+            "today": {"calls": 0, "prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0, "est_cost_brl": 0.0},
+            "last_30d": {"calls": 0, "prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0, "est_cost_brl": 0.0},
+            "by_model": [],
+        }
+
+    def _pack(r: Any) -> dict[str, Any]:
+        return {
+            "calls": int(r["calls"] or 0),
+            "prompt_tokens": int(r["prompt_tokens"] or 0),
+            "output_tokens": int(r["output_tokens"] or 0),
+            "total_tokens": int(r["total_tokens"] or 0),
+            "est_cost_brl": round(float(r["est_cost_brl"] or 0.0), 4),
+        }
+
+    return {
+        "today": _pack(row_today),
+        "last_30d": _pack(row_30d),
+        "by_model": [
+            {
+                "model": r["model"],
+                "calls": int(r["calls"] or 0),
+                "total_tokens": int(r["total_tokens"] or 0),
+                "est_cost_brl": round(float(r["est_cost_brl"] or 0.0), 4),
+            }
+            for r in by_model
+        ],
+    }
+
+
 def get_ai_config(maestri_db: MaestriDB) -> dict[str, Any]:
     """Retorna configuração do Co-Piloto IA sem nunca vazar a chave em texto plano."""
     settings = maestri_db.get_settings()
@@ -176,6 +352,7 @@ def get_ai_config(maestri_db: MaestriDB) -> dict[str, Any]:
         "model_deep": model_deep,
         "available_models": AVAILABLE_MODELS,
         "caffeine_cutoff_hour": cutoff_hour,
+        "usage": get_ai_usage_summary(maestri_db),
     }
 
 
@@ -769,15 +946,24 @@ def _compute_chadex_snapshot(maestri_db: MaestriDB, caffeine_cutoff_hour: int, c
     }
 
 
-def build_maestri_context(base_db: Database, maestri_db: MaestriDB) -> dict[str, Any]:
+def build_maestri_context(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    *,
+    include_chadex: bool = True,
+    include_chadex_candidates: bool = True,
+) -> dict[str, Any]:
     """
     Constrói contexto dinâmico compacto do usuário para o Co-Piloto IA:
     peso 7d/EMA, tendência, modo dieta, metas/consumo, micros em atenção,
-    último treino P/E, hora atual, estoque de chás e Hall da Fama.
+    último treino P/E, hora atual e (opcionalmente) estoque de chás.
     """
     now = _now_local()
-    cfg = get_ai_config(maestri_db)
-    cutoff_hour = int(cfg["caffeine_cutoff_hour"])
+    settings = maestri_db.get_settings()
+    try:
+        cutoff_hour = max(0, min(23, int(settings.get("caffeine_cutoff_hour", "16"))))
+    except Exception:
+        cutoff_hour = 16
 
     bio = get_biometrics_summary(base_db, maestri_db)
     metrics = bio.get("metrics") or {}
@@ -804,7 +990,14 @@ def build_maestri_context(base_db: Database, maestri_db: MaestriDB) -> dict[str,
             "has_technical_alert": s0["session_mastery"]["has_technical_alert"],
         }
 
-    chadex = _compute_chadex_snapshot(maestri_db, cutoff_hour, now.hour)
+    chadex: dict[str, Any] = {
+        "caffeine_cutoff_hour": cutoff_hour,
+        "caffeine_cutoff_active": now.hour >= cutoff_hour,
+    }
+    if include_chadex:
+        chadex = _compute_chadex_snapshot(maestri_db, cutoff_hour, now.hour)
+        if not include_chadex_candidates:
+            chadex.pop("locked_candidates", None)
 
     return {
         "current_time_iso": now.isoformat(timespec="seconds"),
@@ -908,6 +1101,75 @@ def _rewrite_fallback_for_configured_outage(data: Any) -> Any:
     return data
 
 
+def _default_thinking_budget(model: str, explicit_budget: int | None) -> int | None:
+    """
+    Controla thinking tokens (cobrados como output tokens caros!).
+    Por padrão desativa thinking (0) nos modelos Flash/Lite para economizar 70–85% em custo.
+    """
+    if explicit_budget is not None:
+        return max(0, int(explicit_budget))
+    low = (model or "").strip().lower()
+    if "pro" in low or "gemini-4" in low:
+        return 256
+    return 0
+
+
+async def _call_gemini_structured_with_usage(
+    *,
+    api_key: str,
+    model: str,
+    contents: list[dict[str, Any]],
+    response_schema: dict[str, Any],
+    system_prompt: str,
+    temperature: float = 0.25,
+    timeout_sec: float = 35.0,
+    max_output_tokens: int = 1600,
+    thinking_budget: int | None = None,
+) -> tuple[Any, dict[str, int]]:
+    url = f"{GEMINI_API_BASE}/{model}:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    gen_cfg: dict[str, Any] = {
+        "responseMimeType": "application/json",
+        "responseSchema": response_schema,
+        "temperature": temperature,
+        "maxOutputTokens": max(256, min(4096, int(max_output_tokens))),
+    }
+    tb = _default_thinking_budget(model, thinking_budget)
+    if tb is not None:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": tb}
+
+    body: dict[str, Any] = {
+        "contents": contents,
+        "generationConfig": gen_cfg,
+    }
+    if system_prompt:
+        body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+
+    async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        resp = await client.post(url, headers=headers, json=body)
+        # Se um modelo não aceitar thinkingConfig/thinkingBudget (HTTP 400), tenta novamente sem ele
+        if resp.status_code == 400 and "thinkingConfig" in gen_cfg and "thinking" in resp.text.lower():
+            gen_cfg.pop("thinkingConfig", None)
+            resp = await client.post(url, headers=headers, json=body)
+        if resp.status_code >= 400:
+            friendly, raw_status = _format_friendly_gemini_error(resp.status_code, resp.text, api_key)
+            raise _GeminiHTTPError(resp.status_code, friendly, raw_status)
+        raw_json = resp.json()
+
+    usage_raw = raw_json.get("usageMetadata") if isinstance(raw_json, dict) else {}
+    usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
+    usage = {
+        "prompt_tokens": int(usage_raw.get("promptTokenCount") or 0),
+        "output_tokens": int(usage_raw.get("candidatesTokenCount") or 0),
+        "thought_tokens": int(usage_raw.get("thoughtsTokenCount") or 0),
+        "total_tokens": int(usage_raw.get("totalTokenCount") or 0),
+    }
+    return parse_gemini_json_response(raw_json), usage
+
+
 async def _call_gemini_structured(
     *,
     api_key: str,
@@ -917,30 +1179,21 @@ async def _call_gemini_structured(
     system_prompt: str,
     temperature: float = 0.25,
     timeout_sec: float = 35.0,
+    max_output_tokens: int = 1600,
+    thinking_budget: int | None = None,
 ) -> Any:
-    url = f"{GEMINI_API_BASE}/{model}:generateContent"
-    headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": api_key,
-    }
-    body: dict[str, Any] = {
-        "contents": contents,
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": response_schema,
-            "temperature": temperature,
-        },
-    }
-    if system_prompt:
-        body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-
-    async with httpx.AsyncClient(timeout=timeout_sec) as client:
-        resp = await client.post(url, headers=headers, json=body)
-        if resp.status_code >= 400:
-            friendly, raw_status = _format_friendly_gemini_error(resp.status_code, resp.text, api_key)
-            raise _GeminiHTTPError(resp.status_code, friendly, raw_status)
-        raw_json = resp.json()
-    return parse_gemini_json_response(raw_json)
+    parsed, _usage = await _call_gemini_structured_with_usage(
+        api_key=api_key,
+        model=model,
+        contents=contents,
+        response_schema=response_schema,
+        system_prompt=system_prompt,
+        temperature=temperature,
+        timeout_sec=timeout_sec,
+        max_output_tokens=max_output_tokens,
+        thinking_budget=thinking_budget,
+    )
+    return parsed
 
 
 async def _execute_ai_feature(
@@ -957,6 +1210,8 @@ async def _execute_ai_feature(
     extra_parts: list[dict[str, Any]] | None = None,
     fallback_data: dict[str, Any] | None = None,
     temperature: float = 0.25,
+    max_output_tokens: int = 1600,
+    thinking_budget: int | None = None,
 ) -> dict[str, Any]:
     api_key, _source = _resolve_api_key(maestri_db)
     cache_key = ""
@@ -997,12 +1252,11 @@ async def _execute_ai_feature(
     parts.append({"text": user_prompt})
     contents = [{"role": "user", "parts": parts}]
 
-    # Monta fila de tentativa: modelo selecionado (+ 1 retry em 503/429) e modelos alternativos em caso de 503/429/404
+    # Monta fila de tentativa: modelo selecionado (+ 1 retry em 503/429) e modelos econômicos em caso de 503/429/404
     candidates: list[str] = [model]
     for fb_m in FALLBACK_MODEL_CHAIN:
         if fb_m not in candidates:
             candidates.append(fb_m)
-    # Limita a no máximo 3 modelos distintos para manter resposta rápida
     candidates = candidates[:3]
 
     last_err = "Falha temporária de conexão com o Gemini."
@@ -1010,13 +1264,24 @@ async def _execute_ai_feature(
         attempts = 2 if idx == 0 else 1
         for attempt in range(attempts):
             try:
-                parsed = await _call_gemini_structured(
+                parsed, raw_usage = await _call_gemini_structured_with_usage(
                     api_key=api_key,
                     model=cand_model,
                     contents=contents,
                     response_schema=response_schema,
                     system_prompt=system_prompt,
                     temperature=temperature,
+                    max_output_tokens=max_output_tokens,
+                    thinking_budget=thinking_budget,
+                )
+                logged_usage = log_ai_usage(
+                    maestri_db,
+                    feature=feature,
+                    model=cand_model,
+                    prompt_tokens=raw_usage["prompt_tokens"],
+                    output_tokens=raw_usage["output_tokens"],
+                    thought_tokens=raw_usage["thought_tokens"],
+                    total_tokens=raw_usage["total_tokens"],
                 )
                 if use_cache and cache_key:
                     save_cached_ai_response(maestri_db, cache_key, feature, cache_date, parsed, cand_model)
@@ -1027,6 +1292,7 @@ async def _execute_ai_feature(
                     "cached": False,
                     "model_used": cand_model,
                     "fallback_model_used": cand_model != model,
+                    "usage": logged_usage,
                     "data": parsed,
                 }
             except _GeminiHTTPError as exc:

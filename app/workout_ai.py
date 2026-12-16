@@ -279,7 +279,7 @@ def build_workout_ai_context(base_db: Database, maestri_db: MaestriDB) -> dict[s
     - status_arvores (exercícios em_progresso/dominado com melhor série e médias E/P)
     - catalogo_exercicios_ids (lista compacta dos exercícios locais)
     """
-    base_ctx = build_maestri_context(base_db, maestri_db)
+    base_ctx = build_maestri_context(base_db, maestri_db, include_chadex=False)
     bio = base_ctx.get("biometrics") or {}
     nut = base_ctx.get("nutrition") or {}
     wk_weekly = (base_ctx.get("workouts") or {}).get("weekly") or {}
@@ -402,16 +402,7 @@ def build_workout_ai_context(base_db: Database, maestri_db: MaestriDB) -> dict[s
             )
 
     catalogo_exercicios_ids = [
-        {
-            "id": ex["id"],
-            "name": ex["name"],
-            "pattern": ex.get("pattern") or "",
-            "level": int(ex.get("level") or 2),
-            "metric_type": ex.get("metric_type") or "reps",
-            "band_usage": ex.get("band_usage") or "nenhum",
-            "next_exercise_id": ex.get("next_exercise_id"),
-            "prev_exercise_id": ex.get("prev_exercise_id"),
-        }
+        f"{ex['id']}|{ex['name']}|{ex.get('pattern') or ''}|L{int(ex.get('level') or 2)}|{ex.get('metric_type') or 'reps'}|{ex.get('band_usage') or 'nenhum'}"
         for ex in ex_map.values()
     ]
 

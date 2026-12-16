@@ -58,11 +58,15 @@
     const rawModels = Array.isArray(cfg.available_models) && cfg.available_models.length
       ? cfg.available_models
       : [
-          { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Padrão)" },
-          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Equilibrado)" },
-          { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Análises longas)" },
-          { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Econômico)" },
+          { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite — Ultra-econômico (~R$ 0,002/msg)" },
+          { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite — Econômico recomendado (~R$ 0,006/msg)" },
+          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash — Intermediário (~R$ 0,012/msg)" },
+          { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash — Mais capaz (~R$ 0,025/msg)" },
         ];
+    const usage = cfg.usage || { today: { calls: 0, total_tokens: 0, est_cost_brl: 0 }, last_30d: { calls: 0, total_tokens: 0, est_cost_brl: 0 } };
+    const isExpensive = (m) => /pro|hydrogen|neon|carbon|3\.5-flash$|3\.8-flash/i.test(String(m || ""));
+    const usingExpensiveModel = isExpensive(cfg.model_fast) || isExpensive(cfg.model_deep);
+    const fmtCost = (v) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 
     const normalizeModels = (list, currentId) => {
       const seen = new Set();
@@ -219,9 +223,28 @@
         <details class="q-disclosure" ${!configured ? "open" : ""}>
           <summary>
             <span>Configurações do assistente</span>
-            <span class="m-xs">${configured ? `Chave salva (${esc(cfg.key_masked || "ativa")})` : "Configurar chave"} ${icon("chevronDown", "sm")}</span>
+            <span class="m-xs">${configured ? `Chave salva (${esc(cfg.key_masked || "ativa")}) · 30d: ${fmtCost(usage.last_30d?.est_cost_brl)}` : "Configurar chave"} ${icon("chevronDown", "sm")}</span>
           </summary>
           <div class="q-disclosure-body">
+            ${configured ? `
+              <div class="m-row-between" style="flex-wrap:wrap;gap:10px;padding:10px 12px;border-radius:var(--radius-md);background:var(--surface-subtle);margin-bottom:14px">
+                <div class="m-row" style="gap:16px;flex-wrap:wrap">
+                  <div>
+                    <div class="m-xs">Gasto estimado hoje</div>
+                    <strong class="num" style="font-size:13.5px">${fmtCost(usage.today?.est_cost_brl)}</strong>
+                    <span class="m-xs">(${usage.today?.calls || 0} chamadas)</span>
+                  </div>
+                  <div>
+                    <div class="m-xs">Últimos 30 dias</div>
+                    <strong class="num" style="font-size:13.5px">${fmtCost(usage.last_30d?.est_cost_brl)}</strong>
+                    <span class="m-xs">(${usage.last_30d?.calls || 0} chamadas)</span>
+                  </div>
+                </div>
+                ${usingExpensiveModel ? `
+                  <button type="button" class="small" onclick="MaestriCopilot.applyEconomicMode()">Usar modo econômico (Flash-Lite)</button>
+                ` : `<span class="m-badge ok">Modo econômico ativo</span>`}
+              </div>
+            ` : ""}
             <form id="copilotCfgForm" onsubmit="MaestriCopilot.saveConfig(event)">
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
                 <div class="field" style="grid-column:span 2">
@@ -242,7 +265,7 @@
                 </div>
                 <div class="field">
                   <label>Outro modelo (opcional)</label>
-                  <input type="text" id="cpCustomModel" placeholder="Ex.: gemini-2.5-flash" />
+                  <input type="text" id="cpCustomModel" placeholder="Ex.: gemini-2.5-flash-lite" />
                 </div>
                 <div class="field">
                   <label>Horário limite para cafeína (0–23h)</label>
@@ -250,7 +273,7 @@
                 </div>
               </div>
               <div class="m-row-between" style="margin-top:14px">
-                <span class="m-xs">A chave fica armazenada apenas no seu servidor.</span>
+                <span class="m-xs">A chave fica armazenada apenas no seu servidor. Os valores em R$ são estimativas por uso.</span>
                 <div class="m-row">
                   ${configured && cfg.source !== "env" ? `<button type="button" class="small danger" onclick="MaestriCopilot.clearApiKey()">Remover chave</button>` : ""}
                   <button type="submit" class="primary">Salvar</button>
@@ -281,6 +304,23 @@
       });
       await MaestriAPI.refreshAiStatus();
       MaestriAPI.showToast("Configurações salvas.", "ok");
+      render();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function applyEconomicMode() {
+    try {
+      st.config = await MaestriAPI.fetchJson("/api/maestri/ai/config", {
+        method: "PUT",
+        body: {
+          model_fast: "gemini-3.5-flash-lite",
+          model_deep: "gemini-3.5-flash-lite",
+        },
+      });
+      await MaestriAPI.refreshAiStatus();
+      MaestriAPI.showToast("Modo econômico ativado (Gemini 3.5 Flash-Lite).", "ok");
       render();
     } catch (err) {
       MaestriAPI.showToast(err.message, "err");
@@ -608,6 +648,7 @@
   window.MaestriCopilot = {
     load,
     saveConfig,
+    applyEconomicMode,
     clearApiKey,
     runAction,
     runWeeklyBriefing,

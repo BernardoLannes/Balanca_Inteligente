@@ -53,7 +53,7 @@ ALCHEMIST_SYSTEM_PROMPT = (
 
 def _build_chadex_ai_payload(base_db: Database, maestri_db: MaestriDB) -> dict[str, Any]:
     """Payload compacto padrão enviado ao Gemini para todos os 6 fluxos do CháDex 2.0."""
-    ctx = build_maestri_context(base_db, maestri_db)
+    ctx = build_maestri_context(base_db, maestri_db, include_chadex=False)
     ov = get_chadex_overview(maestri_db)
     jars = list_tea_jars(maestri_db)
     guard = ov["diet_guard"]

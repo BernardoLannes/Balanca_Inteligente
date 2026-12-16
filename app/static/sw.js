@@ -1,4 +1,4 @@
-const CACHE_NAME = "quiron-v4";
+const CACHE_NAME = "quiron-v5";
 const STATIC_ASSETS = [
   "/static/icon-192.png",
   "/static/icon.png",

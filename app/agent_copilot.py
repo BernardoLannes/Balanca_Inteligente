@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import re
 from typing import Any
+import unicodedata
 
 from app.biometrics import log_hydration, update_biometrics
 from app.chadex import (
@@ -336,6 +337,267 @@ def _sync_template_exercises(
     return grounded
 
 
+def _norm_txt(text: Any) -> str:
+    norm = unicodedata.normalize("NFKD", str(text or ""))
+    ascii_s = norm.encode("ascii", "ignore").decode("ascii").lower()
+    ascii_s = re.sub(r"[^a-z0-9\s_]", " ", ascii_s)
+    return re.sub(r"\s+", " ", ascii_s).strip()
+
+
+_MEAL_KEY_ALIASES: dict[str, str] = {
+    "cafe": "cafe",
+    "cafe da manha": "cafe",
+    "cafe_da_manha": "cafe",
+    "manha": "cafe",
+    "breakfast": "cafe",
+    "desjejum": "cafe",
+    "almoco": "almoco",
+    "almoço": "almoco",
+    "lunch": "almoco",
+    "lanche": "lanche",
+    "lanche da tarde": "lanche",
+    "lanche_da_tarde": "lanche",
+    "cuscuz": "lanche",
+    "snack": "lanche",
+    "jantar": "jantar",
+    "janta": "jantar",
+    "dinner": "jantar",
+    "ceia": "ceia",
+    "pre treino": "pre_treino",
+    "pre_treino": "pre_treino",
+    "pos treino": "pos_treino",
+    "pos_treino": "pos_treino",
+}
+
+
+def _normalize_meal_key(raw: Any) -> str:
+    s = _norm_txt(raw)
+    if not s:
+        return ""
+    if s in _MEAL_KEY_ALIASES:
+        return _MEAL_KEY_ALIASES[s]
+    s_under = s.replace(" ", "_")
+    if s_under in _MEAL_KEY_ALIASES:
+        return _MEAL_KEY_ALIASES[s_under]
+    for k, v in _MEAL_KEY_ALIASES.items():
+        if k in s:
+            return v
+    return s_under
+
+
+def _normalize_qty_unit(raw: Any) -> str:
+    s = _norm_txt(raw)
+    if s in ("g", "gr", "grama", "gramas"):
+        return "g"
+    if s in ("un", "und", "unid", "unidade", "unidades", "ovo", "ovos", "unit"):
+        return "un"
+    if s in ("kg", "quilo", "quilos", "kilo"):
+        return "kg"
+    return s or "g"
+
+
+def _normalize_scale_rule(raw: Any) -> str:
+    s = _norm_txt(raw)
+    aliases = {
+        "fixo": "fixo",
+        "fixed": "fixo",
+        "proteina": "proteina",
+        "protein": "proteina",
+        "carbo": "carbo",
+        "carboidrato": "carbo",
+        "carbs": "carbo",
+        "gordura": "gordura",
+        "fat": "gordura",
+        "calorias": "calorias",
+        "kcal": "calorias",
+    }
+    return aliases.get(s, "fixo")
+
+
+def _pick_first(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for k in keys:
+        if k in d and d[k] is not None and d[k] != "":
+            return d[k]
+    return None
+
+
+def _resolve_food_id(maestri_db: MaestriDB, raw_food: Any) -> str:
+    raw = str(raw_food or "").strip()
+    if not raw:
+        return ""
+    foods = list_foods(maestri_db)
+    by_id = {f["id"]: f["id"] for f in foods}
+    if raw in by_id:
+        return raw
+    low = raw.lower()
+    for fid in by_id:
+        if fid.lower() == low:
+            return fid
+    q_norm = _norm_txt(raw.replace("_", " "))
+    # Match exato de nome normalizado ou slug
+    for f in foods:
+        if _norm_txt(f["name"]) == q_norm or _norm_txt(f["id"].replace("_", " ")) == q_norm:
+            return f["id"]
+    # Match parcial forte (ex: "girassol", "gergelim", "linhaca", "amendoim")
+    q_tokens = [t for t in q_norm.split() if len(t) >= 3]
+    best_id = ""
+    best_score = 0.0
+    for f in foods:
+        f_norm = _norm_txt(f["name"])
+        if q_norm and (q_norm in f_norm or f_norm in q_norm):
+            score = min(len(q_norm), len(f_norm)) / max(1, max(len(q_norm), len(f_norm))) + 0.5
+        elif q_tokens:
+            hits = sum(1 for t in q_tokens if t in f_norm)
+            score = hits / len(q_tokens) if hits else 0.0
+        else:
+            score = 0.0
+        if score > best_score:
+            best_score = score
+            best_id = f["id"]
+    if best_score >= 0.75 and best_id:
+        return best_id
+    return raw
+
+
+def _resolve_meal_item_id(maestri_db: MaestriDB, params: dict[str, Any]) -> int | None:
+    raw_id = _pick_first(params, ("item_id", "meal_item_id", "plan_item_id", "id"))
+    if raw_id is not None:
+        try:
+            return int(raw_id)
+        except Exception:
+            pass
+    mkey_raw = _pick_first(params, ("meal_key", "meal", "meal_name", "refeicao"))
+    fid_raw = _pick_first(params, ("food_id", "food", "food_name", "alimento", "name"))
+    mkey = _normalize_meal_key(mkey_raw) if mkey_raw else ""
+    fid = _resolve_food_id(maestri_db, fid_raw) if fid_raw else ""
+    if not fid:
+        return None
+    all_items = list_meal_plan_items(maestri_db)
+    if mkey:
+        match = next((x for x in all_items if x["meal_key"] == mkey and x["food_id"] == fid), None)
+        if match:
+            return int(match["id"])
+    # Se o alimento aparece apenas uma vez no plano inteiro, resolve mesmo sem meal_key exato
+    matches = [x for x in all_items if x["food_id"] == fid]
+    if len(matches) == 1:
+        return int(matches[0]["id"])
+    return None
+
+
+def _normalize_action_params(
+    maestri_db: MaestriDB,
+    atype: str,
+    raw_params: dict[str, Any],
+) -> dict[str, Any]:
+    """Normaliza aliases comuns emitidos pelo LLM para os nomes exatos esperados pelo backend."""
+    p = dict(raw_params or {})
+
+    if atype == "add_meal_item":
+        mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
+        if mkey is not None:
+            p["meal_key"] = _normalize_meal_key(mkey)
+        fid = _pick_first(p, ("food_id", "food", "food_name", "alimento", "name"))
+        if fid is not None:
+            p["food_id"] = _resolve_food_id(maestri_db, fid)
+        qty = _pick_first(p, ("base_qty", "qty", "quantity", "grams", "gramas", "amount_g", "amount", "quantidade"))
+        if qty is not None:
+            p["base_qty"] = float(qty)
+        unit = _pick_first(p, ("qty_unit", "unit", "unidade"))
+        if unit is not None:
+            p["qty_unit"] = _normalize_qty_unit(unit)
+        rule = _pick_first(p, ("scale_rule", "rule", "regra"))
+        if rule is not None:
+            p["scale_rule"] = _normalize_scale_rule(rule)
+
+    elif atype == "update_meal_item":
+        resolved_id = _resolve_meal_item_id(maestri_db, p)
+        if resolved_id is not None:
+            p["item_id"] = resolved_id
+        mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
+        if mkey is not None:
+            p["meal_key"] = _normalize_meal_key(mkey)
+        fid = _pick_first(p, ("food_id", "food", "food_name", "alimento"))
+        if fid is not None:
+            p["food_id"] = _resolve_food_id(maestri_db, fid)
+        qty = _pick_first(p, ("base_qty", "qty", "new_qty", "quantity", "grams", "gramas", "amount_g", "amount", "quantidade"))
+        if qty is not None:
+            p["base_qty"] = float(qty)
+        unit = _pick_first(p, ("qty_unit", "unit", "unidade"))
+        if unit is not None:
+            p["qty_unit"] = _normalize_qty_unit(unit)
+        rule = _pick_first(p, ("scale_rule", "rule", "regra"))
+        if rule is not None:
+            p["scale_rule"] = _normalize_scale_rule(rule)
+
+    elif atype == "remove_meal_item":
+        resolved_id = _resolve_meal_item_id(maestri_db, p)
+        if resolved_id is not None:
+            p["item_id"] = resolved_id
+        mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
+        if mkey is not None:
+            p["meal_key"] = _normalize_meal_key(mkey)
+        fid = _pick_first(p, ("food_id", "food", "food_name", "alimento"))
+        if fid is not None:
+            p["food_id"] = _resolve_food_id(maestri_db, fid)
+
+    elif atype in ("create_food", "update_food"):
+        alias_map = {
+            "food_id": ("food_id", "id"),
+            "name": ("name", "nome"),
+            "store": ("store", "local", "loja"),
+            "unit": ("unit", "unidade"),
+            "price": ("price", "preco", "price_brl"),
+            "kcal": ("kcal", "calories", "calorias"),
+            "protein": ("protein", "P", "proteina", "proteinas"),
+            "carbs": ("carbs", "C", "carbo", "carboidrato", "carboidratos"),
+            "fat": ("fat", "G", "gordura", "gorduras"),
+            "fiber": ("fiber", "fibra", "fibras"),
+        }
+        for target_k, src_keys in alias_map.items():
+            if target_k not in p or p[target_k] is None:
+                val = _pick_first(p, src_keys)
+                if val is not None:
+                    p[target_k] = val
+        if atype == "update_food" and p.get("food_id"):
+            p["food_id"] = _resolve_food_id(maestri_db, p["food_id"])
+
+    elif atype == "set_salad_availability":
+        fid = _pick_first(p, ("food_id", "food", "id", "name"))
+        if fid is not None:
+            p["food_id"] = _resolve_food_id(maestri_db, fid)
+
+    elif atype == "mark_meal_completed":
+        mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
+        if mkey is not None:
+            p["meal_key"] = _normalize_meal_key(mkey)
+
+    elif atype == "log_hydration":
+        if p.get("water_ml") is None and p.get("delta_ml") is None:
+            ml = _pick_first(p, ("ml", "amount_ml", "qty_ml"))
+            if ml is not None:
+                p["delta_ml"] = int(ml)
+
+    elif atype == "update_biometrics":
+        bio_aliases = {
+            "target_weight_kg": ("target_weight_kg", "peso_meta", "meta_peso"),
+            "height_cm": ("height_cm", "altura", "altura_cm"),
+            "age": ("age", "idade"),
+            "manual_weight_kg": ("manual_weight_kg", "peso_manual"),
+        }
+        for target_k, src_keys in bio_aliases.items():
+            if target_k not in p or p[target_k] is None:
+                val = _pick_first(p, src_keys)
+                if val is not None:
+                    p[target_k] = val
+
+    elif atype in ("restock_tea_jar", "update_tea_jar", "delete_tea_jar"):
+        jid = _pick_first(p, ("jar_id", "id", "ingredient_id"))
+        if jid is not None:
+            p["jar_id"] = str(jid).strip().upper()
+
+    return p
+
+
 def execute_single_action(
     base_db: Database,
     maestri_db: MaestriDB,
@@ -344,7 +606,7 @@ def execute_single_action(
     """Executa uma única ação validada contra o SQLite Maestri e retorna relatório auditável."""
     atype = str(action.get("type") or "").strip().lower()
     summary_hint = str(action.get("summary") or "").strip()
-    params = _parse_params(action)
+    params = _normalize_action_params(maestri_db, atype, _parse_params(action))
 
     try:
         # ---- TREINOS 2.0 (AÇÕES AO VIVO, EQUIPAMENTOS & SKILL TREE) ----
@@ -725,21 +987,9 @@ def execute_single_action(
             }
 
         if atype == "update_meal_item":
-            item_id = params.get("item_id") or params.get("id")
-            if item_id is None and params.get("meal_key") and params.get("food_id"):
-                all_items = list_meal_plan_items(maestri_db)
-                match = next(
-                    (
-                        x for x in all_items
-                        if x["meal_key"] == str(params["meal_key"]).strip()
-                        and x["food_id"] == str(params["food_id"]).strip()
-                    ),
-                    None,
-                )
-                if match:
-                    item_id = match["id"]
+            item_id = _resolve_meal_item_id(maestri_db, params)
             if item_id is None:
-                raise ValueError("Informe item_id (ou meal_key + food_id) para update_meal_item.")
+                raise ValueError("Não encontrei esse item na refeição. Informe o item_id ou refeição + alimento válido.")
             upd = update_meal_plan_item(maestri_db, int(item_id), params)
             return {
                 "type": atype,
@@ -751,21 +1001,9 @@ def execute_single_action(
             }
 
         if atype == "remove_meal_item":
-            item_id = params.get("item_id") or params.get("id")
-            if item_id is None and params.get("meal_key") and params.get("food_id"):
-                all_items = list_meal_plan_items(maestri_db)
-                match = next(
-                    (
-                        x for x in all_items
-                        if x["meal_key"] == str(params["meal_key"]).strip()
-                        and x["food_id"] == str(params["food_id"]).strip()
-                    ),
-                    None,
-                )
-                if match:
-                    item_id = match["id"]
+            item_id = _resolve_meal_item_id(maestri_db, params)
             if item_id is None:
-                raise ValueError("Informe item_id (ou meal_key + food_id) para remove_meal_item.")
+                raise ValueError("Não encontrei esse item para remover. Informe item_id ou refeição + alimento válido.")
             delete_meal_plan_item(maestri_db, int(item_id))
             return {
                 "type": atype,
@@ -1067,48 +1305,137 @@ def _build_agent_context(
     focus_context: dict[str, Any] | None = None,
     user_message: str = "",
 ) -> dict[str, Any]:
-    ctx = build_maestri_context(base_db, maestri_db)
-    exercises = list_exercises(maestri_db)
-    templates = list_templates(maestri_db)
-    recent_sessions = list_sessions(maestri_db, limit=6)
-    foods = list_foods(maestri_db)
-    meal_items = list_meal_plan_items(maestri_db)
-    jars = list_tea_jars(maestri_db)
+    """
+    Constrói contexto ENXUTO e escopado por modo para cortar ~80% dos tokens de entrada
+    sem perder nenhum ID necessário para ações exatas no banco.
+    """
+    base = build_maestri_context(base_db, maestri_db, include_chadex=False)
+    msg_low = _norm_txt(user_message)
 
-    # Compacta listas para economizar tokens mantendo IDs reais para mutações exatas
-    ctx["mode"] = mode
-    ctx["active_tab"] = active_tab
+    want_nutrition = mode == "nutricao" or (
+        mode == "geral"
+        and (
+            active_tab == "nutrition"
+            or any(
+                k in msg_low
+                for k in (
+                    "dieta", "refeic", "cafe", "almoco", "jantar", "lanche", "comida", "alimento",
+                    "caloria", "kcal", "proteina", "carbo", "gordura", "salada", "mercado", "granel",
+                    "macro", "micro", "vitamina", "ferro", "sodio", "amendoim", "ovo", "frango",
+                    "arroz", "feijao", "aveia", "banana", "girassol", "gergelim", "linhaca", "pts",
+                )
+            )
+        )
+    )
+    want_workouts = mode == "treino" or (
+        mode == "geral"
+        and (
+            active_tab == "workouts"
+            or any(
+                k in msg_low
+                for k in (
+                    "treino", "exercic", "barra", "flexao", "agach", "corrida", "futebol", "band",
+                    "elastico", "serie", "repet", "rpe", "skill", "calistenia", "pistol", "muscle",
+                    "handstand", "planche", "lever", "core", "perna", "superior", "template",
+                )
+            )
+        )
+    )
+    want_chadex = mode == "chadex" or (
+        mode == "geral"
+        and (
+            active_tab == "chadex"
+            or any(
+                k in msg_low
+                for k in (
+                    "cha", "tisana", "infus", "blend", "chadex", "decoc", "potinho", "bar",
+                    "camomila", "hibisco", "hortela", "mate", "lavanda", "cardamomo", "gengibre",
+                    "canela", "laranja", "cacau", "coco", "erva doce", "cravo", "anis",
+                )
+            )
+        )
+    )
+
+    bio = base["biometrics"]
+    nut = base["nutrition"]
+    wk = base["workouts"]
+
+    ctx: dict[str, Any] = {
+        "time": base["current_time_iso"],
+        "hour": base["current_hour"],
+        "caffeine_cutoff_active": base["caffeine_cutoff_active"],
+        "mode": mode,
+        "biometrics": {
+            "active_weight_kg": bio.get("active_weight_kg"),
+            "weight_7d_kg": bio.get("weight_7d_kg"),
+            "weight_ema_kg": bio.get("weight_ema_kg"),
+            "weekly_delta_kg": bio.get("weight_weekly_delta_kg"),
+            "target_weight_kg": bio.get("target_weight_kg"),
+            "days_to_deadline": bio.get("days_to_deadline"),
+            "tmb_kcal": bio.get("tmb_kcal"),
+            "get_kcal": bio.get("get_kcal"),
+            "water_ml": f"{bio.get('water_today_ml') or 0}/{int((bio.get('water_target_l') or 3.0) * 1000)}",
+        },
+        "nutrition_kpi": {
+            "mode_id": nut["active_mode"]["id"],
+            "mode_name": nut["active_mode"]["name"],
+            "targets": nut["targets"],
+            "planned": nut["planned_totals"],
+            "meals_done": f"{nut['today_meals_completed']}/{nut['today_meals_total']}",
+        },
+        "workouts_kpi": {
+            "workouts_7d": wk["weekly"]["workouts_7d"],
+            "adherence_7d_pct": wk["weekly"]["diet_adherence_7d_pct"],
+            "latest": wk["latest_session"],
+        },
+    }
     if focus_context:
         ctx["focus"] = focus_context
 
-    ctx["catalog_ids"] = {
-        "exercises": [
-            (
-                {
-                    "id": e["id"],
-                    "name": e["name"],
-                    "pattern": e.get("pattern") or "",
-                    "level": e.get("level") or 2,
-                    "metric_type": e.get("metric_type") or "reps",
-                    "band_usage": e.get("band_usage") or "nenhum",
-                    "tree": e.get("progression_tree") or "",
-                    "status": e.get("status") or "desbloqueado",
-                    "prev_id": e.get("prev_exercise_id"),
-                    "next_id": e.get("next_exercise_id"),
-                    "sets_reps": f"{e['default_sets']}x{e['default_reps']}",
-                }
-                if mode in ("treino", "geral")
-                else {
-                    "id": e["id"],
-                    "name": e["name"],
-                    "modality": e["modality"],
-                    "muscle_group": e["muscle_group"],
-                    "sets_reps": f"{e['default_sets']}x{e['default_reps']}",
-                }
-            )
+    catalog: dict[str, Any] = {}
+
+    if want_nutrition:
+        ctx["nutrition_kpi"]["micros_attention"] = nut["micros_attention"]
+        foods = list_foods(maestri_db)
+        meal_items = list_meal_plan_items(maestri_db)
+        catalog["foods_format"] = "id|name|unit|R$price|kcal|P|C|G"
+        catalog["foods"] = [
+            f"{f['id']}|{f['name']}|{f['unit']}|{f['price']:.2f}|{f['kcal']:.0f}|{f['protein']:.1f}|{f['carbs']:.1f}|{f['fat']:.1f}"
+            for f in foods
+        ]
+        catalog["meal_plan"] = [
+            {
+                "item_id": m["id"],
+                "meal_key": m["meal_key"],
+                "food_id": m["food_id"],
+                "base_qty": m["base_qty"],
+                "qty_unit": m["qty_unit"],
+                "scale_rule": m["scale_rule"],
+                "enabled": bool(m["enabled"]),
+            }
+            for m in meal_items
+        ]
+
+    if want_workouts:
+        exercises = list_exercises(maestri_db)
+        templates = list_templates(maestri_db)
+        recent_sessions = list_sessions(maestri_db, limit=3)
+        all_eq = _load_equipment_rows(maestri_db, only_available=False)
+        ctx["equipment"] = [
+            {
+                "id": eq["id"],
+                "name": eq["name"],
+                "avail": bool(eq["available"]),
+                **({"kg": f"{eq['band_tension_min_kg']}-{eq['band_tension_max_kg']}"} if eq.get("band_tension_max_kg") else {}),
+            }
+            for eq in all_eq
+        ]
+        catalog["exercises_format"] = "id|name|pattern|L{lvl}|metric|band|status"
+        catalog["exercises"] = [
+            f"{e['id']}|{e['name']}|{e.get('pattern') or ''}|L{e.get('level') or 2}|{e.get('metric_type') or 'reps'}|{e.get('band_usage') or 'nenhum'}|{e.get('status') or 'desbloqueado'}"
             for e in exercises
-        ],
-        "workout_templates": [
+        ]
+        catalog["workout_templates"] = [
             {
                 "id": t["id"],
                 "name": t["name"],
@@ -1116,189 +1443,129 @@ def _build_agent_context(
                 "exercise_ids": t.get("exercise_ids") or [x["exercise_id"] for x in (t.get("items") or []) if isinstance(x, dict) and x.get("exercise_id")],
             }
             for t in templates
-        ],
-        "recent_workout_sessions": [
+        ]
+        catalog["recent_sessions"] = [
             {
                 "id": s["id"],
                 "date": s["session_date"],
                 "modality": s["modality"],
                 "title": s["title"],
-                "duration_min": s["duration_min"],
-                "distance_km": s["distance_km"],
-                "avg_rpe_p": s["avg_rpe_p"],
-                "avg_exec_e": s["avg_exec_e"],
-                "weather_rescheduled": s["weather_rescheduled"],
-                "notes": s["notes"],
-                "sets_summary": [
-                    f"{st['exercise_id']}:{st['reps']}r(P{st['rpe_p']}/E{st['exec_e']})"
-                    for st in (s.get("sets") or [])[:12]
-                ],
+                "min": s["duration_min"],
+                "P": s["avg_rpe_p"],
+                "E": s["avg_exec_e"],
+                "sets": [f"{st['exercise_id']}:{st['reps']}r(P{st['rpe_p']}/E{st['exec_e']})" for st in (s.get("sets") or [])[:8]],
             }
             for s in recent_sessions
-        ],
-        "foods": [
-            {
-                "id": f["id"],
-                "name": f["name"],
-                "store": f["store"],
-                "unit": f["unit"],
-                "price": f["price"],
-                "kcal": f["kcal"],
-                "P": f["protein"],
-                "C": f["carbs"],
-                "G": f["fat"],
-            }
-            for f in foods
-        ],
-        "meal_plan_summary": [
-            {
-                "id": m["id"],
-                "meal_key": m["meal_key"],
-                "food_id": m["food_id"],
-                "qty": m["base_qty"],
-                "unit": m["qty_unit"],
-                "rule": m["scale_rule"],
-                "enabled": bool(m["enabled"]),
-            }
-            for m in meal_items
-        ],
-        "tea_jar_ids": [
-            {"id": j["id"], "name": j["name"], "group": j["group_type"], "caffeine": j["caffeine"], "rem_g": j["remaining_g"]}
-            for j in jars
-        ],
-        "tea_blends_custom_and_boss": [
-            {
-                "id": b["id"],
-                "name": b["name"],
-                "signature": b["canonical_signature"],
-                "has_base": b["has_base"],
-                "prep_method": b["prep_method"],
-            }
-            for b in _load_custom_blends(maestri_db)[:45]
-        ],
-    }
-    if mode in ("treino", "geral"):
-        all_eq = _load_equipment_rows(maestri_db, only_available=False)
-        ctx["available_equipment"] = [eq for eq in all_eq if eq["available"]]
-        ctx["all_equipment"] = all_eq
+        ]
 
-    try:
-        from app.chadex_v3 import select_smart_album_candidates
+    if want_chadex:
+        try:
+            from app.chadex_v3 import select_smart_album_candidates
 
-        ch_ov = get_chadex_overview(maestri_db)
-        ctx["chadex_live"] = {
-            "level": ch_ov["profile"]["level"],
-            "streak_days": ch_ov["streak"]["current_streak_days"],
-            "brewed_today": ch_ov["streak"]["brewed_today"],
-            "caffeine_cutoff_active": ch_ov["caffeine_cutoff_active"],
-            "tannin_guard_active": ch_ov["tannin_guard_active"],
-            "low_stock_jars": [j["id"] for j in (ch_ov["analytics"].get("low_stock_jars") or [])],
-            "active_cold_brews": [
-                {"blend_name": cb["blend_name"], "status": cb["status"]}
-                for cb in (ch_ov.get("cold_brews") or [])
-            ],
-        }
-        msg_low = (user_message or "").lower()
-        wants_tea = (
-            mode == "chadex"
-            or active_tab == "chadex"
-            or any(
-                k in msg_low
-                for k in (
-                    "cha", "chá", "tisana", "infus", "blend", "chadex", "decoc",
-                    "camomila", "hibisco", "hortela", "hortelã", "mate", "lavanda",
-                    "cardamomo", "gengibre", "canela", "laranja", "cacau", "coco",
-                )
-            )
-        )
-        if wants_tea:
-            smart_tea = select_smart_album_candidates(
-                maestri_db,
-                query_text=user_message,
-                limit=26,
-            )
-            ctx["catalog_ids"]["tea_album_candidates"] = [
-                {
-                    "id": b["id"],
-                    "name": b["name"],
-                    "arch": b.get("architecture"),
-                    "has_base": b["has_base"],
-                    "rarity": b["rarity"],
-                    "caffeine": b["caffeine"],
-                    "prep": b["prep_method"],
-                    "temp_c": b["temp_c"],
-                    "cost": b["cost_per_cup"],
-                    "unlocked": b["unlocked"],
-                    "rating": b.get("rating"),
-                    "ing": [i["short_name"] for i in (b.get("ingredients") or [])],
-                }
+            jars = list_tea_jars(maestri_db)
+            ch_ov = get_chadex_overview(maestri_db)
+            ctx["chadex_live"] = {
+                "level": ch_ov["profile"]["level"],
+                "streak_days": ch_ov["streak"]["current_streak_days"],
+                "brewed_today": ch_ov["streak"]["brewed_today"],
+                "caffeine_cutoff_active": ch_ov["caffeine_cutoff_active"],
+                "tannin_guard_active": ch_ov["tannin_guard_active"],
+                "low_stock": [j["id"] for j in (ch_ov["analytics"].get("low_stock_jars") or [])],
+            }
+            catalog["tea_jars_format"] = "id|name|group|caffeine|rem_g|temp_c"
+            catalog["tea_jars"] = [
+                f"{j['id']}|{j['name']}|{j['group_type']}|{j['caffeine']}|{j['remaining_g']}g|{j['temp_c']}C"
+                for j in jars
+            ]
+            catalog["tea_custom_boss"] = [
+                f"{b['id']}|{b['name']}|{'base' if b['has_base'] else 'sem_base'}|{b['prep_method']}"
+                for b in _load_custom_blends(maestri_db)[:15]
+            ]
+            smart_tea = select_smart_album_candidates(maestri_db, query_text=user_message, limit=15)
+            catalog["tea_album_candidates"] = [
+                f"{b['id']}|{b['name']}|{b['rarity']}|{b['caffeine']}|{b['prep_method']}|{b['temp_c']}C|R${b['cost_per_cup']:.2f}|{'ok' if b['unlocked'] else 'novo'}|{'+'.join(i['short_name'] for i in (b.get('ingredients') or []))}"
                 for b in smart_tea["candidates"]
             ]
-    except Exception:
-        pass
+        except Exception:
+            pass
+
+    if catalog:
+        ctx["catalog_ids"] = catalog
     return ctx
 
 
 def _build_system_prompt(mode: str, auto_execute: bool) -> str:
     mode_focus = {
         "treino": (
-            "FOCO ATUAL: TREINOS, CALISTENIA COM BANDS, SKILL TREES & QUALIDADE DE EXECUÇÃO (P e E). "
-            "Avalie progressão real (E >= 8), alerte perda técnica (P >= 9 e E <= 6), gerencie equipamentos e árvores de skill. "
-            "Quando o usuário pedir para montar, adaptar ou iniciar um treino agora, proponha a ação `start_live_workout` usando EXCLUSIVAMENTE `exercise_id` existentes em `catalog_ids.exercises`, respeitando `available_equipment`."
+            "FOCO: TREINOS, CALISTENIA COM BANDS, SKILL TREES E QUALIDADE (P e E). "
+            "Use EXCLUSIVAMENTE `exercise_id` de `catalog_ids.exercises` respeitando `equipment`."
         ),
         "nutricao": (
-            "FOCO ATUAL: NUTRIÇÃO (TACO/TBCA, AUTO-ESCALA, MICRONUTRIENTES E CUSTO-BENEFÍCIO). "
-            "Analise o consumo real do dia, micros em atenção (<75%) e custo/dia. Ao propor cadastro de alimento (`create_food`), use macros/micros TACO/TBCA realistas e preço BR plausível."
+            "FOCO: NUTRIÇÃO (TACO/TBCA, AUTO-ESCALA, MICROS E CUSTO). "
+            "Para editar o plano alimentar use os IDs exatos de `catalog_ids.meal_plan` (`item_id`, `meal_key`, `food_id`) e `catalog_ids.foods`."
         ),
         "chadex": (
-            "FOCO ATUAL: SOMMELIER E ALQUIMISTA DO CHÁDEX (ÁLBUM DE 1.119+ BLENDS). "
-            "REGRA DE OURO DO ÁLBUM: Sempre que recomendar chás/tisanas, escolha EXCLUSIVAMENTE blends reais em "
-            "`catalog_ids.tea_album_candidates` (que cobre 1.040 com base CHA-xxxx, 79 sem base CHA-SBxxx, 10 Boss CHA-Lxxx e custom) "
-            "OU `catalog_ids.tea_blends_custom_and_boss`. Cite SEMPRE o código real entre colchetes ou backticks (ex.: `CHA-0412`, `CHA-SB023`, `CHA-L007`) "
-            "E preencha `recommended_blend_ids` com esses IDs exatos para o app renderizar cartões clicáveis que abrem o chá direto no álbum e iniciam o preparo! "
-            "Só proponha `create_custom_tea_blend` se o usuário pedir explicitamente uma receita inédita fora do álbum; se já existir, use `update_tea_blend` para gravar `prep_tips`/ajustes. "
-            "Respeite `caffeine_cutoff_active` e `tannin_guard_active`, e sempre dê temperatura, tempo, método e dicas práticas."
+            "FOCO: SOMMELIER CHÁDEX. Recomende blends reais de `catalog_ids.tea_album_candidates` ou `tea_custom_boss`, "
+            "citando o código real (`CHA-xxxx`, `CHA-SBxxx`, `CHA-Lxxx`) e preenchendo `recommended_blend_ids`. "
+            "Respeite `caffeine_cutoff_active` e `tannin_guard_active`."
         ),
         "executivo": (
-            "FOCO ATUAL: ESTRATÉGIA, BIOMETRIA E REVISÃO CRUZADA. "
-            "Cruze tendência real da balança (7d/EMA), TDEE adaptativo, adesão alimentar, treinos (P/E) e constância de hidratação/chás para propor 1 a 3 decisões objetivas de alto impacto."
+            "FOCO: BIOMETRIA E ESTRATÉGIA. Cruze peso (7d/EMA), adesão alimentar, treinos e hidratação para propor 1–3 ajustes objetivos."
         ),
-    }.get(
+    }.get(mode, "FOCO: ASSISTENTE INTEGRADO QUÍRON (Balança, Biometria, Alimentação, Treinos e CháDex).")
+
+    action_schemas_by_mode = {
+        "nutricao": (
+            'AÇÕES DE ALIMENTAÇÃO (`params_json` com chaves EXATAS):\n'
+            '- create_food: {"name","store":"Mercado|Granel|Feira","unit":"kg|un","price":25.0,"kcal":580,"protein":26,"carbs":16,"fat":49,"fiber":8}\n'
+            '- update_food: {"food_id","price?":15.0,"kcal?":...}\n'
+            '- add_meal_item: {"meal_key":"cafe|almoco|lanche|jantar|ceia","food_id","base_qty":20,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias"}\n'
+            '- update_meal_item: {"item_id":37,"base_qty":10} (ou {"meal_key":"cafe","food_id":"girassol","base_qty":10})\n'
+            '- remove_meal_item: {"item_id":37} (ou {"meal_key":"cafe","food_id":"girassol"})\n'
+            '- activate_diet_mode: {"mode_id"} | toggle_auto_scale: {"enabled":true|false} | set_salad_availability: {"food_id","enabled":true|false} | mark_meal_completed: {"meal_key","completed":true} | log_hydration: {"delta_ml":500}'
+        ),
+        "treino": (
+            'AÇÕES DE TREINO (`params_json` com chaves EXATAS):\n'
+            '- start_live_workout: {"name","modality":"calistenia|circuito_chuva|mobilidade|corrida|futebol","rationale","estimated_duration_min":40,"exercises":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":"band_media"|null,"target_p":8,"target_e":8.5,"notes":""}]}\n'
+            '- update_equipment: {"equipment_id","available":true|false}\n'
+            '- update_exercise_status: {"exercise_id","status":"bloqueado_meta_futura|desbloqueado|em_progresso|dominado"}\n'
+            '- create_workout_template / update_workout_template: {"template_id?","name","modality","exercise_ids":[...]}\n'
+            '- create_exercise / update_exercise / create_workout_session / update_workout_session'
+        ),
+        "chadex": (
+            'AÇÕES DE CHÁDEX (`params_json` com chaves EXATAS):\n'
+            '- log_tea_cup: {"blend_id":"CHA-0001","cups":1}\n'
+            '- create_custom_tea_blend: {"name","ingredients":[{"ingredient_id","grams":1.5}],"prep_method":"infusao|decoccao_leve|infusao_dupla|cold_brew","prep_tips":""}\n'
+            '- update_tea_blend: {"blend_id","prep_tips?":"","name?":""}\n'
+            '- create_tea_jar / update_tea_jar / restock_tea_jar: {"jar_id","grams_added":50,"price_per_kg?":80}'
+        ),
+        "executivo": (
+            'AÇÕES (`params_json` com chaves EXATAS):\n'
+            '- update_biometrics: {"target_weight_kg?":73,"activity_level?":"moderado","water_ml_per_kg?":40}\n'
+            '- activate_diet_mode: {"mode_id"} | log_hydration: {"delta_ml":500}'
+        ),
+    }
+    actions_doc = action_schemas_by_mode.get(
         mode,
-        "FOCO ATUAL: ASSISTENTE INTEGRADO QUÍRON (visão completa de Balança, Biometria, Nutrição, Treinos e CháDex).",
+        (
+            'AÇÕES (`params_json` com chaves EXATAS):\n'
+            '- Alimentação: create_food, update_food, add_meal_item {"meal_key","food_id","base_qty","qty_unit","scale_rule"}, update_meal_item {"item_id","base_qty"}, remove_meal_item {"item_id"}, activate_diet_mode, set_salad_availability\n'
+            '- Treino: start_live_workout, update_equipment, update_exercise_status, create_workout_template, update_workout_template, create_exercise\n'
+            '- Biometria/Chá: update_biometrics, log_hydration {"delta_ml"}, log_tea_cup {"blend_id","cups"}, create_custom_tea_blend, restock_tea_jar'
+        ),
     )
 
-    actions_doc = """
-AÇÕES SUPORTADAS (retorne no array `actions` com `type`, `summary` claro em PT-BR indicando o antes/depois ou valores exatos, e `params_json` como string JSON válida):
-1. start_live_workout: {"name","modality":"calistenia|circuito_chuva|mobilidade|corrida|futebol","rationale","estimated_duration_min":40,"exercises":[{"exercise_id","sets":3,"target_min":8,"target_max":12,"rest_sec":90,"band_mode":"nenhum|assistencia|resistencia","band_id":"band_media"|null,"target_p":8.0,"target_e":8.5,"notes":""}]}
-2. update_equipment: {"equipment_id","available?":true|false,"band_tension_min_kg?":5,"band_tension_max_kg?":15}
-3. update_exercise_status: {"exercise_id","status":"bloqueado_meta_futura|desbloqueado|em_progresso|dominado"}
-4. create_exercise / update_exercise / delete_exercise
-5. create_workout_template / update_workout_template
-6. create_workout_session / update_workout_session
-7. create_food / update_food / delete_food
-8. add_meal_item / update_meal_item / remove_meal_item
-9. activate_diet_mode / update_diet_mode / toggle_auto_scale / mark_meal_completed / set_salad_availability / update_bulk_stock
-10. update_biometrics / log_hydration
-11. create_custom_tea_blend / update_tea_blend / delete_tea_blend / log_tea_cup
-12. create_tea_jar / update_tea_jar / restock_tea_jar / delete_tea_jar
-
-DIRETRIZES DE INTELIGÊNCIA E SEGURANÇA:
-1. PENSE A PARTIR DOS DADOS REAIS em `live_state`: cite números concretos do usuário (peso 7d/EMA, kcal/proteína do dia, micros em atenção, último treino, estoque real de chás) — nunca dê respostas genéricas de livro.
-2. CONFIRMAÇÃO OBRIGATÓRIA: Toda e qualquer alteração no banco (`actions`) será exibida ao usuário em um cartão de confirmação antes de ser aplicada. Por isso, explique objetivamente em `reply` O QUE você propõe alterar e POR QUÊ, e peça para ele revisar e clicar em "Confirmar e Aplicar". Nunca diga "já alterei" se `auto_execute` estiver desativado; diga "Preparei a alteração abaixo para sua confirmação".
-3. PRECISÃO DE IDs: Use APENAS IDs reais existentes em `catalog_ids`. Se faltar alguma informação essencial para uma alteração (ex.: peso ou quantidade incerta), pergunte antes ou proponha um valor sensato deixando claro no resumo.
-4. SEM CONVERSA FIADA: Seja direto, técnico, estruturado e útil em português do Brasil. Se for apenas uma pergunta analítica sem pedido de mudança, retorne `actions: []`.
-"""
-
-    exec_mode_note = (
-        "ESTADO DE EXECUÇÃO: Confirmação obrigatória ativa — NENHUMA ação será gravada no banco até o usuário confirmar explicitamente na interface."
+    confirm_rule = (
+        "CONFIRMAÇÃO: Toda ação em `actions` pede aprovação do usuário antes de gravar — diga 'Preparei a alteração para você confirmar', nunca 'já alterei'."
         if not auto_execute
-        else "ESTADO DE EXECUÇÃO: Execução direta autorizada."
+        else "Execução direta autorizada."
     )
 
     return (
-        "Você é Quíron, estrategista pessoal de saúde, força física, nutrição e infusões do usuário. "
-        f"{mode_focus}\n{exec_mode_note}\n{actions_doc}"
+        f"Você é Quíron, assistente pessoal de saúde, alimentação, treinos e chás. {mode_focus}\n"
+        f"{actions_doc}\n"
+        f"{confirm_rule}\n"
+        "REGRAS: Cite números reais de `live_state`; use apenas IDs reais de `catalog_ids`; responda de forma direta e enxuta em PT-BR; se for apenas dúvida, retorne `actions: []`."
     )
 
 
@@ -1313,7 +1580,7 @@ async def chat_with_copilot(
     focus_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    Conversa multi-turno com o Co-Piloto Maestri com execução autônoma de ações reais no banco.
+    Conversa multi-turno com o Quíron com execução validada de ações reais no banco.
     """
     clean_msg = (message or "").strip()
     if not clean_msg:
@@ -1322,8 +1589,8 @@ async def chat_with_copilot(
     clean_mode = mode if mode in AGENT_MODES else "geral"
     cfg = get_ai_config(maestri_db)
 
-    # Histórico recente ISOLADO POR MODO (últimas 8 mensagens daquele modo apenas)
-    history = list_chat_messages(maestri_db, mode=clean_mode, limit=8)
+    # Histórico recente ISOLADO POR MODO (últimas 4 mensagens curtas para economizar tokens)
+    history = list_chat_messages(maestri_db, mode=clean_mode, limit=4)
     _save_chat_message(maestri_db, mode=clean_mode, role="user", content=clean_msg)
 
     ctx = _build_agent_context(
@@ -1336,19 +1603,19 @@ async def chat_with_copilot(
     )
 
     bio = ctx["biometrics"]
-    nut = ctx["nutrition"]
-    wk = ctx["workouts"]["weekly"]
+    nut = ctx["nutrition_kpi"]
+    wk = ctx["workouts_kpi"]
 
     fallback = {
         "reply": (
             f"Estou sem acesso momentâneo à API Gemini, mas aqui está seu panorama atual: "
             f"peso ativo {bio['active_weight_kg']} kg (meta {bio['target_weight_kg']} kg), "
-            f"dieta {nut['active_mode']['name']} ({nut['targets']['kcal']} kcal), "
+            f"dieta {nut['mode_name']} ({nut['targets']['kcal']} kcal), "
             f"{wk['workouts_7d']} treino(s) nos últimos 7 dias."
         ),
         "highlights": [
-            f"Exercícios cadastrados: {len(ctx['catalog_ids']['exercises'])}",
-            f"Alimentos cadastrados: {len(ctx['catalog_ids']['foods'])}",
+            f"Peso ativo: {bio['active_weight_kg']} kg",
+            f"Meta diária: {nut['targets']['kcal']} kcal",
         ],
         "actions": [],
         "follow_ups": ["Tentar novamente", "Ver resumo da semana"],
@@ -1357,14 +1624,15 @@ async def chat_with_copilot(
     system_prompt = _build_system_prompt(clean_mode, auto_execute=auto_execute)
     user_prompt = json.dumps(
         {
-            "conversation_history": [
-                {"role": m["role"], "content": m["content"][:500]}
-                for m in history[-6:]
+            "history": [
+                {"role": m["role"], "content": m["content"][:320]}
+                for m in history[-4:]
             ],
             "user_message": clean_msg,
             "live_state": ctx,
         },
         ensure_ascii=False,
+        separators=(",", ":"),
     )
 
     model_to_use = cfg["model_deep"] if clean_mode == "executivo" else cfg["model_fast"]
@@ -1377,7 +1645,9 @@ async def chat_with_copilot(
         response_schema=AGENT_CHAT_SCHEMA,
         use_cache=False,
         fallback_data=fallback,
-        temperature=0.3,
+        temperature=0.25,
+        max_output_tokens=1400,
+        thinking_budget=256 if clean_mode == "executivo" else 0,
     )
 
     data = res.get("data") if isinstance(res.get("data"), dict) else fallback
@@ -1431,14 +1701,16 @@ async def chat_with_copilot(
                     live_workout = a["live_workout"]
         else:
             for act in proposed_actions[:10]:
+                atype_clean = str(act.get("type") or "").strip().lower()
+                norm_params = _normalize_action_params(maestri_db, atype_clean, _parse_params(act))
                 action_results.append(
                     {
-                        "type": str(act.get("type") or ""),
+                        "type": atype_clean,
                         "ok": True,
                         "executed": False,
                         "pending": True,
-                        "summary": str(act.get("summary") or act.get("type") or "Ação proposta"),
-                        "params": _parse_params(act),
+                        "summary": str(act.get("summary") or atype_clean or "Ação proposta"),
+                        "params": norm_params,
                     }
                 )
 
@@ -1459,6 +1731,7 @@ async def chat_with_copilot(
         "configured": bool(res.get("configured")),
         "model_used": res.get("model_used"),
         "fallback_model_used": bool(res.get("fallback_model_used", False)),
+        "usage": res.get("usage"),
         "error": res.get("error"),
         "mode": clean_mode,
         "mutated": mutated,
