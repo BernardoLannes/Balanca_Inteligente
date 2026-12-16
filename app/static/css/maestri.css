@@ -2198,3 +2198,130 @@ tbody tr:hover td { background: var(--surface-subtle); }
 .q-avatar.sm { width: 20px; height: 20px; border-radius: var(--radius-sm); }
 .q-avatar.lg { width: 42px; height: 42px; border-radius: var(--radius-lg); }
 .q-avatar.xl { width: 52px; height: 52px; border-radius: var(--radius-lg); }
+
+/* Nutrition Daily Workflow (Hoje, Cardápio, Fora da Dieta) */
+.q-date-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.q-date-nav input[type="date"] {
+  width: auto;
+  padding: 5px 9px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.q-dual-progress {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.q-dual-projected {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  opacity: 0.28;
+  border-radius: var(--radius-full);
+  transition: width 220ms ease-out;
+}
+.q-dual-consumed {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  transition: width 220ms ease-out;
+}
+.q-dual-consumed.warn, .q-dual-projected.warn { background: var(--warning); }
+.q-dual-consumed.err, .q-dual-projected.err { background: var(--danger); }
+
+.q-day-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.q-meal-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.q-meal-time-input {
+  border: none !important;
+  background: transparent !important;
+  color: inherit !important;
+  font: inherit !important;
+  padding: 0 !important;
+  width: 66px !important;
+  cursor: pointer;
+}
+.q-meal-time-input:focus { outline: none; }
+
+.m-meal-card.completed {
+  border-left: 3px solid var(--accent);
+}
+.m-meal-card.completed .m-meal-item {
+  opacity: 0.88;
+}
+.q-meal-item-static {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.q-meal-item-static:last-child { border-bottom: none; }
+
+.q-offdiet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.q-offdiet-row:last-child { border-bottom: none; }
+
+.q-scope-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  margin-bottom: 12px;
+}
+.q-scope-btn {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  justify-content: center;
+}
+.q-scope-btn.active {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}

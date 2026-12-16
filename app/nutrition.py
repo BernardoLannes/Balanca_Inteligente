@@ -5,6 +5,7 @@ import json
 import math
 import re
 from typing import Any
+import uuid
 
 from app.biometrics import get_biometrics_summary, resolve_active_weight
 from app.database import Database
@@ -625,23 +626,60 @@ def delete_meal_plan_item(maestri_db: MaestriDB, item_id: int) -> dict[str, Any]
     return {"deleted": True, "id": item_id}
 
 
+def _now_hhmm() -> str:
+    return datetime.now(timezone.utc).astimezone().strftime("%H:%M")
+
+
+def _parse_json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            v = json.loads(raw)
+            if isinstance(v, dict):
+                return v
+        except Exception:
+            pass
+    return {}
+
+
+def _clean_hhmm(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    m = re.search(r"(\d{1,2}):(\d{2})", s)
+    if not m:
+        return None
+    hh = max(0, min(23, int(m.group(1))))
+    mm = max(0, min(59, int(m.group(2))))
+    return f"{hh:02d}:{mm:02d}"
+
+
 def get_daily_meal_logs(maestri_db: MaestriDB, log_date: str | None = None) -> dict[str, dict[str, Any]]:
     date_str = log_date or _today_str()
     with maestri_db.connect() as conn:
         rows = conn.execute(
             "SELECT * FROM daily_meal_logs WHERE log_date = ?", (date_str,)
         ).fetchall()
-    return {
-        r["meal_key"]: {
-            "log_date": r["log_date"],
-            "meal_key": r["meal_key"],
-            "completed": bool(r["completed"]),
-            "swapped_pts": bool(r["swapped_pts"]),
-            "notes": r["notes"] or "",
-            "updated_at": r["updated_at"],
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        d = dict(r)
+        snap = _parse_json_dict(d.get("snapshot_json"))
+        ovr = _parse_json_dict(d.get("day_override_json"))
+        out[d["meal_key"]] = {
+            "log_date": d["log_date"],
+            "meal_key": d["meal_key"],
+            "completed": bool(d["completed"]),
+            "completed_at": d.get("completed_at") or None,
+            "swapped_pts": bool(d["swapped_pts"]),
+            "notes": d["notes"] or "",
+            "snapshot": snap if snap else None,
+            "day_override": ovr,
+            "updated_at": d["updated_at"],
         }
-        for r in rows
-    }
+    return out
 
 
 def upsert_daily_meal_log(
@@ -651,6 +689,8 @@ def upsert_daily_meal_log(
     completed: bool | None = None,
     swapped_pts: bool | None = None,
     notes: str | None = None,
+    completed_at: str | None = None,
+    base_db: Database | None = None,
 ) -> dict[str, Any]:
     date_str = log_date or _today_str()
     mkey = _slugify(meal_key, "extra")
@@ -660,33 +700,652 @@ def upsert_daily_meal_log(
             "SELECT * FROM daily_meal_logs WHERE log_date = ? AND meal_key = ?",
             (date_str, mkey),
         ).fetchone()
-        cur_completed = int(cur["completed"]) if cur else 0
-        cur_swapped = int(cur["swapped_pts"]) if cur else 0
-        cur_notes = (cur["notes"] or "") if cur else ""
+    cur_d = dict(cur) if cur else {}
+    cur_completed = int(cur_d.get("completed") or 0)
+    cur_swapped = int(cur_d.get("swapped_pts") or 0)
+    cur_notes = cur_d.get("notes") or ""
+    cur_completed_at = cur_d.get("completed_at") or None
+    cur_snapshot_json = cur_d.get("snapshot_json") or None
+    cur_override_json = cur_d.get("day_override_json") or None
 
-        new_completed = (1 if completed else 0) if completed is not None else cur_completed
-        new_swapped = (1 if swapped_pts else 0) if swapped_pts is not None else cur_swapped
-        new_notes = str(notes) if notes is not None else cur_notes
+    new_completed = (1 if completed else 0) if completed is not None else cur_completed
+    new_swapped = (1 if swapped_pts else 0) if swapped_pts is not None else cur_swapped
+    new_notes = str(notes) if notes is not None else cur_notes
 
+    clean_time = _clean_hhmm(completed_at)
+    new_completed_at = cur_completed_at
+    new_snapshot_json = cur_snapshot_json
+
+    if new_completed == 1:
+        if clean_time:
+            new_completed_at = clean_time
+        elif not new_completed_at:
+            new_completed_at = _now_hhmm()
+
+        # Ao marcar como concluída pela primeira vez (ou sem snapshot), congela o estado exato comido naquele momento
+        if (cur_completed == 0 or not cur_snapshot_json) and base_db is not None:
+            # Avalia a refeição aberta considerando swapped_pts atualizado e day_override atual
+            ev = _evaluate_plan(
+                base_db,
+                maestri_db,
+                log_date=date_str,
+                apply_daily_swaps=True,
+                force_open_meal_key=mkey,
+                force_swapped_pts={mkey: bool(new_swapped)},
+            )
+            meal_ev = next((m for m in ev["meals"] if m["meal_key"] == mkey), None)
+            if meal_ev:
+                foods_map = ev["foods_map"]
+                meal_micros: dict[str, float] = {k: 0.0 for k in MICRO_KEYS}
+                for it in meal_ev["items"]:
+                    if not it.get("enabled", True):
+                        continue
+                    ef = foods_map.get(it["food_id"])
+                    if ef:
+                        nut = compute_item_nutrients(float(it.get("grams") or 0.0), ef)
+                        for mk in MICRO_KEYS:
+                            meal_micros[mk] += nut[mk]
+                snap_payload = {
+                    "meal_name": meal_ev["meal_name"],
+                    "swapped_pts": bool(new_swapped),
+                    "items": meal_ev["items"],
+                    "totals": meal_ev["totals"],
+                    "micros": {k: round(v, 3) for k, v in meal_micros.items()},
+                    "frozen_at": now,
+                }
+                new_snapshot_json = json.dumps(snap_payload, ensure_ascii=False)
+    else:
+        # Ao desmarcar (reabrir a refeição), descongelar para voltar ao cálculo vivo/aberto
+        new_completed_at = None
+        new_snapshot_json = None
+
+    with maestri_db.connect() as conn:
         conn.execute(
             """
-            INSERT INTO daily_meal_logs (log_date, meal_key, completed, swapped_pts, notes, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO daily_meal_logs (
+                log_date, meal_key, completed, swapped_pts, notes,
+                completed_at, snapshot_json, day_override_json, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(log_date, meal_key) DO UPDATE SET
                 completed = excluded.completed,
                 swapped_pts = excluded.swapped_pts,
                 notes = excluded.notes,
+                completed_at = excluded.completed_at,
+                snapshot_json = excluded.snapshot_json,
+                day_override_json = excluded.day_override_json,
                 updated_at = excluded.updated_at
             """,
-            (date_str, mkey, new_completed, new_swapped, new_notes, now),
+            (
+                date_str,
+                mkey,
+                new_completed,
+                new_swapped,
+                new_notes,
+                new_completed_at,
+                new_snapshot_json,
+                cur_override_json,
+                now,
+            ),
         )
     return {
         "log_date": date_str,
         "meal_key": mkey,
         "completed": bool(new_completed),
+        "completed_at": new_completed_at,
         "swapped_pts": bool(new_swapped),
         "notes": new_notes,
+        "is_frozen": bool(new_completed and new_snapshot_json),
         "updated_at": now,
+    }
+
+
+# ---------- Day-Only Overrides (Somente Hoje, Sem Mexer no Cardápio Fixo) ----------
+
+
+def _save_day_override(
+    maestri_db: MaestriDB,
+    date_str: str,
+    meal_key: str,
+    override: dict[str, Any] | None,
+) -> None:
+    now = _now_iso()
+    mkey = _slugify(meal_key, "extra")
+    # Remove chaves vazias para manter JSON limpo
+    clean_ovr: dict[str, Any] = {}
+    if override:
+        dis = sorted({int(x) for x in (override.get("disabled_item_ids") or [])})
+        if dis:
+            clean_ovr["disabled_item_ids"] = dis
+        qov = {
+            str(k): v
+            for k, v in (override.get("qty_overrides") or {}).items()
+            if isinstance(v, dict) and float(v.get("qty") or 0) > 0
+        }
+        if qov:
+            clean_ovr["qty_overrides"] = qov
+        adds = [a for a in (override.get("added_items") or []) if isinstance(a, dict) and a.get("food_id")]
+        if adds:
+            clean_ovr["added_items"] = adds
+
+    ovr_json = json.dumps(clean_ovr, ensure_ascii=False) if clean_ovr else None
+    with maestri_db.connect() as conn:
+        cur = conn.execute(
+            "SELECT * FROM daily_meal_logs WHERE log_date = ? AND meal_key = ?",
+            (date_str, mkey),
+        ).fetchone()
+        if cur:
+            conn.execute(
+                "UPDATE daily_meal_logs SET day_override_json = ?, updated_at = ? WHERE log_date = ? AND meal_key = ?",
+                (ovr_json, now, date_str, mkey),
+            )
+        elif ovr_json:
+            conn.execute(
+                """
+                INSERT INTO daily_meal_logs (
+                    log_date, meal_key, completed, swapped_pts, notes,
+                    completed_at, snapshot_json, day_override_json, updated_at
+                ) VALUES (?, ?, 0, 0, '', NULL, NULL, ?, ?)
+                """,
+                (date_str, mkey, ovr_json, now),
+            )
+
+
+def apply_day_meal_override(
+    maestri_db: MaestriDB,
+    *,
+    action: str,
+    log_date: str | None = None,
+    meal_key: str | None = None,
+    item_id: int | None = None,
+    food_id: str | None = None,
+    enabled: bool | None = None,
+    qty: float | None = None,
+    qty_unit: str | None = None,
+    added_id: str | None = None,
+    sync_open_meals_by_food_id: bool = False,
+) -> dict[str, Any]:
+    """
+    Aplica edições SOMENTE PARA A DATA INFORMADA (`log_date`) e apenas em refeições ABERTAS.
+    Nunca altera refeições já concluídas hoje nem o cardápio fixo dos próximos dias.
+    """
+    date_str = log_date or _today_str()
+    act = str(action or "").strip().lower()
+    logs = get_daily_meal_logs(maestri_db, date_str)
+    plan_items = list_meal_plan_items(maestri_db)
+    by_id = {int(it["id"]): it for it in plan_items}
+
+    # Resolve meal_key se não informado diretamente
+    resolved_mkey = _slugify(meal_key, "extra") if meal_key else ""
+    if not resolved_mkey and item_id is not None and int(item_id) in by_id:
+        resolved_mkey = by_id[int(item_id)]["meal_key"]
+
+    if act == "toggle_item":
+        if sync_open_meals_by_food_id and food_id:
+            fid = str(food_id).strip()
+            affected_meals: list[str] = []
+            skipped_completed: list[str] = []
+            by_meal: dict[str, list[int]] = {}
+            for it in plan_items:
+                if it["food_id"] == fid:
+                    by_meal.setdefault(it["meal_key"], []).append(int(it["id"]))
+            for mk, ids in by_meal.items():
+                if logs.get(mk, {}).get("completed"):
+                    skipped_completed.append(mk)
+                    continue
+                ovr = dict(logs.get(mk, {}).get("day_override") or {})
+                dis = set(int(x) for x in (ovr.get("disabled_item_ids") or []))
+                for iid in ids:
+                    if enabled:
+                        dis.discard(iid)
+                    else:
+                        dis.add(iid)
+                ovr["disabled_item_ids"] = sorted(dis)
+                _save_day_override(maestri_db, date_str, mk, ovr)
+                affected_meals.append(mk)
+            return {
+                "ok": True,
+                "action": act,
+                "date": date_str,
+                "affected_meals": affected_meals,
+                "skipped_completed_meals": skipped_completed,
+            }
+
+        if item_id is None or int(item_id) not in by_id:
+            raise ValueError("item_id inválido para toggle_item.")
+        mk = resolved_mkey or by_id[int(item_id)]["meal_key"]
+        if logs.get(mk, {}).get("completed"):
+            raise ValueError("Esta refeição já foi concluída hoje — desmarque primeiro para alterar.")
+        ovr = dict(logs.get(mk, {}).get("day_override") or {})
+        dis = set(int(x) for x in (ovr.get("disabled_item_ids") or []))
+        if enabled:
+            dis.discard(int(item_id))
+        else:
+            dis.add(int(item_id))
+        ovr["disabled_item_ids"] = sorted(dis)
+        _save_day_override(maestri_db, date_str, mk, ovr)
+        return {"ok": True, "action": act, "date": date_str, "meal_key": mk, "item_id": int(item_id), "enabled": bool(enabled)}
+
+    if act == "restore_disabled":
+        target_meals = (
+            [m for m in {it["meal_key"] for it in plan_items} if not logs.get(m, {}).get("completed")]
+            if (not resolved_mkey or resolved_mkey == "all")
+            else [resolved_mkey]
+        )
+        restored = 0
+        for mk in target_meals:
+            if logs.get(mk, {}).get("completed"):
+                continue
+            ovr = dict(logs.get(mk, {}).get("day_override") or {})
+            if ovr.get("disabled_item_ids"):
+                if food_id:
+                    keep = [
+                        iid for iid in ovr["disabled_item_ids"]
+                        if by_id.get(int(iid), {}).get("food_id") != food_id
+                    ]
+                    ovr["disabled_item_ids"] = keep
+                else:
+                    ovr["disabled_item_ids"] = []
+                _save_day_override(maestri_db, date_str, mk, ovr)
+                restored += 1
+        return {"ok": True, "action": act, "date": date_str, "restored_meals": restored}
+
+    if act == "set_qty":
+        if qty is None or float(qty) <= 0:
+            raise ValueError("Quantidade deve ser maior que zero.")
+        if item_id is None and resolved_mkey and food_id:
+            match = next((it for it in plan_items if it["meal_key"] == resolved_mkey and it["food_id"] == food_id), None)
+            if match:
+                item_id = int(match["id"])
+        if item_id is None or int(item_id) not in by_id:
+            raise ValueError("item_id não encontrado para editar porção de hoje.")
+        mk = resolved_mkey or by_id[int(item_id)]["meal_key"]
+        if logs.get(mk, {}).get("completed"):
+            raise ValueError("Esta refeição já foi concluída hoje — desmarque primeiro para alterar.")
+        unit = (qty_unit or by_id[int(item_id)]["qty_unit"] or "g").strip().lower()
+        if unit not in VALID_QTY_UNITS:
+            unit = "g"
+        ovr = dict(logs.get(mk, {}).get("day_override") or {})
+        qov = dict(ovr.get("qty_overrides") or {})
+        qov[str(int(item_id))] = {"qty": round(float(qty), 2), "qty_unit": unit}
+        ovr["qty_overrides"] = qov
+        # Garante que o item não esteja desabilitado se o usuário editou a porção
+        dis = set(int(x) for x in (ovr.get("disabled_item_ids") or []))
+        dis.discard(int(item_id))
+        ovr["disabled_item_ids"] = sorted(dis)
+        _save_day_override(maestri_db, date_str, mk, ovr)
+        return {"ok": True, "action": act, "date": date_str, "meal_key": mk, "item_id": int(item_id), "qty": float(qty), "qty_unit": unit}
+
+    if act == "add_item":
+        if not resolved_mkey:
+            raise ValueError("meal_key é obrigatório para adicionar item só hoje.")
+        if logs.get(resolved_mkey, {}).get("completed"):
+            raise ValueError("Esta refeição já foi concluída hoje — desmarque primeiro ou registre em 'Fora da dieta'.")
+        fid = str(food_id or "").strip()
+        if not fid or fid not in get_foods_map(maestri_db):
+            raise ValueError(f"Alimento '{fid}' não encontrado no catálogo.")
+        if qty is None or float(qty) <= 0:
+            raise ValueError("Quantidade deve ser maior que zero.")
+        unit = (qty_unit or "g").strip().lower()
+        if unit not in VALID_QTY_UNITS:
+            unit = "g"
+        ovr = dict(logs.get(resolved_mkey, {}).get("day_override") or {})
+        adds = list(ovr.get("added_items") or [])
+        new_entry = {
+            "id": f"day_{uuid.uuid4().hex[:8]}",
+            "food_id": fid,
+            "qty": round(float(qty), 2),
+            "qty_unit": unit,
+        }
+        adds.append(new_entry)
+        ovr["added_items"] = adds
+        _save_day_override(maestri_db, date_str, resolved_mkey, ovr)
+        return {"ok": True, "action": act, "date": date_str, "meal_key": resolved_mkey, "added": new_entry}
+
+    if act == "remove_added_item":
+        if not resolved_mkey or not added_id:
+            raise ValueError("meal_key e added_id são obrigatórios.")
+        if logs.get(resolved_mkey, {}).get("completed"):
+            raise ValueError("Esta refeição já foi concluída hoje.")
+        ovr = dict(logs.get(resolved_mkey, {}).get("day_override") or {})
+        adds = [a for a in (ovr.get("added_items") or []) if str(a.get("id")) != str(added_id)]
+        ovr["added_items"] = adds
+        _save_day_override(maestri_db, date_str, resolved_mkey, ovr)
+        return {"ok": True, "action": act, "date": date_str, "meal_key": resolved_mkey, "removed_id": added_id}
+
+    if act == "reset_meal":
+        if not resolved_mkey:
+            raise ValueError("meal_key é obrigatório para restaurar o padrão.")
+        if logs.get(resolved_mkey, {}).get("completed"):
+            raise ValueError("Desmarque a refeição como concluída antes de restaurar.")
+        _save_day_override(maestri_db, date_str, resolved_mkey, None)
+        return {"ok": True, "action": act, "date": date_str, "meal_key": resolved_mkey}
+
+    raise ValueError(f"Ação de edição diária inválida: '{act}'.")
+
+
+# ---------- Off-Diet / Extra Eating Today ("Fora da dieta") ----------
+
+
+def list_off_diet_logs(maestri_db: MaestriDB, log_date: str | None = None) -> list[dict[str, Any]]:
+    date_str = log_date or _today_str()
+    with maestri_db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM daily_off_diet_logs WHERE log_date = ? ORDER BY eaten_at ASC, id ASC",
+            (date_str,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_off_diet_log(maestri_db: MaestriDB, data: dict[str, Any]) -> dict[str, Any]:
+    date_str = str(data.get("log_date") or "").strip() or _today_str()
+    eaten_at = _clean_hhmm(data.get("eaten_at")) or _now_hhmm()
+    food_id = str(data.get("food_id") or "").strip() or None
+    name = str(data.get("name") or "").strip()
+    qty_desc = str(data.get("qty_desc") or "").strip()
+    notes = str(data.get("notes") or "").strip()
+    source = str(data.get("source") or "manual").strip() or "manual"
+
+    kcal = float(data.get("kcal") or 0.0)
+    protein = float(data.get("protein") or 0.0)
+    carbs = float(data.get("carbs") or 0.0)
+    fat = float(data.get("fat") or 0.0)
+    fiber = float(data.get("fiber") or 0.0)
+    cost = float(data.get("cost") or 0.0)
+
+    # Se veio food_id + grams e kcal == 0, calcula automaticamente do catálogo
+    if food_id:
+        fmap = get_foods_map(maestri_db)
+        food = fmap.get(food_id)
+        if food:
+            if not name:
+                name = food["name"]
+            if data.get("grams") is not None and float(data.get("grams") or 0) > 0 and kcal == 0.0:
+                g = float(data["grams"])
+                nut = compute_item_nutrients(g, food)
+                kcal = round(nut["kcal"], 1)
+                protein = round(nut["protein"], 1)
+                carbs = round(nut["carbs"], 1)
+                fat = round(nut["fat"], 1)
+                fiber = round(nut["fiber"], 1)
+                cost = round(compute_item_cost(g, food), 2)
+                if not qty_desc:
+                    qty_desc = f"{int(round(g))} g"
+
+    if not name:
+        raise ValueError("Informe o nome do que você comeu.")
+    if kcal < 0 or protein < 0 or carbs < 0 or fat < 0:
+        raise ValueError("Calorias e macros não podem ser negativos.")
+
+    now = _now_iso()
+    with maestri_db.connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO daily_off_diet_logs (
+                log_date, eaten_at, name, food_id, qty_desc,
+                kcal, protein, carbs, fat, fiber, cost, notes, source, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                date_str,
+                eaten_at,
+                name,
+                food_id,
+                qty_desc,
+                round(kcal, 1),
+                round(protein, 1),
+                round(carbs, 1),
+                round(fat, 1),
+                round(fiber, 1),
+                round(cost, 2),
+                notes,
+                source,
+                now,
+            ),
+        )
+        created = conn.execute("SELECT * FROM daily_off_diet_logs WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(created)
+
+
+def delete_off_diet_log(maestri_db: MaestriDB, entry_id: int) -> dict[str, Any]:
+    with maestri_db.connect() as conn:
+        cur = conn.execute("SELECT id FROM daily_off_diet_logs WHERE id = ?", (entry_id,)).fetchone()
+        if not cur:
+            raise KeyError(f"Registro fora da dieta #{entry_id} não encontrado.")
+        conn.execute("DELETE FROM daily_off_diet_logs WHERE id = ?", (entry_id,))
+    return {"deleted": True, "id": entry_id}
+
+
+def rebalance_open_meals_for_day(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    log_date: str | None = None,
+) -> dict[str, Any]:
+    """
+    Reequilibra APENAS as refeições abertas de hoje (via day_override_json)
+    para compensar o que já foi consumido (inclusive fora da dieta), preservando proteína
+    e nunca alterando refeições concluídas nem o cardápio fixo.
+    """
+    date_str = log_date or _today_str()
+    ev = _evaluate_plan(base_db, maestri_db, log_date=date_str, apply_daily_swaps=True)
+    open_meals = [m for m in ev["meals"] if not m["completed"]]
+    if not open_meals:
+        return {
+            "ok": False,
+            "date": date_str,
+            "message": "Todas as refeições de hoje já foram concluídas; não há refeições abertas para reajustar.",
+            "adjusted_count": 0,
+            "changes": [],
+        }
+
+    targets = ev["targets"]
+    consumed = ev["consumed_totals"]
+    open_tot = ev["open_totals"]
+    before_proj_kcal = ev["totals"]["kcal"]
+
+    rem_kcal = max(120.0, float(targets["kcal"]) - float(consumed["kcal"]))
+    rem_prot = max(15.0, float(targets["protein"]) - float(consumed["protein"]))
+    rem_carbs = max(10.0, float(targets["carbs"]) - float(consumed["carbs"]))
+    rem_fat = max(5.0, float(targets["fat"]) - float(consumed["fat"]))
+
+    open_kcal = max(1.0, float(open_tot["kcal"]))
+    open_prot = max(1.0, float(open_tot["protein"]))
+    open_carbs = max(1.0, float(open_tot["carbs"]))
+    open_fat = max(1.0, float(open_tot["fat"]))
+
+    # Calcula fatores suaves: se excedeu calorias, prioriza reduzir carbo/gordura preservando proteína
+    kcal_ratio = rem_kcal / open_kcal
+    prot_factor = max(0.75, min(1.35, rem_prot / open_prot))
+    carb_factor = max(0.25, min(1.50, min(rem_carbs / open_carbs, kcal_ratio * 1.05 if kcal_ratio < 0.95 else 1.50)))
+    fat_factor = max(0.30, min(1.40, min(rem_fat / open_fat, kcal_ratio * 1.05 if kcal_ratio < 0.95 else 1.40)))
+
+    logs = get_daily_meal_logs(maestri_db, date_str)
+    changes: list[dict[str, Any]] = []
+    SALAD_IDS = {"repolho", "cenoura", "chuchu", "abobrinha", "beterraba", "broto", "molho", "limao"}
+
+    for m in open_meals:
+        mk = m["meal_key"]
+        ovr = dict(logs.get(mk, {}).get("day_override") or {})
+        qov = dict(ovr.get("qty_overrides") or {})
+        meal_changed = False
+        for it in m["items"]:
+            if not it.get("enabled", True) or it.get("day_only"):
+                continue
+            fid = it.get("original_food_id") or it.get("food_id")
+            if fid in SALAD_IDS:
+                continue
+            cur_qty = float(it.get("qty") or it.get("scaled_qty") or it.get("base_qty") or 0)
+            unit = it.get("qty_unit") or "g"
+            rule = it.get("scale_rule") or "fixo"
+
+            # Escolhe qual fator aplicar baseado na regra ou perfil dominante do alimento
+            if rule == "proteina" or (float(it.get("protein") or 0) * 4 >= float(it.get("kcal") or 1) * 0.45):
+                f = prot_factor
+            elif rule == "carbo" or (float(it.get("carbs") or 0) * 4 >= float(it.get("kcal") or 1) * 0.50):
+                f = carb_factor
+            elif rule == "gordura" or (float(it.get("fat") or 0) * 9 >= float(it.get("kcal") or 1) * 0.50):
+                f = fat_factor
+            elif kcal_ratio < 0.85:
+                f = max(0.45, kcal_ratio)
+            else:
+                continue
+
+            new_qty = round_kitchen_qty(cur_qty * f, unit)
+            min_qty = 0.5 if unit == "un" else 5.0
+            new_qty = max(min_qty, new_qty)
+            if abs(new_qty - cur_qty) >= (0.45 if unit == "un" else 4.5):
+                qov[str(int(it["id"]))] = {"qty": new_qty, "qty_unit": unit}
+                changes.append(
+                    {
+                        "meal_key": mk,
+                        "meal_name": m["meal_name"],
+                        "food_name": it["food_name"],
+                        "from_qty": cur_qty,
+                        "to_qty": new_qty,
+                        "unit": unit,
+                    }
+                )
+                meal_changed = True
+
+        if meal_changed:
+            ovr["qty_overrides"] = qov
+            _save_day_override(maestri_db, date_str, mk, ovr)
+
+    ev_after = _evaluate_plan(base_db, maestri_db, log_date=date_str, apply_daily_swaps=True)
+    return {
+        "ok": True,
+        "date": date_str,
+        "adjusted_count": len(changes),
+        "before_projected_kcal": before_proj_kcal,
+        "after_projected_kcal": ev_after["totals"]["kcal"],
+        "target_kcal": targets["kcal"],
+        "changes": changes,
+        "message": (
+            f"{len(changes)} porção(ões) ajustada(s) só para hoje ({before_proj_kcal:.0f} → {ev_after['totals']['kcal']:.0f} kcal vs meta {targets['kcal']:.0f} kcal)."
+            if changes
+            else "Suas refeições abertas já estão próximas da meta de hoje."
+        ),
+    }
+
+
+OFF_DIET_ESTIMATE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "qty_desc": {"type": "STRING"},
+                    "eaten_at": {"type": "STRING"},
+                    "kcal": {"type": "NUMBER"},
+                    "protein": {"type": "NUMBER"},
+                    "carbs": {"type": "NUMBER"},
+                    "fat": {"type": "NUMBER"},
+                    "fiber": {"type": "NUMBER"},
+                    "notes": {"type": "STRING"},
+                },
+                "required": ["name", "qty_desc", "kcal", "protein", "carbs", "fat"],
+            },
+        },
+        "coach_tip": {"type": "STRING"},
+    },
+    "required": ["items", "coach_tip"],
+}
+
+
+async def estimate_off_diet_with_ai(
+    base_db: Database,
+    maestri_db: MaestriDB,
+    *,
+    description: str,
+    log_date: str | None = None,
+) -> dict[str, Any]:
+    """Estima macros realistas (base BR/TACO) de algo comido fora da dieta usando poucos tokens (~350)."""
+    from app.gemini_service import _execute_ai_feature, get_ai_config
+
+    desc = str(description or "").strip()
+    if not desc:
+        raise ValueError("Descreva o que você comeu.")
+
+    date_str = log_date or _today_str()
+    ev = _evaluate_plan(base_db, maestri_db, log_date=date_str, apply_daily_swaps=True)
+    cfg = get_ai_config(maestri_db)
+    now_hm = _now_hhmm()
+
+    fallback = {
+        "items": [
+            {
+                "name": desc[:80],
+                "qty_desc": "1 porção",
+                "eaten_at": now_hm,
+                "kcal": 350.0,
+                "protein": 12.0,
+                "carbs": 40.0,
+                "fat": 15.0,
+                "fiber": 2.0,
+                "notes": "Estimativa local — ajuste os números se souber o valor exato.",
+            }
+        ],
+        "coach_tip": "Sem conexão com a IA agora: ajuste os valores manualmente e use 'Reequilibrar dia' para adaptar o resto das refeições.",
+    }
+
+    sys_p = (
+        "Você é nutricionista prático no Brasil (base TACO/TBCA). Estime calorias, proteína, carboidrato, "
+        "gordura e fibra de forma realista para porções brasileiras. Retorne 1 ou mais itens separados se houver "
+        "vários alimentos na frase. Em `coach_tip`, dê 1 frase curta e sem culpa sobre como ajustar o resto do dia."
+    )
+    user_p = json.dumps(
+        {
+            "agora": now_hm,
+            "relato": desc,
+            "meta_dia_kcal": ev["targets"]["kcal"],
+            "consumido_ate_agora_kcal": ev["consumed_totals"]["kcal"],
+            "refeicoes_abertas": ev["open_meals_count"],
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    res = await _execute_ai_feature(
+        maestri_db=maestri_db,
+        feature="off_diet_estimate",
+        model=cfg["model_fast"],
+        system_prompt=sys_p,
+        user_prompt=user_p,
+        response_schema=OFF_DIET_ESTIMATE_SCHEMA,
+        use_cache=False,
+        fallback_data=fallback,
+        temperature=0.2,
+        max_output_tokens=650,
+        thinking_budget=0,
+    )
+    data = res.get("data") if isinstance(res.get("data"), dict) else fallback
+    items = []
+    for it in (data.get("items") or fallback["items"])[:6]:
+        if not isinstance(it, dict):
+            continue
+        items.append(
+            {
+                "name": str(it.get("name") or desc[:60]).strip(),
+                "qty_desc": str(it.get("qty_desc") or "1 porção").strip(),
+                "eaten_at": _clean_hhmm(it.get("eaten_at")) or now_hm,
+                "kcal": round(max(0.0, float(it.get("kcal") or 0)), 1),
+                "protein": round(max(0.0, float(it.get("protein") or 0)), 1),
+                "carbs": round(max(0.0, float(it.get("carbs") or 0)), 1),
+                "fat": round(max(0.0, float(it.get("fat") or 0)), 1),
+                "fiber": round(max(0.0, float(it.get("fiber") or 0)), 1),
+                "notes": str(it.get("notes") or "").strip(),
+            }
+        )
+    return {
+        "ok": bool(res.get("ok")),
+        "offline": bool(res.get("offline")),
+        "model_used": res.get("model_used"),
+        "error": res.get("error"),
+        "date": date_str,
+        "items": items,
+        "coach_tip": str(data.get("coach_tip") or fallback["coach_tip"]),
     }
 
 
@@ -909,6 +1568,8 @@ def _evaluate_plan(
     maestri_db: MaestriDB,
     log_date: str | None = None,
     apply_daily_swaps: bool = True,
+    force_open_meal_key: str | None = None,
+    force_swapped_pts: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     date_str = log_date or _today_str()
     bio_summary = get_biometrics_summary(base_db, maestri_db)
@@ -925,31 +1586,69 @@ def _evaluate_plan(
     plan_items = list_meal_plan_items(maestri_db)
     scale_factors = compute_scale_factors(plan_items, foods_map, targets)
     daily_logs = get_daily_meal_logs(maestri_db, date_str) if apply_daily_swaps else {}
+    off_diet_items = list_off_diet_logs(maestri_db, date_str) if apply_daily_swaps else []
     pts_food = foods_map.get("pts")
 
     # Agrupar por refeição preservando ordem canônica
     meals_buckets: dict[str, dict[str, Any]] = {}
     for item in plan_items:
-        is_enabled = bool(item["enabled"])
         food = foods_map.get(item["food_id"])
         if not food:
             continue
 
         mkey = item["meal_key"]
+        log = daily_logs.get(mkey, {})
+        is_completed = bool(log.get("completed", False)) and (force_open_meal_key != mkey)
+        snap = log.get("snapshot") if (apply_daily_swaps and is_completed) else None
+        day_ovr = (log.get("day_override") or {}) if apply_daily_swaps else {}
+        swapped_flag = (
+            bool(force_swapped_pts[mkey])
+            if (force_swapped_pts and mkey in force_swapped_pts)
+            else bool(log.get("swapped_pts", False))
+        )
+
         if mkey not in meals_buckets:
-            log = daily_logs.get(mkey, {})
             meals_buckets[mkey] = {
                 "meal_key": mkey,
                 "meal_name": item["meal_name"],
-                "completed": bool(log.get("completed", False)),
-                "swapped_pts": bool(log.get("swapped_pts", False)),
+                "completed": is_completed,
+                "completed_at": log.get("completed_at") if is_completed else None,
+                "is_frozen": bool(snap),
+                "has_day_overrides": bool(day_ovr) and not bool(snap),
+                "swapped_pts": bool(snap.get("swapped_pts", swapped_flag)) if snap else swapped_flag,
                 "notes": log.get("notes", ""),
                 "can_swap_pts": False,
                 "items": [],
                 "totals": {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost": 0.0},
+                "_frozen_micros": snap.get("micros") if snap else None,
+                "_frozen_loaded": False,
             }
 
         bucket = meals_buckets[mkey]
+        if item["food_id"] == "frango":
+            bucket["can_swap_pts"] = True
+
+        # Se a refeição já foi concluída com snapshot congelado, usa o snapshot (não retroage edições futuras!)
+        if snap:
+            if not bucket["_frozen_loaded"]:
+                bucket["items"] = list(snap.get("items") or [])
+                st_tot = snap.get("totals") or {}
+                bucket["totals"] = {
+                    "kcal": float(st_tot.get("kcal") or 0.0),
+                    "protein": float(st_tot.get("protein") or 0.0),
+                    "carbs": float(st_tot.get("carbs") or 0.0),
+                    "fat": float(st_tot.get("fat") or 0.0),
+                    "fiber": float(st_tot.get("fiber") or 0.0),
+                    "cost": float(st_tot.get("cost") or 0.0),
+                }
+                bucket["_frozen_loaded"] = True
+            continue
+
+        disabled_ids = {int(x) for x in (day_ovr.get("disabled_item_ids") or [])}
+        qty_overrides = day_ovr.get("qty_overrides") or {}
+        is_day_disabled = int(item["id"]) in disabled_ids
+        is_enabled = bool(item["enabled"]) and (not is_day_disabled)
+
         rule = (item.get("scale_rule") or "fixo").lower()
         qty_unit = (item.get("qty_unit") or "g").lower()
         base_qty = float(item["base_qty"])
@@ -961,13 +1660,19 @@ def _evaluate_plan(
             factor = 1.0
             scaled_qty = base_qty
 
+        day_edited = False
+        q_ovr = qty_overrides.get(str(int(item["id"])))
+        if isinstance(q_ovr, dict) and float(q_ovr.get("qty") or 0) > 0:
+            scaled_qty = float(q_ovr["qty"])
+            qty_unit = (q_ovr.get("qty_unit") or qty_unit).lower()
+            day_edited = True
+
         effective_food = food
         effective_qty = scaled_qty
         effective_unit = qty_unit
         is_swapped_pts = False
 
         if item["food_id"] == "frango":
-            bucket["can_swap_pts"] = True
             if apply_daily_swaps and bucket["swapped_pts"] and pts_food and float(pts_food.get("protein") or 0) > 0:
                 frango_grams = qty_to_grams(scaled_qty, qty_unit, food)
                 frango_prot = frango_grams * (float(food.get("protein") or 0.0) / 100.0)
@@ -999,6 +1704,9 @@ def _evaluate_plan(
             "scale_factor_applied": round(factor, 3),
             "is_extra": bool(item["is_extra"]),
             "enabled": is_enabled,
+            "day_disabled": is_day_disabled,
+            "day_edited": day_edited,
+            "day_only": False,
             "is_swapped_pts": is_swapped_pts,
             "sort_order": item["sort_order"],
             "kcal": round(nut["kcal"], 1),
@@ -1017,6 +1725,63 @@ def _evaluate_plan(
             bucket["totals"]["fiber"] += nut["fiber"]
             bucket["totals"]["cost"] += cost
 
+    # Adiciona itens "só de hoje" (day_override.added_items) nas refeições abertas
+    if apply_daily_swaps:
+        for mkey, bucket in meals_buckets.items():
+            if bucket["is_frozen"]:
+                continue
+            day_ovr = (daily_logs.get(mkey, {}).get("day_override") or {})
+            for a_idx, add_it in enumerate(day_ovr.get("added_items") or []):
+                ef = foods_map.get(add_it.get("food_id"))
+                if not ef:
+                    continue
+                aq = float(add_it.get("qty") or 0)
+                au = (add_it.get("qty_unit") or "g").lower()
+                if aq <= 0:
+                    continue
+                grams = qty_to_grams(aq, au, ef)
+                nut = compute_item_nutrients(grams, ef)
+                cost = compute_item_cost(grams, ef)
+                bucket["items"].append(
+                    {
+                        "id": -(a_idx + 1),
+                        "day_added_id": str(add_it.get("id") or f"day_{a_idx}"),
+                        "meal_key": mkey,
+                        "meal_name": bucket["meal_name"],
+                        "food_id": ef["id"],
+                        "food_name": ef["name"],
+                        "original_food_id": ef["id"],
+                        "original_food_name": ef["name"],
+                        "store": ef["store"],
+                        "base_qty": aq,
+                        "scaled_qty": aq,
+                        "qty": aq,
+                        "qty_unit": au,
+                        "grams": round(grams, 1),
+                        "scale_rule": "fixo",
+                        "scale_factor_applied": 1.0,
+                        "is_extra": True,
+                        "enabled": True,
+                        "day_disabled": False,
+                        "day_edited": True,
+                        "day_only": True,
+                        "is_swapped_pts": False,
+                        "sort_order": 900 + a_idx,
+                        "kcal": round(nut["kcal"], 1),
+                        "protein": round(nut["protein"], 1),
+                        "carbs": round(nut["carbs"], 1),
+                        "fat": round(nut["fat"], 1),
+                        "fiber": round(nut["fiber"], 1),
+                        "cost": round(cost, 2),
+                    }
+                )
+                bucket["totals"]["kcal"] += nut["kcal"]
+                bucket["totals"]["protein"] += nut["protein"]
+                bucket["totals"]["carbs"] += nut["carbs"]
+                bucket["totals"]["fat"] += nut["fat"]
+                bucket["totals"]["fiber"] += nut["fiber"]
+                bucket["totals"]["cost"] += cost
+
     # Ordenar refeições: canônicas primeiro, depois extras por ordem de aparição
     def _meal_sort_key(mk: str) -> tuple[int, str]:
         if mk in MEAL_DEFAULT_ORDER:
@@ -1024,26 +1789,36 @@ def _evaluate_plan(
         return (50, mk)
 
     meals_list: list[dict[str, Any]] = []
-    totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
+    consumed_totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
+    open_totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
+    off_diet_totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
     consumed_micros: dict[str, float] = {k: 0.0 for k in MICRO_KEYS}
 
     for mkey in sorted(meals_buckets.keys(), key=_meal_sort_key):
         m = meals_buckets[mkey]
-        # Acumular micros precisos apenas dos itens ativos (disponíveis) na refeição
-        for it in m["items"]:
-            if not it.get("enabled", True):
-                continue
-            ef = foods_map.get(it["food_id"])
-            if ef:
-                nut = compute_item_nutrients(it["grams"], ef)
-                for mk in MICRO_KEYS:
-                    consumed_micros[mk] += nut[mk]
-        totals["kcal"] += m["totals"]["kcal"]
-        totals["protein"] += m["totals"]["protein"]
-        totals["carbs"] += m["totals"]["carbs"]
-        totals["fat"] += m["totals"]["fat"]
-        totals["fiber"] += m["totals"]["fiber"]
-        totals["cost_daily"] += m["totals"]["cost"]
+        frozen_micros = m.pop("_frozen_micros", None)
+        m.pop("_frozen_loaded", None)
+
+        if isinstance(frozen_micros, dict) and frozen_micros:
+            for mk in MICRO_KEYS:
+                consumed_micros[mk] += float(frozen_micros.get(mk) or 0.0)
+        else:
+            for it in m["items"]:
+                if not it.get("enabled", True):
+                    continue
+                ef = foods_map.get(it["food_id"])
+                if ef:
+                    nut = compute_item_nutrients(it["grams"], ef)
+                    for mk in MICRO_KEYS:
+                        consumed_micros[mk] += nut[mk]
+
+        target_acc = consumed_totals if m["completed"] else open_totals
+        target_acc["kcal"] += m["totals"]["kcal"]
+        target_acc["protein"] += m["totals"]["protein"]
+        target_acc["carbs"] += m["totals"]["carbs"]
+        target_acc["fat"] += m["totals"]["fat"]
+        target_acc["fiber"] += m["totals"]["fiber"]
+        target_acc["cost_daily"] += m["totals"]["cost"]
 
         m["totals"] = {
             "kcal": round(m["totals"]["kcal"], 1),
@@ -1055,17 +1830,51 @@ def _evaluate_plan(
         }
         meals_list.append(m)
 
-    totals = {
-        "kcal": round(totals["kcal"], 1),
-        "protein": round(totals["protein"], 1),
-        "carbs": round(totals["carbs"], 1),
-        "fat": round(totals["fat"], 1),
-        "fiber": round(totals["fiber"], 1),
-        "cost_daily": round(totals["cost_daily"], 2),
+    # Soma registros fora da dieta ao consumido de hoje
+    for od in off_diet_items:
+        off_diet_totals["kcal"] += float(od.get("kcal") or 0.0)
+        off_diet_totals["protein"] += float(od.get("protein") or 0.0)
+        off_diet_totals["carbs"] += float(od.get("carbs") or 0.0)
+        off_diet_totals["fat"] += float(od.get("fat") or 0.0)
+        off_diet_totals["fiber"] += float(od.get("fiber") or 0.0)
+        off_diet_totals["cost_daily"] += float(od.get("cost") or 0.0)
+
+    for k in consumed_totals:
+        consumed_totals[k] += off_diet_totals[k]
+
+    def _round_tot(d: dict[str, float]) -> dict[str, float]:
+        return {
+            "kcal": round(d["kcal"], 1),
+            "protein": round(d["protein"], 1),
+            "carbs": round(d["carbs"], 1),
+            "fat": round(d["fat"], 1),
+            "fiber": round(d["fiber"], 1),
+            "cost_daily": round(d["cost_daily"], 2),
+        }
+
+    consumed_rounded = _round_tot(consumed_totals)
+    open_rounded = _round_tot(open_totals)
+    off_diet_rounded = _round_tot(off_diet_totals)
+    totals = _round_tot({k: consumed_totals[k] + open_totals[k] for k in consumed_totals})
+
+    remaining_to_target = {
+        "kcal": round(float(targets["kcal"]) - consumed_rounded["kcal"], 1),
+        "protein": round(float(targets["protein"]) - consumed_rounded["protein"], 1),
+        "carbs": round(float(targets["carbs"]) - consumed_rounded["carbs"], 1),
+        "fat": round(float(targets["fat"]) - consumed_rounded["fat"], 1),
+        "fiber": round(float(targets["fiber"]) - consumed_rounded["fiber"], 1),
+    }
+    projected_diff = {
+        "kcal": round(totals["kcal"] - float(targets["kcal"]), 1),
+        "protein": round(totals["protein"] - float(targets["protein"]), 1),
+        "carbs": round(totals["carbs"] - float(targets["carbs"]), 1),
+        "fat": round(totals["fat"] - float(targets["fat"]), 1),
+        "fiber": round(totals["fiber"] - float(targets["fiber"]), 1),
     }
 
     total_meals = len(meals_list)
     completed_meals = sum(1 for m in meals_list if m["completed"])
+    open_meals_count = total_meals - completed_meals
     adherence_pct = round((completed_meals / total_meals) * 100.0, 1) if total_meals > 0 else 0.0
 
     return {
@@ -1079,7 +1888,14 @@ def _evaluate_plan(
         "scale_factors": scale_factors,
         "meals": meals_list,
         "totals": totals,
+        "consumed_totals": consumed_rounded,
+        "open_totals": open_rounded,
+        "off_diet_totals": off_diet_rounded,
+        "off_diet_items": off_diet_items,
+        "remaining_to_target": remaining_to_target,
+        "projected_diff": projected_diff,
         "completed_meals": completed_meals,
+        "open_meals_count": open_meals_count,
         "total_meals": total_meals,
         "adherence_pct": adherence_pct,
         "consumed_micros": consumed_micros,
@@ -1142,6 +1958,7 @@ def get_nutrition_overview(
     log_date: str | None = None,
 ) -> dict[str, Any]:
     ev = _evaluate_plan(base_db, maestri_db, log_date=log_date, apply_daily_swaps=True)
+    ev_tpl = _evaluate_plan(base_db, maestri_db, log_date=log_date, apply_daily_swaps=False)
     settings = maestri_db.get_settings()
     try:
         cutoff_hour = int(settings.get("caffeine_cutoff_hour", "16"))
@@ -1164,8 +1981,17 @@ def get_nutrition_overview(
         "targets": ev["targets"],
         "scale_factors": ev["scale_factors"],
         "meals": ev["meals"],
+        "template_meals": ev_tpl["meals"],
+        "template_totals": ev_tpl["totals"],
         "totals": ev["totals"],
+        "consumed_totals": ev["consumed_totals"],
+        "open_totals": ev["open_totals"],
+        "off_diet_totals": ev["off_diet_totals"],
+        "off_diet_items": ev["off_diet_items"],
+        "remaining_to_target": ev["remaining_to_target"],
+        "projected_diff": ev["projected_diff"],
         "completed_meals": ev["completed_meals"],
+        "open_meals_count": ev["open_meals_count"],
         "total_meals": ev["total_meals"],
         "adherence_pct": ev["adherence_pct"],
         "micros": micros,

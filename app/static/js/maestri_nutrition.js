@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Alimentação — Plano diário, vitaminas e minerais, compras, alimentos e preparo
+   Alimentação — Hoje, Cardápio fixo, Vitaminas, Compras e Alimentos
    ========================================================================== */
 (function () {
   "use strict";
@@ -11,7 +11,6 @@
     foods: [],
     shoppingDays: 7,
     shopping: null,
-    prep: [],
     foodQuery: "",
     foodStore: "",
     aiMicroResult: null,
@@ -23,8 +22,8 @@
     aiShoppingResult: null,
     aiBusy: "",
     aiSaladBusy: false,
+    rebalanceBusy: false,
     expandedSalads: {},
-    prepTimerId: null,
   };
 
   const SALAD_MIX_IDS = new Set([
@@ -64,7 +63,6 @@
       st.overview = ov;
       st.foods = Array.isArray(foods) ? foods : (foods.items || foods.foods || []);
       if (st.subtab === "shopping") await fetchShopping();
-      if (st.subtab === "prep") await fetchPrep();
       render();
     } catch (err) {
       el.innerHTML = `<div class="m-card"><div class="m-alert m-alert-danger">${MaestriAPI.esc(err.message)}</div></div>`;
@@ -79,19 +77,9 @@
     }
   }
 
-  async function fetchPrep() {
-    try {
-      const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/prep");
-      st.prep = Array.isArray(res) ? res : (res.items || res.protocols || []);
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
-  }
-
   async function switchSubtab(tab) {
-    st.subtab = tab;
-    if (tab === "shopping" && !st.shopping) await fetchShopping();
-    if (tab === "prep" && !st.prep.length) await fetchPrep();
+    st.subtab = tab === "prep" ? "plan" : tab;
+    if (st.subtab === "shopping" && !st.shopping) await fetchShopping();
     render();
   }
 
@@ -102,18 +90,19 @@
 
     const tabs = [
       { id: "plan", label: "Hoje" },
-      { id: "micros", label: "Vitaminas e minerais" },
+      { id: "template", label: "Cardápio" },
+      { id: "micros", label: "Vitaminas" },
       { id: "shopping", label: "Compras" },
       { id: "foods", label: "Alimentos" },
-      { id: "prep", label: "Preparo" },
     ];
+    if (!tabs.some((t) => t.id === st.subtab)) st.subtab = "plan";
 
     let content = "";
     if (st.subtab === "plan") content = renderPlanTab();
+    else if (st.subtab === "template") content = renderTemplateTab();
     else if (st.subtab === "micros") content = renderMicrosTab();
     else if (st.subtab === "shopping") content = renderShoppingTab();
     else if (st.subtab === "foods") content = renderFoodsTab();
-    else if (st.subtab === "prep") content = renderPrepTab();
 
     el.innerHTML = `
       <div class="m-subtabs">
@@ -125,109 +114,112 @@
       </div>
       <div class="m-stack">${content}</div>
     `;
-
-    managePrepTimer();
   }
 
   /* ---------- SUB-ABA 1: HOJE ---------- */
 
   function renderPlanTab() {
-    const { esc, fmt, aiBtnAttrs, icon } = MaestriAPI;
+    const { esc, fmt, aiBtnAttrs, renderAiResultHtml } = MaestriAPI;
     const ov = st.overview;
-    const modes = ov.modes || [];
     const activeMode = ov.active_mode || {};
     const targets = ov.targets || {};
     const totals = ov.totals || {};
-    const sf = ov.scale_factors || {};
+    const consumed = ov.consumed_totals || { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, cost_daily: 0 };
+    const remaining = ov.remaining_to_target || {};
+    const projDiff = ov.projected_diff || {};
+    const offDietItems = ov.off_diet_items || [];
+    const offDietTot = ov.off_diet_totals || { kcal: 0, protein: 0, carbs: 0, fat: 0 };
     const meals = ov.meals || [];
+    const nh = ov.night_hunger || {};
     const autoOn = Boolean(ov.auto_scale_enabled);
-    const kcalDiff = Math.round(Number(totals.kcal || 0) - Number(targets.kcal || 0));
-    const protDiff = Number((Number(totals.protein || 0) - Number(targets.protein || 0)).toFixed(1));
-    const costPer100Prot = Number(totals.protein || 0) > 0 ? (Number(totals.cost_daily || 0) / Number(totals.protein)) * 100 : 0;
+    const todayIso = fmt.todayIso();
+    const isToday = st.date === todayIso;
+    const openCount = Number(ov.open_meals_count ?? meals.filter((m) => !m.completed).length);
+    const projKcalDiff = Math.round(Number(projDiff.kcal ?? (Number(totals.kcal || 0) - Number(targets.kcal || 0))));
+    const needsRebalance = openCount > 0 && Math.abs(projKcalDiff) >= 80;
 
     const macroCards = [
-      { label: "Calorias", cur: totals.kcal, tgt: targets.kcal, unit: "kcal", dec: 0 },
-      { label: "Proteína", cur: totals.protein, tgt: targets.protein, unit: "g", dec: 1 },
-      { label: "Carboidratos", cur: totals.carbs, tgt: targets.carbs, unit: "g", dec: 1 },
-      { label: "Gorduras", cur: totals.fat, tgt: targets.fat, unit: "g", dec: 1 },
-      { label: "Fibras", cur: totals.fiber, tgt: targets.fiber, unit: "g", dec: 1 },
+      { label: "Calorias", eaten: consumed.kcal, proj: totals.kcal, tgt: targets.kcal, rem: remaining.kcal, unit: "kcal", dec: 0 },
+      { label: "Proteína", eaten: consumed.protein, proj: totals.protein, tgt: targets.protein, rem: remaining.protein, unit: "g", dec: 1 },
+      { label: "Carboidratos", eaten: consumed.carbs, proj: totals.carbs, tgt: targets.carbs, rem: remaining.carbs, unit: "g", dec: 1 },
+      { label: "Gorduras", eaten: consumed.fat, proj: totals.fat, tgt: targets.fat, rem: remaining.fat, unit: "g", dec: 1 },
+      { label: "Fibras", eaten: consumed.fiber, proj: totals.fiber, tgt: targets.fiber, rem: remaining.fiber, unit: "g", dec: 1 },
     ];
 
     return `
-      <!-- Resumo do Dia + Modos + Ações -->
+      <!-- Resumo do Dia -->
       <div class="m-card">
-        <div class="m-row-between" style="margin-bottom:14px">
-          <div class="m-row">
-            <input type="date" id="nutDateInput" value="${esc(st.date)}" aria-label="Data do plano" style="width:auto;padding:5px 9px" onchange="MaestriNutrition.changeDate(this.value)" />
-            <span class="m-badge ${ov.adherence_pct >= 75 ? "ok" : "warn"}">Concluído: ${fmt.pct(ov.adherence_pct, 0)}</span>
-            <span class="m-badge">${fmt.currency(totals.cost_daily)}/dia</span>
-            <span class="m-xs" title="Custo para cada 100 g de proteína">${fmt.currency(costPer100Prot)} / 100g prot.</span>
+        <div class="m-row-between" style="margin-bottom:14px;gap:10px">
+          <div class="m-row" style="gap:8px;flex-wrap:wrap">
+            <div class="q-date-nav">
+              <button type="button" class="small ghost" title="Dia anterior" onclick="MaestriNutrition.shiftDate(-1)">&lsaquo;</button>
+              <input type="date" id="nutDateInput" value="${esc(st.date)}" aria-label="Data" onchange="MaestriNutrition.changeDate(this.value)" />
+              <button type="button" class="small ghost" title="Próximo dia" onclick="MaestriNutrition.shiftDate(1)">&rsaquo;</button>
+              ${!isToday ? `<button type="button" class="small" onclick="MaestriNutrition.goToday()">Hoje</button>` : ""}
+            </div>
+            <span class="m-badge ${ov.adherence_pct >= 75 ? "ok" : ""}">
+              ${ov.completed_meals || 0}/${ov.total_meals || 0} feitas
+            </span>
+            <button type="button" class="chip" title="Mudar modo no Cardápio" onclick="MaestriNutrition.switchSubtab('template')">
+              ${esc(activeMode.name || "Plano")} · ${fmt.currency(totals.cost_daily)}/dia
+            </button>
           </div>
-          <div class="m-row">
-            <button type="button" class="small btn-ai" ${aiBtnAttrs("Avaliar dia")} onclick="MaestriNutrition.runAiDailyAudit()">
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="small primary" onclick="MaestriNutrition.openOffDietModal()">+ Fora da dieta</button>
+            <button type="button" class="small" onclick="MaestriNutrition.openQuironTodayChat()">Falar sobre hoje</button>
+            <button type="button" class="small ghost" ${aiBtnAttrs("Avaliar dia")} onclick="MaestriNutrition.runAiDailyAudit()">
               ${st.aiBusy === "audit" ? "Avaliando..." : "Avaliar dia"}
             </button>
-            <button type="button" class="small" onclick="MaestriNutrition.openSmartMealModal()">
-              Montar refeição
-            </button>
-            <button type="button" class="small ghost" onclick="MaestriNutrition.openQuironNutriChat()">
-              Perguntar ao Quíron
-            </button>
           </div>
         </div>
 
-        <!-- Seletor de Modo + Ajuste Automático -->
-        <div class="m-row-between" style="margin-bottom:14px;gap:10px">
-          <div class="chip-group">
-            ${modes.map((m) => `
-              <button type="button" class="chip ${m.id === activeMode.id ? "active" : ""}" onclick="MaestriNutrition.activateMode('${esc(m.id)}')">
-                <span>${esc(m.name)}</span>
-                <span class="m-xs">(${m.cal_adjust_pct > 0 ? "+" : ""}${fmt.num(m.cal_adjust_pct, 0)}%)</span>
-              </button>
-            `).join("")}
-            <button type="button" class="chip" onclick="MaestriNutrition.openModeModal()">+ Modo</button>
-            ${activeMode.id ? `<button type="button" class="chip" title="Editar modo ativo" onclick="MaestriNutrition.openModeModal('${esc(activeMode.id)}')">${icon("edit", "sm")}</button>` : ""}
-          </div>
-
-          <label class="m-switch" title="Ajusta automaticamente as porções conforme a meta do dia">
-            <input type="checkbox" ${autoOn ? "checked" : ""} onchange="MaestriNutrition.toggleAutoScale(this.checked)" />
-            <span class="m-switch-track"></span>
-            <span>${autoOn ? "Ajuste automático" : "Porções fixas"}</span>
-          </label>
-        </div>
-
-        <!-- Macros do Dia -->
+        <!-- Macros: Consumido (sólido) + Previsto nas abertas (suave) vs Meta -->
         <div class="m-grid-5">
           ${macroCards.map((mc) => {
-            const pct = mc.tgt > 0 ? Math.round((Number(mc.cur || 0) / Number(mc.tgt)) * 100) : 0;
-            const barW = Math.min(100, Math.max(0, pct));
-            const barCls = (pct > 115 && mc.label !== "Fibras") ? "err" : (pct < 70 && mc.label === "Proteína") ? "warn" : "accent";
+            const tgt = Math.max(1, Number(mc.tgt || 0));
+            const eatenPct = Math.min(100, Math.max(0, Math.round((Number(mc.eaten || 0) / tgt) * 100)));
+            const projPct = Math.min(100, Math.max(0, Math.round((Number(mc.proj || 0) / tgt) * 100)));
+            const over = Number(mc.proj || 0) > tgt * 1.12 && mc.label !== "Fibras";
+            const lowProt = Number(mc.proj || 0) < tgt * 0.82 && mc.label === "Proteína";
+            const stateCls = over ? "err" : (lowProt ? "warn" : "");
+            const remVal = Number(mc.rem ?? (tgt - Number(mc.eaten || 0)));
             return `
               <div class="m-card-tight">
                 <div class="m-row-between">
                   <span class="q-metric-label">${mc.label}</span>
-                  <span class="m-xs m-num">${pct}%</span>
+                  <span class="m-xs m-num">${Math.round((Number(mc.eaten || 0) / tgt) * 100)}%</span>
                 </div>
-                <div class="m-num" style="font-size:1.08rem;font-weight:650;margin:4px 0 6px">
-                  ${fmt.num(mc.cur, mc.dec)} <span class="m-xs">/ ${fmt.num(mc.tgt, mc.dec)} ${mc.unit}</span>
+                <div class="m-num" style="font-size:1.05rem;font-weight:650;margin:4px 0 2px">
+                  ${fmt.num(mc.eaten, mc.dec)} <span class="m-xs">/ ${fmt.num(mc.tgt, mc.dec)} ${mc.unit}</span>
                 </div>
-                <div class="m-progress slim">
-                  <div class="m-progress-bar ${barCls}" style="width:${barW}%"></div>
+                <div class="m-xs m-num" style="margin-bottom:6px">
+                  ${remVal > 0 ? `Falta ${fmt.num(remVal, mc.dec)}` : `Passou ${fmt.num(Math.abs(remVal), mc.dec)}`} · Prev. ${fmt.num(mc.proj, mc.dec)}
+                </div>
+                <div class="q-dual-progress" title="Sólido: já consumido · Claro: previsto com refeições abertas">
+                  <div class="q-dual-projected ${stateCls}" style="width:${projPct}%"></div>
+                  <div class="q-dual-consumed ${stateCls}" style="width:${eatenPct}%"></div>
                 </div>
               </div>
             `;
           }).join("")}
         </div>
 
-        <div class="m-row-between m-xs" style="margin-top:10px">
-          <span>
-            Peso base: ${fmt.num(ov.weight_kg, 2)} kg · Saldo: ${kcalDiff >= 0 ? "+" : ""}${kcalDiff} kcal · ${protDiff >= 0 ? "+" : ""}${fmt.num(protDiff, 1)} g proteína
-          </span>
-          ${autoOn ? `
-            <span class="m-num">
-              Escala: Prot ×${fmt.num(sf.proteina ?? 1, 2)} · Carb ×${fmt.num(sf.carbo ?? 1, 2)} · Gord ×${fmt.num(sf.gordura ?? 1, 2)}
-            </span>
-          ` : ""}
+        <div class="q-day-summary-strip">
+          <div>
+            <strong>Consumido:</strong> <span class="m-num">${fmt.int(consumed.kcal)} kcal</span> (P ${fmt.num(consumed.protein, 0)}g)
+            ${offDietItems.length ? ` · <span style="color:var(--warning)">Fora da dieta: +${fmt.int(offDietTot.kcal)} kcal</span>` : ""}
+            · <strong>Previsto do dia:</strong> <span class="m-num">${fmt.int(totals.kcal)} kcal</span>
+            (${projKcalDiff >= 0 ? "+" : ""}${projKcalDiff} kcal vs meta)
+          </div>
+          <div class="m-row" style="gap:6px">
+            ${openCount > 0 ? `
+              <button type="button" class="small ${needsRebalance ? "primary" : ""}" ${st.rebalanceBusy ? "disabled" : ""}
+                onclick="MaestriNutrition.rebalanceToday()">
+                ${st.rebalanceBusy ? "Reajustando..." : "Reequilibrar refeições abertas"}
+              </button>
+            ` : ""}
+            <button type="button" class="small ghost" onclick="MaestriNutrition.openSmartMealModal()">Montar refeição</button>
+          </div>
         </div>
 
         ${st.aiAuditResult ? `<div class="q-divider"></div>${renderAiAuditBox(st.aiAuditResult)}` : ""}
@@ -237,8 +229,11 @@
 
       <!-- Refeições do Dia -->
       <div class="m-row-between">
-        <h2>Refeições do dia</h2>
-        <button type="button" class="small primary" onclick="MaestriNutrition.openMealItemModal(null, { isExtra: true })">+ Adicionar item extra</button>
+        <div>
+          <h2>Refeições de ${isToday ? "hoje" : esc(st.date)}</h2>
+          <div class="m-xs">Desmarcar ou editar aqui vale só para hoje e nunca muda refeições já concluídas.</div>
+        </div>
+        <button type="button" class="small" onclick="MaestriNutrition.switchSubtab('template')">Editar cardápio fixo</button>
       </div>
 
       <div class="m-grid-2">
@@ -253,57 +248,179 @@
           })}
         </div>
       ` : ""}
+
+      <!-- Fora da dieta (Hoje) -->
+      <div class="m-card">
+        <div class="m-card-head">
+          <div>
+            <h2>Fora da dieta</h2>
+            <div class="m-xs">Registre o que saiu do plano hoje para acompanhar o saldo real e reequilibrar o resto do dia.</div>
+          </div>
+          <div class="m-row" style="gap:6px">
+            ${offDietItems.length ? `<span class="m-badge warn">+${fmt.int(offDietTot.kcal)} kcal</span>` : ""}
+            <button type="button" class="small primary" onclick="MaestriNutrition.openOffDietModal()">+ Registrar</button>
+          </div>
+        </div>
+
+        ${offDietItems.length ? `
+          <div>
+            ${offDietItems.map((od) => `
+              <div class="q-offdiet-row">
+                <div style="min-width:0;flex:1">
+                  <div class="m-row" style="gap:6px">
+                    ${od.eaten_at ? `<span class="q-meal-time-pill">${esc(od.eaten_at)}</span>` : ""}
+                    <strong>${esc(od.name)}</strong>
+                    ${od.qty_desc ? `<span class="m-xs">(${esc(od.qty_desc)})</span>` : ""}
+                  </div>
+                  <div class="m-xs m-num" style="margin-top:2px">
+                    ${fmt.int(od.kcal)} kcal · P ${fmt.num(od.protein, 1)}g · C ${fmt.num(od.carbs, 1)}g · G ${fmt.num(od.fat, 1)}g
+                    ${od.notes ? ` · ${esc(od.notes)}` : ""}
+                  </div>
+                </div>
+                <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteOffDiet(${Number(od.id)})">&times;</button>
+              </div>
+            `).join("")}
+          </div>
+          <div class="m-row-between" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <span class="m-xs m-num">
+              Total fora da dieta: <strong>${fmt.int(offDietTot.kcal)} kcal</strong> · P ${fmt.num(offDietTot.protein, 1)}g · C ${fmt.num(offDietTot.carbs, 1)}g · G ${fmt.num(offDietTot.fat, 1)}g
+            </span>
+            <div class="m-row" style="gap:6px">
+              ${openCount > 0 ? `<button type="button" class="small" onclick="MaestriNutrition.rebalanceToday()">Reequilibrar abertas</button>` : ""}
+              <button type="button" class="small btn-ai" onclick="MaestriNutrition.openQuironTodayChat()">Ajustar com Quíron</button>
+            </div>
+          </div>
+        ` : `
+          <div class="m-row-between" style="gap:10px">
+            <span class="m-muted" style="font-size:13px">Nenhum item fora da dieta registrado neste dia.</span>
+            <button type="button" class="small ghost" onclick="MaestriNutrition.openQuironTodayChat()">Contar ao Quíron no chat</button>
+          </div>
+        `}
+      </div>
+
+      <!-- Fome à noite (discreto, recolhido) -->
+      <details class="q-disclosure" ${st.aiNightResult ? "open" : ""}>
+        <summary>
+          <span>Fome à noite</span>
+          <span class="m-xs">Chás sem cafeína e opções leves</span>
+        </summary>
+        <div class="q-disclosure-body">
+          <div class="m-grid-2" style="margin-bottom:12px">
+            <div>
+              <div class="q-metric-label" style="margin-bottom:6px">1. Chá sem cafeína</div>
+              <div class="m-xs" style="line-height:1.5;margin-bottom:8px">
+                ${(nh.recommended_teas || []).length
+                  ? (nh.recommended_teas || []).slice(0, 3).map((t) => esc(typeof t === "string" ? t : (t.name || t.blend_name || ""))).join(" · ")
+                  : "Sobremesa Noturna, Camomila com Erva-Doce ou Capim-Limão com Hortelã."}
+              </div>
+              <button type="button" class="small" onclick="MaestriChadex && MaestriChadex.openNightHungerShortcut(false)">Ver chás anti-fome</button>
+            </div>
+            <div>
+              <div class="q-metric-label" style="margin-bottom:6px">2. Opções leves</div>
+              <div class="m-xs" style="line-height:1.55">
+                ${(nh.emergency_snacks || []).length
+                  ? (nh.emergency_snacks || []).map((sn) => `${esc(sn.name || sn.label || sn)}${sn.kcal ? ` (${sn.kcal} kcal)` : ""}`).join(" · ")
+                  : "1 ovo cozido (~73 kcal) · 100g salada com limão (~20 kcal) · 15g leite em pó morno (~75 kcal)"}
+              </div>
+            </div>
+          </div>
+          <div class="m-row" style="gap:8px">
+            <input type="text" id="nightHungerContext" placeholder="Ex.: Vontade de doce depois do jantar, 22h30..." style="flex:1;min-width:200px" />
+            <button type="button" class="small btn-ai" ${aiBtnAttrs("Pedir sugestão")} onclick="MaestriNutrition.runAiNightHunger()">Pedir sugestão</button>
+          </div>
+          ${st.aiNightResult ? `<div style="margin-top:12px">${renderAiResultHtml("Sugestão para fome à noite", st.aiNightResult)}</div>` : ""}
+        </div>
+      </details>
     `;
   }
 
-  function renderSingleMealItem(it, autoOn) {
+  function renderSingleMealItem(it, autoOn, meal) {
     const { esc, fmt, icon } = MaestriAPI;
     const isOn = it.enabled !== false;
-    const effQty = it.scaled_qty ?? it.effective_qty ?? it.qty ?? it.base_qty;
+    const isCompleted = Boolean(meal && meal.completed);
+    const effQty = it.qty ?? it.scaled_qty ?? it.base_qty;
     const unit = it.qty_unit || "g";
-    const changed = autoOn && it.scale_rule !== "fixo" && Math.abs(Number(effQty) - Number(it.base_qty)) > 0.05;
     const foodLabel = it.food_name || it.name || it.food_id;
-    const ruleLabel = SCALE_RULE_LABELS[it.scale_rule] || it.scale_rule || "Fixo";
 
-    return `
-      <div class="m-meal-item ${isOn ? "" : "is-missing"}">
-        <label class="m-meal-item-check" title="${isOn ? "Desmarcar se não tiver em casa" : "Marcar como disponível"}">
-          <input type="checkbox" ${isOn ? "checked" : ""}
-            onchange="MaestriNutrition.toggleMealItemEnabled(${Number(it.id)}, this.checked)" />
+    if (isCompleted) {
+      if (!isOn) return "";
+      return `
+        <div class="q-meal-item-static">
           <div style="min-width:0">
             <div class="m-meal-item-title">
               ${esc(foodLabel)}
-              ${it.is_extra ? `<span class="m-badge">Extra</span>` : ""}
-              ${!isOn ? `<span class="m-badge warn">Em falta</span>` : ""}
+              ${it.day_only ? `<span class="m-badge">Só hoje</span>` : ""}
             </div>
-            <div class="m-xs">
+            <div class="m-xs m-num">
               ${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g
             </div>
           </div>
-        </label>
+          <div class="m-num" style="font-weight:600;white-space:nowrap">
+            ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
+          </div>
+        </div>
+      `;
+    }
+
+    const changed = autoOn && !it.day_edited && it.scale_rule !== "fixo" && Math.abs(Number(effQty) - Number(it.base_qty)) > 0.05;
+    const ruleLabel = it.day_only ? "Só hoje" : (it.day_edited ? "Ajustado hoje" : (SCALE_RULE_LABELS[it.scale_rule] || "Fixo"));
+
+    return `
+      <div class="m-meal-item ${isOn ? "" : "is-missing"}">
+        ${it.day_only ? `
+          <div class="m-meal-item-check" style="cursor:default">
+            <div style="min-width:0">
+              <div class="m-meal-item-title">
+                ${esc(foodLabel)} <span class="m-badge info">Só hoje</span>
+              </div>
+              <div class="m-xs m-num">
+                ${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g
+              </div>
+            </div>
+          </div>
+        ` : `
+          <label class="m-meal-item-check" title="${isOn ? "Desmarcar só hoje" : "Marcar novamente hoje"}">
+            <input type="checkbox" ${isOn ? "checked" : ""}
+              onchange="MaestriNutrition.toggleTodayItem('${esc(meal.meal_key)}', ${Number(it.id)}, this.checked)" />
+            <div style="min-width:0">
+              <div class="m-meal-item-title">
+                ${esc(foodLabel)}
+                ${it.day_edited ? `<span class="m-badge info">Só hoje</span>` : ""}
+                ${!isOn ? `<span class="m-badge warn">Sem hoje</span>` : ""}
+              </div>
+              <div class="m-xs m-num">
+                ${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g
+              </div>
+            </div>
+          </label>
+        `}
         <div class="m-num" style="text-align:right;font-weight:600;white-space:nowrap">
           ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
           <div class="m-xs" style="font-weight:400">${changed ? `base ${fmt.num(it.base_qty, unit === "un" ? 1 : 0)}${esc(unit)} · ` : ""}${esc(ruleLabel)}</div>
         </div>
         <div class="m-row" style="gap:3px;flex-wrap:nowrap">
-          ${!isOn
-            ? `<button type="button" class="small btn-ai" title="Pedir substituição ao Quíron" data-food="${esc(foodLabel)}" data-meal="${esc(it.meal_name || it.meal_key)}" data-qty="${fmt.num(effQty, unit === "un" ? 1 : 0)}${esc(unit)}" onclick="MaestriNutrition.askAiMissingItem(this.dataset.food, this.dataset.meal, this.dataset.qty)">Substituir</button>`
-            : `<button type="button" class="small ghost" title="Sugerir troca" onclick="MaestriNutrition.runAiSwap('${esc(it.food_id)}')">${icon("swap", "sm")}</button>`}
-          <button type="button" class="small ghost" title="Editar" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">${icon("edit", "sm")}</button>
-          <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">${icon("x", "sm")}</button>
+          ${it.day_only ? `
+            <button type="button" class="small danger" title="Remover de hoje" onclick="MaestriNutrition.removeTodayAddedItem('${esc(meal.meal_key)}', '${esc(it.day_added_id)}')">${icon("x", "sm")}</button>
+          ` : `
+            ${!isOn
+              ? `<button type="button" class="small btn-ai" title="Pedir substituição ao Quíron" data-food="${esc(foodLabel)}" data-meal="${esc(meal.meal_name)}" data-qty="${fmt.num(effQty, unit === "un" ? 1 : 0)}${esc(unit)}" onclick="MaestriNutrition.askAiMissingItem(this.dataset.food, this.dataset.meal, this.dataset.qty)">Substituir</button>`
+              : `<button type="button" class="small ghost" title="Editar só hoje ou no cardápio" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)}, { defaultScope: 'today', mealKey: '${esc(meal.meal_key)}' })">${icon("edit", "sm")}</button>`}
+          `}
         </div>
       </div>
     `;
   }
 
-  function renderSaladMixGroup(mealKey, saladItems, autoOn) {
+  function renderSaladMixGroup(meal, saladItems, autoOn) {
     const { esc, fmt, icon } = MaestriAPI;
+    const mealKey = meal.meal_key;
+    const isCompleted = Boolean(meal.completed);
     const expanded = Boolean(st.expandedSalads[mealKey]);
     const availableItems = saladItems.filter((it) => it.enabled !== false);
     const missingItems = saladItems.filter((it) => it.enabled === false);
     const agg = availableItems.reduce(
       (acc, it) => {
-        const g = Number(it.grams ?? it.scaled_qty ?? it.qty ?? it.base_qty ?? 0);
+        const g = Number(it.grams ?? it.qty ?? it.scaled_qty ?? it.base_qty ?? 0);
         acc.grams += g;
         if (it.food_id === "molho") acc.dressingG += g;
         else acc.vegG += g;
@@ -322,7 +439,7 @@
       : (availableItems.length ? "Lote pronto" : "Sem itens");
 
     const countBadge = missingItems.length > 0
-      ? `<span class="m-badge warn">${availableItems.length}/${saladItems.length} (${missingItems.length} em falta)</span>`
+      ? `<span class="m-badge warn">${availableItems.length}/${saladItems.length} (${missingItems.length} sem hoje)</span>`
       : `<span class="m-badge ok">${availableItems.length}/${saladItems.length}</span>`;
 
     return `
@@ -333,8 +450,8 @@
               <span>Salada pronta</span>
               ${countBadge}
             </div>
-            <div class="m-xs">
-              ${fmt.int(agg.kcal)} kcal · P ${fmt.num(agg.protein, 1)}g · C ${fmt.num(agg.carbs, 1)}g · Fib ${fmt.num(agg.fiber, 1)}g · ${fmt.currency(agg.cost)}
+            <div class="m-xs m-num">
+              ${fmt.int(agg.kcal)} kcal · P ${fmt.num(agg.protein, 1)}g · C ${fmt.num(agg.carbs, 1)}g · Fib ${fmt.num(agg.fiber, 1)}g
             </div>
           </div>
           <div class="m-num" style="text-align:right;font-weight:600">
@@ -345,47 +462,49 @@
         </button>
         ${expanded ? `
           <div class="m-salad-children">
-            <div class="m-xs" style="margin:2px 0 8px">
-              Desmarque o que não tiver em casa para recalcular almoço e jantar.
-            </div>
-            ${saladItems.map((it) => {
-              const isOn = it.enabled !== false;
-              const effQty = it.scaled_qty ?? it.effective_qty ?? it.qty ?? it.base_qty;
-              return `
-                <div class="m-salad-check-row ${isOn ? "" : "is-missing"}">
-                  <label class="m-row" style="gap:8px;cursor:pointer;flex:1;min-width:0">
-                    <input type="checkbox" ${isOn ? "checked" : ""}
-                      onchange="MaestriNutrition.toggleSaladItem('${esc(it.food_id)}', this.checked, '${esc(mealKey)}')" />
-                    <div style="min-width:0">
-                      <div class="m-salad-item-name">
-                        ${esc(it.food_name || it.food_id)}
-                        ${!isOn ? `<span class="m-badge warn" style="margin-left:4px">Em falta</span>` : ""}
-                      </div>
-                      <div class="m-xs">
-                        ${fmt.int(it.kcal)} kcal · Fib ${fmt.num(it.fiber, 1)}g · ${fmt.currency(it.cost)}
-                      </div>
-                    </div>
-                  </label>
-                  <div class="m-num" style="font-weight:600;white-space:nowrap">${fmt.int(effQty)} g</div>
-                  <div class="m-row" style="gap:3px">
-                    <button type="button" class="small ghost" title="Editar porção" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)})">${icon("edit", "sm")}</button>
-                    <button type="button" class="small danger" title="Remover" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">${icon("x", "sm")}</button>
-                  </div>
+            ${isCompleted ? `
+              ${availableItems.map((it) => `
+                <div class="q-meal-item-static">
+                  <span>${esc(it.food_name || it.food_id)}</span>
+                  <span class="m-num">${fmt.int(it.qty ?? it.base_qty)} g</span>
                 </div>
-              `;
-            }).join("")}
-            <div class="m-salad-actions">
-              <button type="button" class="small btn-ai" onclick="MaestriNutrition.runAiSaladAdjust('${esc(mealKey)}')">
-                ${st.aiSaladBusy
-                  ? "Analisando..."
-                  : (missingItems.length > 0
-                    ? `Ajustar salada (${missingItems.length} em falta)`
-                    : "Otimizar salada")}
-              </button>
-              ${missingItems.length > 0 ? `
-                <button type="button" class="small" onclick="MaestriNutrition.restoreAllSaladItems()">Marcar todos</button>
-              ` : ""}
-            </div>
+              `).join("")}
+            ` : `
+              <div class="m-xs" style="margin:2px 0 8px">
+                Desmarcar aplica só nas refeições abertas de hoje (não altera refeições concluídas nem amanhã).
+              </div>
+              ${saladItems.map((it) => {
+                const isOn = it.enabled !== false;
+                const effQty = it.qty ?? it.scaled_qty ?? it.base_qty;
+                return `
+                  <div class="m-salad-check-row ${isOn ? "" : "is-missing"}">
+                    <label class="m-row" style="gap:8px;cursor:pointer;flex:1;min-width:0">
+                      <input type="checkbox" ${isOn ? "checked" : ""}
+                        onchange="MaestriNutrition.toggleTodaySaladItem('${esc(it.food_id)}', this.checked, '${esc(mealKey)}')" />
+                      <div style="min-width:0">
+                        <div class="m-salad-item-name">
+                          ${esc(it.food_name || it.food_id)}
+                          ${!isOn ? `<span class="m-badge warn" style="margin-left:4px">Sem hoje</span>` : ""}
+                        </div>
+                        <div class="m-xs m-num">
+                          ${fmt.int(it.kcal)} kcal · Fib ${fmt.num(it.fiber, 1)}g
+                        </div>
+                      </div>
+                    </label>
+                    <div class="m-num" style="font-weight:600;white-space:nowrap">${fmt.int(effQty)} g</div>
+                    <button type="button" class="small ghost" title="Editar porção" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)}, { defaultScope: 'today', mealKey: '${esc(mealKey)}' })">${icon("edit", "sm")}</button>
+                  </div>
+                `;
+              }).join("")}
+              <div class="m-salad-actions">
+                <button type="button" class="small btn-ai" onclick="MaestriNutrition.runAiSaladAdjust('${esc(mealKey)}')">
+                  ${st.aiSaladBusy ? "Analisando..." : (missingItems.length > 0 ? `Ajustar salada (${missingItems.length} em falta)` : "Otimizar salada")}
+                </button>
+                ${missingItems.length > 0 ? `
+                  <button type="button" class="small" onclick="MaestriNutrition.restoreTodaySalad()">Marcar todos hoje</button>
+                ` : ""}
+              </div>
+            `}
           </div>
         ` : ""}
       </div>
@@ -396,8 +515,7 @@
     const { esc, fmt } = MaestriAPI;
     const mt = meal.totals || {};
     const items = meal.items || [];
-    const hasChickenOrPts = items.some((i) => i.food_id === "frango" || i.food_id === "pts") || meal.meal_key === "almoco" || meal.meal_key === "jantar";
-    const missingNonSalad = items.filter((i) => !SALAD_MIX_IDS.has(i.food_id) && i.enabled === false);
+    const hasChickenOrPts = items.some((i) => i.original_food_id === "frango" || i.food_id === "frango" || i.food_id === "pts") || meal.meal_key === "almoco" || meal.meal_key === "jantar";
 
     const saladItems = items.filter((i) => SALAD_MIX_IDS.has(i.food_id));
     const shouldGroupSalad = saladItems.length >= 2;
@@ -406,34 +524,48 @@
     for (const it of items) {
       if (shouldGroupSalad && SALAD_MIX_IDS.has(it.food_id)) {
         if (!saladRendered) {
-          renderedRows.push(renderSaladMixGroup(meal.meal_key, saladItems, autoOn));
+          renderedRows.push(renderSaladMixGroup(meal, saladItems, autoOn));
           saladRendered = true;
         }
         continue;
       }
-      renderedRows.push(renderSingleMealItem(it, autoOn));
+      renderedRows.push(renderSingleMealItem(it, autoOn, meal));
     }
 
     return `
       <div class="m-meal-card ${meal.completed ? "completed" : ""}">
-        <div class="m-row-between" style="margin-bottom:8px">
-          <label class="m-row" style="cursor:pointer;gap:8px">
-            <input type="checkbox" ${meal.completed ? "checked" : ""}
-              onchange="MaestriNutrition.toggleMealLog('${esc(meal.meal_key)}', { completed: this.checked })" />
-            <strong style="font-size:0.95rem">${esc(meal.meal_name)}</strong>
-          </label>
+        <div class="m-row-between" style="margin-bottom:8px;gap:6px">
+          <div class="m-row" style="gap:8px;flex-wrap:wrap">
+            <label class="m-row" style="cursor:pointer;gap:8px">
+              <input type="checkbox" ${meal.completed ? "checked" : ""}
+                onchange="MaestriNutrition.toggleMealLog('${esc(meal.meal_key)}', { completed: this.checked })" />
+              <strong style="font-size:0.95rem">${esc(meal.meal_name)}</strong>
+            </label>
+            ${meal.completed ? `
+              <label class="q-meal-time-pill" title="Horário em que foi feita (clique para ajustar)">
+                <span>Feito às</span>
+                <input type="time" class="q-meal-time-input" value="${esc(meal.completed_at || "")}"
+                  onchange="MaestriNutrition.updateMealTime('${esc(meal.meal_key)}', this.value)" />
+              </label>
+            ` : (meal.has_day_overrides ? `<span class="m-badge info">Editado só hoje</span>` : "")}
+          </div>
+
           <div class="m-row" style="gap:5px">
-            ${missingNonSalad.length > 0 ? `
-              <button type="button" class="small" title="Marcar todos como disponíveis"
-                onclick="MaestriNutrition.restoreMealItems('${esc(meal.meal_key)}')">Restaurar (${missingNonSalad.length})</button>
-            ` : ""}
-            ${hasChickenOrPts ? `
-              <button type="button" class="small ${meal.swapped_pts ? "primary" : ""}" title="Trocar frango por proteína de soja (PTS)"
-                onclick="MaestriNutrition.toggleMealLog('${esc(meal.meal_key)}', { swapped_pts: ${!meal.swapped_pts} })">
-                ${meal.swapped_pts ? "Usando PTS" : "Trocar p/ PTS"}
-              </button>
-            ` : ""}
-            <button type="button" class="small" onclick="MaestriNutrition.openMealItemModal(null, { mealKey: '${esc(meal.meal_key)}', mealName: '${esc(meal.meal_name)}' })">+ Item</button>
+            ${meal.completed ? `
+              <span class="m-xs" title="Valores congelados no momento da conclusão — edições no cardápio só valem para próximas refeições">Registrada</span>
+            ` : `
+              ${meal.has_day_overrides ? `
+                <button type="button" class="small ghost" title="Voltar ao cardápio padrão só hoje"
+                  onclick="MaestriNutrition.restoreTodayMeal('${esc(meal.meal_key)}')">Restaurar</button>
+              ` : ""}
+              ${hasChickenOrPts ? `
+                <button type="button" class="small ${meal.swapped_pts ? "primary" : ""}" title="Trocar frango por proteína de soja (PTS) hoje"
+                  onclick="MaestriNutrition.toggleMealLog('${esc(meal.meal_key)}', { swapped_pts: ${!meal.swapped_pts} })">
+                  ${meal.swapped_pts ? "PTS hoje" : "Usar PTS"}
+                </button>
+              ` : ""}
+              <button type="button" class="small" onclick="MaestriNutrition.openAddTodayItemModal('${esc(meal.meal_key)}', '${esc(meal.meal_name)}')">+ Só hoje</button>
+            `}
           </div>
         </div>
 
@@ -444,6 +576,101 @@
         <div>
           ${renderedRows.length ? renderedRows.join("") : `<div class="m-muted" style="padding:8px 0">Nenhum item nesta refeição.</div>`}
         </div>
+      </div>
+    `;
+  }
+
+  /* ---------- SUB-ABA 2: CARDÁPIO FIXO ---------- */
+
+  function renderTemplateTab() {
+    const { esc, fmt, icon } = MaestriAPI;
+    const ov = st.overview;
+    const modes = ov.modes || [];
+    const activeMode = ov.active_mode || {};
+    const autoOn = Boolean(ov.auto_scale_enabled);
+    const sf = ov.scale_factors || {};
+    const tplMeals = ov.template_meals || ov.meals || [];
+    const tplTot = ov.template_totals || ov.totals || {};
+    const targets = ov.targets || {};
+
+    return `
+      <div class="m-card">
+        <div class="m-card-head">
+          <div>
+            <h2>Cardápio fixo e modo de dieta</h2>
+            <div class="m-xs">Alterações aqui valem para refeições abertas e próximos dias. Refeições já concluídas hoje permanecem intactas.</div>
+          </div>
+          <label class="m-switch" title="Ajusta automaticamente as porções conforme o modo e peso atual">
+            <input type="checkbox" ${autoOn ? "checked" : ""} onchange="MaestriNutrition.toggleAutoScale(this.checked)" />
+            <span class="m-switch-track"></span>
+            <span>${autoOn ? "Ajuste automático" : "Porções fixas"}</span>
+          </label>
+        </div>
+
+        <div class="chip-group" style="margin-bottom:12px">
+          ${modes.map((m) => `
+            <button type="button" class="chip ${m.id === activeMode.id ? "active" : ""}" onclick="MaestriNutrition.activateMode('${esc(m.id)}')">
+              <span>${esc(m.name)}</span>
+              <span class="m-xs">(${m.cal_adjust_pct > 0 ? "+" : ""}${fmt.num(m.cal_adjust_pct, 0)}%)</span>
+            </button>
+          `).join("")}
+          <button type="button" class="chip" onclick="MaestriNutrition.openModeModal()">+ Modo</button>
+          ${activeMode.id ? `<button type="button" class="chip" title="Editar modo ativo" onclick="MaestriNutrition.openModeModal('${esc(activeMode.id)}')">${icon("edit", "sm")}</button>` : ""}
+        </div>
+
+        <div class="m-row-between m-xs" style="padding-top:10px;border-top:1px solid var(--border)">
+          <span class="m-num">
+            Total do cardápio: <strong>${fmt.int(tplTot.kcal)} / ${fmt.int(targets.kcal)} kcal</strong> ·
+            P ${fmt.num(tplTot.protein, 1)}g · C ${fmt.num(tplTot.carbs, 1)}g · G ${fmt.num(tplTot.fat, 1)}g · ${fmt.currency(tplTot.cost_daily)}/dia
+          </span>
+          ${autoOn ? `<span class="m-num">Escala: Prot ×${fmt.num(sf.proteina ?? 1, 2)} · Carb ×${fmt.num(sf.carbo ?? 1, 2)} · Gord ×${fmt.num(sf.gordura ?? 1, 2)}</span>` : ""}
+        </div>
+      </div>
+
+      <div class="m-row-between">
+        <h2>Refeições recorrentes</h2>
+        <button type="button" class="small primary" onclick="MaestriNutrition.openMealItemModal(null, { defaultScope: 'template', isExtra: false })">+ Novo item no cardápio</button>
+      </div>
+
+      <div class="m-grid-2">
+        ${tplMeals.map((meal) => {
+          const mt = meal.totals || {};
+          return `
+            <div class="m-meal-card">
+              <div class="m-row-between" style="margin-bottom:8px">
+                <strong style="font-size:0.95rem">${esc(meal.meal_name)}</strong>
+                <button type="button" class="small" onclick="MaestriNutrition.openMealItemModal(null, { defaultScope: 'template', mealKey: '${esc(meal.meal_key)}', mealName: '${esc(meal.meal_name)}' })">+ Item</button>
+              </div>
+              <div class="m-xs m-num" style="margin-bottom:10px">
+                <strong>${fmt.int(mt.kcal)} kcal</strong> · P ${fmt.num(mt.protein, 1)}g · C ${fmt.num(mt.carbs, 1)}g · G ${fmt.num(mt.fat, 1)}g · ${fmt.currency(mt.cost)}
+              </div>
+              <div>
+                ${(meal.items || []).map((it) => {
+                  const unit = it.qty_unit || "g";
+                  const effQty = it.scaled_qty ?? it.qty ?? it.base_qty;
+                  const ruleLbl = SCALE_RULE_LABELS[it.scale_rule] || "Fixo";
+                  return `
+                    <div class="m-meal-item ${it.enabled === false ? "is-missing" : ""}">
+                      <div style="min-width:0;flex:1">
+                        <div class="m-meal-item-title">${esc(it.food_name || it.food_id)}</div>
+                        <div class="m-xs m-num">${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g</div>
+                      </div>
+                      <div class="m-num" style="text-align:right;font-weight:600;white-space:nowrap">
+                        ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
+                        <div class="m-xs" style="font-weight:400">base ${fmt.num(it.base_qty, unit === "un" ? 1 : 0)}${esc(unit)} · ${esc(ruleLbl)}</div>
+                      </div>
+                      <div class="m-row" style="gap:3px;flex-wrap:nowrap">
+                        <button type="button" class="small ghost" title="Sugerir troca" onclick="MaestriNutrition.runAiSwap('${esc(it.food_id)}')">${icon("swap", "sm")}</button>
+                        <button type="button" class="small ghost" title="Editar no cardápio" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)}, { defaultScope: 'template' })">${icon("edit", "sm")}</button>
+                        <button type="button" class="small danger" title="Remover do cardápio" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">${icon("x", "sm")}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          `;
+        }).join("")}
       </div>
     `;
   }
@@ -784,166 +1011,459 @@
     `;
   }
 
-  /* ---------- SUB-ABA 5: PREPARO E FOME NOTURNA ---------- */
-
-  function renderPrepTab() {
-    const { esc, fmt, aiBtnAttrs, renderAiResultHtml } = MaestriAPI;
-    const nh = (st.overview && st.overview.night_hunger) || {};
-    const broto = st.prep.find((p) => p.id === "broto_lentilha");
-    const others = st.prep.filter((p) => p.id !== "broto_lentilha");
-
-    const brotoState = broto ? (broto.state || safeJsonParse(broto.state_json, {})) : {};
-    const brotoSteps = brotoState.steps || [];
-    const targetHours = Number(brotoState.target_hours || 54);
-    const elapsedHours = broto && broto.started_at
-      ? Math.max(0, (Date.now() - new Date(broto.started_at).getTime()) / 3600000)
-      : 0;
-    const brotoPct = Math.min(100, Math.round((elapsedHours / 60) * 100));
-    const brotoReady = elapsedHours >= 48;
-
-    return `
-      <div class="m-grid-2">
-        <!-- Germinação Broto de Lentilha -->
-        <div class="m-card">
-          <div class="m-card-head">
-            <div>
-              <h2>${esc(broto ? broto.title : "Broto de lentilha (48–60h)")}</h2>
-              <div class="m-xs">100 g seca rende ~200 g pronto (2 lotes)</div>
-            </div>
-            <span class="m-badge ${brotoReady ? "ok" : broto && broto.started_at ? "info" : ""}" id="brotoStatusBadge">
-              ${broto && broto.started_at ? (brotoReady ? "Pronto para colher" : `${fmt.num(elapsedHours, 1)}h / 48–60h`) : "Parado"}
-            </span>
-          </div>
-
-          <div class="m-row-between" style="margin-bottom:10px">
-            <div class="m-timer-display" id="brotoTimerDisplay" style="font-size:1.35rem">
-              ${broto && broto.started_at ? fmt.duration(elapsedHours * 3600) : "00:00:00"}
-            </div>
-            <div class="m-row">
-              <button type="button" class="small primary" onclick="MaestriNutrition.startBrotoBatch()">Iniciar lote</button>
-              <button type="button" class="small" onclick="MaestriNutrition.resetBrotoBatch()">Zerar</button>
-            </div>
-          </div>
-
-          <div class="m-progress tall" style="margin-bottom:10px">
-            <div class="m-progress-bar ${brotoReady ? "ok" : "accent"}" id="brotoProgressBar" style="width:${brotoPct}%"></div>
-          </div>
-          <div class="m-xs" style="margin-bottom:12px">Janela ideal: 48h a 60h (alvo ${targetHours}h)${broto && broto.started_at ? ` · Início ${fmt.dateTime(broto.started_at)}` : ""}</div>
-
-          <div class="m-stack" style="gap:6px">
-            ${brotoSteps.map((step, idx) => `
-              <label class="m-check-row ${step.done ? "done" : ""}">
-                <input type="checkbox" ${step.done ? "checked" : ""} onchange="MaestriNutrition.toggleBrotoStep(${idx}, this.checked)" />
-                <span>${esc(step.label)}</span>
-              </label>
-            `).join("")}
-          </div>
-        </div>
-
-        <!-- Outros preparos da semana -->
-        <div class="m-stack">
-          ${others.map((pr) => {
-            const pState = pr.state || safeJsonParse(pr.state_json, {});
-            const items = pState.items || [];
-            const done = Boolean(pState.done);
-            return `
-              <div class="m-card">
-                <div class="m-card-head">
-                  <h3>${esc(pr.title)}</h3>
-                  <label class="m-row" style="cursor:pointer">
-                    <input type="checkbox" ${done ? "checked" : ""}
-                      onchange="MaestriNutrition.togglePrepDone('${esc(pr.id)}', this.checked)" />
-                    <span class="m-badge ${done ? "ok" : ""}">${done ? "Pronto" : "Pendente"}</span>
-                  </label>
-                </div>
-                <ul style="margin:0;padding-left:18px;font-size:13px;color:var(--text-secondary);line-height:1.55">
-                  ${items.map((line) => `<li>${esc(line)}</li>`).join("")}
-                </ul>
-              </div>
-            `;
-          }).join("")}
-        </div>
-      </div>
-
-      <!-- Fome Noturna -->
-      <div class="m-card">
-        <div class="m-card-head">
-          <div>
-            <h2>Fome à noite</h2>
-            <div class="m-xs">Primeiro um chá sem cafeína; se ainda atrapalhar o sono, uma opção leve</div>
-          </div>
-          <span class="m-badge ${nh.all_meals_done ? "ok" : "warn"}">
-            ${nh.all_meals_done ? "Todas as refeições concluídas" : "Ainda há refeições abertas hoje"}
-          </span>
-        </div>
-
-        <div class="m-grid-2" style="margin-bottom:14px">
-          <div class="m-card-tight">
-            <div class="q-metric-label" style="margin-bottom:8px">1. Chá sem cafeína</div>
-            ${(nh.recommended_teas || []).length ? (nh.recommended_teas || []).map((t) => `
-              <div class="m-row-between" style="padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
-                <span>${esc(typeof t === "string" ? t : (t.name || t.blend_name || ""))}</span>
-                <span class="m-badge ok">Sem cafeína</span>
-              </div>
-            `).join("") : `
-              <div class="m-muted">Sobremesa Noturna, Camomila com Erva-Doce ou Capim-Limão com Hortelã.</div>
-            `}
-            <div class="m-row" style="margin-top:10px">
-              <button type="button" class="small primary" onclick="MaestriChadex && MaestriChadex.openNightHungerShortcut(false)">Ver chás anti-fome</button>
-              <button type="button" class="small btn-ai" ${aiBtnAttrs("Criar chá sobremesa")} onclick="MaestriChadex && MaestriChadex.openNightHungerShortcut(true)">Criar chá sobremesa</button>
-            </div>
-          </div>
-
-          <div class="m-card-tight">
-            <div class="q-metric-label" style="margin-bottom:8px">2. Opções leves</div>
-            ${(nh.emergency_snacks || []).length ? (nh.emergency_snacks || []).map((sn) => `
-              <div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
-                <strong>${esc(typeof sn === "string" ? sn : (sn.name || sn.label || ""))}</strong>
-                ${sn.kcal ? ` <span class="m-badge">${sn.kcal} kcal</span>` : ""}
-                ${sn.note ? `<div class="m-xs">${esc(sn.note)}</div>` : ""}
-              </div>
-            `).join("") : `
-              <div class="m-muted">1 ovo cozido (~73 kcal)<br>100 g de salada com limão (~20 kcal)<br>Água com gás e limão (0 kcal)</div>
-            `}
-          </div>
-        </div>
-
-        <div class="m-row" style="gap:8px">
-          <input type="text" id="nightHungerContext" placeholder="Ex.: Vontade de doce depois do jantar, 22h30..." style="flex:1;min-width:200px" />
-          <button type="button" class="btn-ai" ${aiBtnAttrs("Pedir sugestão")} onclick="MaestriNutrition.runAiNightHunger()">
-            Pedir sugestão
-          </button>
-        </div>
-        ${st.aiNightResult ? `<div style="margin-top:12px">${renderAiResultHtml("Sugestão para fome à noite", st.aiNightResult)}</div>` : ""}
-      </div>
-    `;
-  }
-
-  function safeJsonParse(raw, fallback) {
-    if (raw && typeof raw === "object") return raw;
-    try { return JSON.parse(raw || "{}"); } catch (_) { return fallback; }
-  }
-
-  function managePrepTimer() {
-    clearInterval(st.prepTimerId);
-    if (st.subtab !== "prep") return;
-    const broto = st.prep.find((p) => p.id === "broto_lentilha");
-    if (!broto || !broto.started_at) return;
-    st.prepTimerId = setInterval(() => {
-      const disp = document.getElementById("brotoTimerDisplay");
-      if (!disp) { clearInterval(st.prepTimerId); return; }
-      const sec = Math.max(0, (Date.now() - new Date(broto.started_at).getTime()) / 1000);
-      disp.textContent = MaestriAPI.fmt.duration(sec);
-      const bar = document.getElementById("brotoProgressBar");
-      if (bar) bar.style.width = `${Math.min(100, Math.round((sec / 3600 / 60) * 100))}%`;
-    }, 1000);
-  }
-
   /* ---------- AÇÕES E MODAIS ---------- */
 
   async function changeDate(dateStr) {
     st.date = dateStr || MaestriAPI.fmt.todayIso();
     await load();
+  }
+
+  async function shiftDate(deltaDays) {
+    const base = st.date ? new Date(`${st.date}T12:00:00`) : new Date();
+    base.setDate(base.getDate() + Number(deltaDays || 0));
+    const y = base.getFullYear();
+    const m = String(base.getMonth() + 1).padStart(2, "0");
+    const d = String(base.getDate()).padStart(2, "0");
+    st.date = `${y}-${m}-${d}`;
+    await load();
+  }
+
+  async function goToday() {
+    st.date = MaestriAPI.fmt.todayIso();
+    await load();
+  }
+
+  async function updateMealTime(mealKey, hhmm) {
+    if (!hhmm) return;
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/daily-log", {
+        method: "POST",
+        body: { log_date: st.date, meal_key: mealKey, completed: true, completed_at: hhmm },
+      });
+      MaestriAPI.showToast(`Horário salvo (${hhmm}).`, "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function toggleTodayItem(mealKey, itemId, enabled) {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+        method: "POST",
+        body: {
+          action: "toggle_item",
+          log_date: st.date,
+          meal_key: mealKey,
+          item_id: Number(itemId),
+          enabled: Boolean(enabled),
+        },
+      });
+      MaestriAPI.showToast(enabled ? "Item incluído hoje." : "Item desmarcado só hoje.", enabled ? "ok" : "info");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function toggleTodaySaladItem(foodId, enabled, mealKey) {
+    try {
+      const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+        method: "POST",
+        body: {
+          action: "toggle_item",
+          log_date: st.date,
+          meal_key: mealKey,
+          food_id: foodId,
+          enabled: Boolean(enabled),
+          sync_open_meals_by_food_id: true,
+        },
+      });
+      const nOpen = (res.affected_meals || []).length;
+      MaestriAPI.showToast(
+        enabled ? "Item marcado nas refeições abertas de hoje." : `Desmarcado em ${nOpen} refeição(ões) aberta(s) de hoje.`,
+        enabled ? "ok" : "info"
+      );
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function restoreTodayMeal(mealKey) {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+        method: "POST",
+        body: { action: "reset_meal", log_date: st.date, meal_key: mealKey },
+      });
+      MaestriAPI.showToast("Refeição restaurada ao padrão.", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function restoreTodaySalad() {
+    try {
+      await Promise.all(
+        Array.from(SALAD_MIX_IDS).map((fid) =>
+          MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+            method: "POST",
+            body: {
+              action: "toggle_item",
+              log_date: st.date,
+              food_id: fid,
+              enabled: true,
+              sync_open_meals_by_food_id: true,
+            },
+          })
+        )
+      );
+      st.aiSaladResult = null;
+      MaestriAPI.showToast("Salada restaurada para as refeições abertas de hoje.", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function removeTodayAddedItem(mealKey, addedId) {
+    try {
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+        method: "POST",
+        body: { action: "remove_added_item", log_date: st.date, meal_key: mealKey, added_id: addedId },
+      });
+      MaestriAPI.showToast("Item removido de hoje.", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  function openAddTodayItemModal(mealKey, mealName) {
+    const { esc } = MaestriAPI;
+    MaestriAPI.openModal({
+      title: `Adicionar só hoje · ${mealName}`,
+      size: "sm",
+      html: `
+        <form id="todayAddItemForm">
+          <div class="m-xs" style="margin-bottom:10px">
+            Este item entra apenas nesta refeição de ${esc(st.date)} e não altera seu cardápio fixo.
+          </div>
+          <div class="form-grid">
+            <div class="field full">
+              <label>Alimento *</label>
+              <select id="taFood" required>
+                ${st.foods.map((f) => `<option value="${esc(f.id)}">${esc(f.name)} (${Math.round(f.kcal)} kcal/100g)</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label>Quantidade *</label>
+              <input type="number" step="0.5" min="0.5" id="taQty" required value="50" />
+            </div>
+            <div class="field">
+              <label>Unidade</label>
+              <select id="taUnit">
+                <option value="g">g (gramas)</option>
+                <option value="un">un (unidades)</option>
+              </select>
+            </div>
+          </div>
+          <div class="m-row" style="justify-content:flex-end;margin-top:16px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="primary">Adicionar hoje</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector("#todayAddItemForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          try {
+            await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+              method: "POST",
+              body: {
+                action: "add_item",
+                log_date: st.date,
+                meal_key: mealKey,
+                food_id: body.querySelector("#taFood").value,
+                qty: Number(body.querySelector("#taQty").value),
+                qty_unit: body.querySelector("#taUnit").value,
+              },
+            });
+            close();
+            MaestriAPI.showToast("Item adicionado só hoje.", "ok");
+            await load();
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          }
+        });
+      },
+    });
+  }
+
+  function openOffDietModal() {
+    const { esc, fmt } = MaestriAPI;
+    const now = new Date();
+    const nowHm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    let tab = "ai";
+    let aiEst = null;
+    let aiLoading = false;
+
+    MaestriAPI.openModal({
+      title: "Registrar fora da dieta",
+      size: "md",
+      html: `<div id="offDietModalRoot"></div>`,
+      onMount(body, close) {
+        const root = body.querySelector("#offDietModalRoot");
+
+        const renderInner = () => {
+          root.innerHTML = `
+            <div class="q-scope-bar">
+              <button type="button" class="q-scope-btn ${tab === "ai" ? "active" : ""}" id="odTabAi">Descrever (Quíron calcula)</button>
+              <button type="button" class="q-scope-btn ${tab === "manual" ? "active" : ""}" id="odTabManual">Digitar / Catálogo</button>
+            </div>
+
+            ${tab === "ai" ? `
+              <form id="odAiForm">
+                <div class="field" style="margin-bottom:10px">
+                  <label>O que você comeu fora do plano?</label>
+                  <textarea id="odDesc" rows="2" placeholder="Ex.: 2 fatias de pizza calabresa e 1 sorvete casquinha às 14:30" required></textarea>
+                </div>
+                <div class="m-row-between">
+                  <span class="m-xs">O Quíron estima calorias e macros e você revisa antes de salvar.</span>
+                  <button type="submit" class="primary small" ${aiLoading ? "disabled" : ""}>
+                    ${aiLoading ? "Calculando..." : "Calcular macros"}
+                  </button>
+                </div>
+              </form>
+
+              ${aiEst ? `
+                <div class="q-divider"></div>
+                ${aiEst.coach_tip ? `<div class="m-alert m-alert-info" style="margin-bottom:10px">${esc(aiEst.coach_tip)}</div>` : ""}
+                <div class="m-stack" style="gap:8px" id="odEstList">
+                  ${(aiEst.items || []).map((it, idx) => `
+                    <div class="m-card-tight" data-idx="${idx}">
+                      <div class="form-grid" style="grid-template-columns:2fr 1fr 90px">
+                        <div class="field"><label>Item</label><input type="text" class="od-e-name" value="${esc(it.name)}" /></div>
+                        <div class="field"><label>Porção</label><input type="text" class="od-e-qty" value="${esc(it.qty_desc || "")}" /></div>
+                        <div class="field"><label>Hora</label><input type="time" class="od-e-time" value="${esc(it.eaten_at || nowHm)}" /></div>
+                      </div>
+                      <div class="form-grid" style="grid-template-columns:repeat(4,1fr);margin-top:6px">
+                        <div class="field"><label>Kcal</label><input type="number" step="1" class="od-e-kcal" value="${it.kcal}" /></div>
+                        <div class="field"><label>Prot (g)</label><input type="number" step="0.5" class="od-e-p" value="${it.protein}" /></div>
+                        <div class="field"><label>Carb (g)</label><input type="number" step="0.5" class="od-e-c" value="${it.carbs}" /></div>
+                        <div class="field"><label>Gord (g)</label><input type="number" step="0.5" class="od-e-g" value="${it.fat}" /></div>
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+                <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:8px">
+                  <button type="button" id="odSaveOnly">Registrar no dia</button>
+                  <button type="button" class="primary" id="odSaveRebal">Registrar e reequilibrar abertas</button>
+                </div>
+              ` : ""}
+            ` : `
+              <form id="odManualForm">
+                <div class="form-grid">
+                  <div class="field full">
+                    <label>Puxar do catálogo (opcional)</label>
+                    <select id="odCatSel">
+                      <option value="">— Digitar livremente —</option>
+                      ${st.foods.map((f) => `<option value="${esc(f.id)}">${esc(f.name)} (${Math.round(f.kcal)} kcal/100g)</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Nome *</label>
+                    <input type="text" id="odMName" required placeholder="Ex.: Pão de queijo" />
+                  </div>
+                  <div class="field">
+                    <label>Horário</label>
+                    <input type="time" id="odMTime" value="${nowHm}" />
+                  </div>
+                  <div class="field">
+                    <label>Porção / gramas</label>
+                    <input type="text" id="odMQty" placeholder="Ex.: 2 unidades ou 100g" />
+                  </div>
+                  <div class="field">
+                    <label>Calorias (kcal) *</label>
+                    <input type="number" step="1" min="0" id="odMKcal" required value="250" />
+                  </div>
+                  <div class="field"><label>Proteína (g)</label><input type="number" step="0.5" min="0" id="odMP" value="8" /></div>
+                  <div class="field"><label>Carboidrato (g)</label><input type="number" step="0.5" min="0" id="odMC" value="30" /></div>
+                  <div class="field"><label>Gordura (g)</label><input type="number" step="0.5" min="0" id="odMG" value="10" /></div>
+                  <div class="field"><label>Observação</label><input type="text" id="odMNotes" placeholder="Opcional" /></div>
+                </div>
+                <div class="m-row" style="justify-content:flex-end;margin-top:14px;gap:8px">
+                  <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+                  <button type="submit" class="primary">Salvar no dia</button>
+                </div>
+              </form>
+            `}
+          `;
+
+          root.querySelector("#odTabAi")?.addEventListener("click", () => { tab = "ai"; renderInner(); });
+          root.querySelector("#odTabManual")?.addEventListener("click", () => { tab = "manual"; renderInner(); });
+
+          const aiForm = root.querySelector("#odAiForm");
+          if (aiForm) {
+            aiForm.addEventListener("submit", async (ev) => {
+              ev.preventDefault();
+              const desc = root.querySelector("#odDesc").value.trim();
+              if (!desc) return;
+              aiLoading = true;
+              renderInner();
+              try {
+                aiEst = await MaestriAPI.fetchJson("/api/maestri/nutrition/off-diet/estimate-ai", {
+                  method: "POST",
+                  body: { description: desc, log_date: st.date },
+                });
+              } catch (err) {
+                MaestriAPI.showToast(err.message, "err");
+              } finally {
+                aiLoading = false;
+                renderInner();
+                const dEl = root.querySelector("#odDesc");
+                if (dEl) dEl.value = desc;
+              }
+            });
+          }
+
+          const saveEstimated = async (doRebal) => {
+            const cards = Array.from(root.querySelectorAll("#odEstList [data-idx]"));
+            try {
+              for (const card of cards) {
+                await MaestriAPI.fetchJson("/api/maestri/nutrition/off-diet", {
+                  method: "POST",
+                  body: {
+                    log_date: st.date,
+                    name: card.querySelector(".od-e-name").value.trim(),
+                    qty_desc: card.querySelector(".od-e-qty").value.trim(),
+                    eaten_at: card.querySelector(".od-e-time").value || nowHm,
+                    kcal: Number(card.querySelector(".od-e-kcal").value || 0),
+                    protein: Number(card.querySelector(".od-e-p").value || 0),
+                    carbs: Number(card.querySelector(".od-e-c").value || 0),
+                    fat: Number(card.querySelector(".od-e-g").value || 0),
+                    source: "ai_estimate",
+                  },
+                });
+              }
+              if (doRebal) {
+                const rb = await MaestriAPI.fetchJson("/api/maestri/nutrition/rebalance-today", {
+                  method: "POST",
+                  body: { log_date: st.date },
+                });
+                MaestriAPI.showToast(rb.message || "Registrado e reequilibrado.", "ok");
+              } else {
+                MaestriAPI.showToast(`${cards.length} item(ns) registrado(s) hoje.`, "ok");
+              }
+              close();
+              await load();
+            } catch (err) {
+              MaestriAPI.showToast(err.message, "err");
+            }
+          };
+
+          root.querySelector("#odSaveOnly")?.addEventListener("click", () => saveEstimated(false));
+          root.querySelector("#odSaveRebal")?.addEventListener("click", () => saveEstimated(true));
+
+          const catSel = root.querySelector("#odCatSel");
+          if (catSel) {
+            catSel.addEventListener("change", () => {
+              const f = st.foods.find((x) => x.id === catSel.value);
+              if (!f) return;
+              root.querySelector("#odMName").value = f.name;
+              root.querySelector("#odMQty").value = "100g";
+              root.querySelector("#odMKcal").value = Math.round(f.kcal);
+              root.querySelector("#odMP").value = f.protein;
+              root.querySelector("#odMC").value = f.carbs;
+              root.querySelector("#odMG").value = f.fat;
+            });
+          }
+
+          const manForm = root.querySelector("#odManualForm");
+          if (manForm) {
+            manForm.addEventListener("submit", async (ev) => {
+              ev.preventDefault();
+              try {
+                await MaestriAPI.fetchJson("/api/maestri/nutrition/off-diet", {
+                  method: "POST",
+                  body: {
+                    log_date: st.date,
+                    food_id: root.querySelector("#odCatSel").value || null,
+                    name: root.querySelector("#odMName").value.trim(),
+                    eaten_at: root.querySelector("#odMTime").value || nowHm,
+                    qty_desc: root.querySelector("#odMQty").value.trim(),
+                    kcal: Number(root.querySelector("#odMKcal").value || 0),
+                    protein: Number(root.querySelector("#odMP").value || 0),
+                    carbs: Number(root.querySelector("#odMC").value || 0),
+                    fat: Number(root.querySelector("#odMG").value || 0),
+                    notes: root.querySelector("#odMNotes").value.trim(),
+                    source: "manual",
+                  },
+                });
+                close();
+                MaestriAPI.showToast("Registrado fora da dieta.", "ok");
+                await load();
+              } catch (err) {
+                MaestriAPI.showToast(err.message, "err");
+              }
+            });
+          }
+        };
+
+        renderInner();
+      },
+    });
+  }
+
+  async function deleteOffDiet(entryId) {
+    if (!confirm("Remover este registro fora da dieta?")) return;
+    try {
+      await MaestriAPI.fetchJson(`/api/maestri/nutrition/off-diet/${Number(entryId)}`, { method: "DELETE" });
+      MaestriAPI.showToast("Registro removido.", "ok");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    }
+  }
+
+  async function rebalanceToday() {
+    st.rebalanceBusy = true;
+    render();
+    try {
+      const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/rebalance-today", {
+        method: "POST",
+        body: { log_date: st.date },
+      });
+      MaestriAPI.showToast(res.message || "Refeições abertas reequilibradas.", res.ok ? "ok" : "warn");
+      await load();
+    } catch (err) {
+      MaestriAPI.showToast(err.message, "err");
+    } finally {
+      st.rebalanceBusy = false;
+      render();
+    }
+  }
+
+  function openQuironTodayChat() {
+    const ov = st.overview || {};
+    const c = ov.consumed_totals || {};
+    const r = ov.remaining_to_target || {};
+    const off = ov.off_diet_items || [];
+    const offTxt = off.length
+      ? ` Comi fora da dieta: ${off.map((x) => `${x.name} (${Math.round(x.kcal)} kcal)`).join(", ")}.`
+      : "";
+    const prompt = `Sobre minha alimentação de hoje (${st.date}): já consumi ${Math.round(c.kcal || 0)} kcal (${Number(c.protein || 0).toFixed(0)}g P) e faltam ${Math.round(r.kcal || 0)} kcal (${Number(r.protein || 0).toFixed(0)}g P) nas ${ov.open_meals_count ?? 0} refeições abertas.${offTxt} Como devo ajustar o restante do dia sem alterar o cardápio fixo?`;
+    if (window.MaestriFab) {
+      window.MaestriFab.open({
+        mode: "nutricao",
+        focusLabel: `Dieta de ${st.date}`,
+        focusContext: { date: st.date, consumed: c, remaining: r, off_diet_count: off.length },
+        prefill: prompt,
+      });
+    } else {
+      MaestriAPI.switchTab("copilot");
+    }
   }
 
   async function activateMode(modeId) {
@@ -1060,9 +1580,11 @@
   }
 
   function findMealItemById(itemId) {
-    for (const m of (st.overview?.meals || [])) {
-      const found = (m.items || []).find((i) => Number(i.id) === Number(itemId));
-      if (found) return { item: found, meal: m };
+    for (const src of [st.overview?.meals || [], st.overview?.template_meals || []]) {
+      for (const m of src) {
+        const found = (m.items || []).find((i) => Number(i.id) === Number(itemId));
+        if (found) return { item: found, meal: m };
+      }
     }
     return null;
   }
@@ -1073,30 +1595,42 @@
     const it = found ? found.item : null;
     const mealKey = it?.meal_key || defaults.mealKey || (defaults.isExtra ? "extra" : "almoco");
     const mealName = it?.meal_name || found?.meal?.meal_name || defaults.mealName || (defaults.isExtra ? "Refeição Extra" : "Almoço");
+    let scope = defaults.defaultScope || (it ? "today" : "template");
 
     MaestriAPI.openModal({
-      title: it ? "Editar item" : "Adicionar item",
+      title: it ? `Editar · ${it.food_name || it.food_id}` : "Adicionar item no cardápio",
       size: "sm",
       html: `
         <form id="nutMealItemForm">
-          <div class="form-grid">
-            <div class="field">
-              <label>Grupo</label>
-              <input type="text" id="miKey" required value="${esc(mealKey)}" placeholder="cafe, almoco, extra..." />
+          ${it ? `
+            <div class="q-scope-bar">
+              <button type="button" class="q-scope-btn ${scope === "today" ? "active" : ""}" id="miScopeToday">Só hoje (${esc(st.date)})</button>
+              <button type="button" class="q-scope-btn ${scope === "template" ? "active" : ""}" id="miScopeTpl">Cardápio fixo</button>
             </div>
-            <div class="field">
+            <div class="m-xs" id="miScopeHint" style="margin-bottom:10px">
+              ${scope === "today"
+                ? "Altera apenas esta refeição aberta hoje, sem mudar amanhã."
+                : "Altera o cardápio recorrente (refeições já concluídas hoje permanecem intactas)."}
+            </div>
+          ` : ""}
+          <div class="form-grid">
+            <div class="field mi-tpl-only" ${scope === "today" && it ? 'style="display:none"' : ""}>
+              <label>Refeição (código)</label>
+              <input type="text" id="miKey" required value="${esc(mealKey)}" placeholder="cafe, almoco, lanche, jantar" />
+            </div>
+            <div class="field mi-tpl-only" ${scope === "today" && it ? 'style="display:none"' : ""}>
               <label>Nome da refeição</label>
               <input type="text" id="miName" required value="${esc(mealName)}" />
             </div>
-            <div class="field full">
+            <div class="field full mi-tpl-only" ${scope === "today" && it ? 'style="display:none"' : ""}>
               <label>Alimento *</label>
               <select id="miFood" required>
-                ${st.foods.map((f) => `<option value="${esc(f.id)}" ${(it?.food_id === f.id) ? "selected" : ""}>${esc(f.name)} (${f.kcal} kcal/100g)</option>`).join("")}
+                ${st.foods.map((f) => `<option value="${esc(f.id)}" ${((it?.original_food_id || it?.food_id) === f.id) ? "selected" : ""}>${esc(f.name)} (${Math.round(f.kcal)} kcal/100g)</option>`).join("")}
               </select>
             </div>
             <div class="field">
-              <label>Quantidade *</label>
-              <input type="number" step="0.5" min="0.5" id="miQty" required value="${it?.base_qty ?? 100}" />
+              <label id="miQtyLbl">${scope === "today" && it ? "Quantidade hoje *" : "Quantidade base *"}</label>
+              <input type="number" step="0.5" min="0.5" id="miQty" required value="${scope === "today" && it ? (it.qty ?? it.scaled_qty ?? it.base_qty) : (it?.base_qty ?? 100)}" />
             </div>
             <div class="field">
               <label>Unidade</label>
@@ -1105,7 +1639,7 @@
                 <option value="un" ${it?.qty_unit === "un" ? "selected" : ""}>un (unidades)</option>
               </select>
             </div>
-            <div class="field">
+            <div class="field mi-tpl-only" ${scope === "today" && it ? 'style="display:none"' : ""}>
               <label>Ajuste automático</label>
               <select id="miRule">
                 ${["fixo", "proteina", "carbo", "gordura", "calorias"].map((r) =>
@@ -1113,33 +1647,73 @@
                 ).join("")}
               </select>
             </div>
-            <div class="field">
+            <div class="field mi-tpl-only" ${scope === "today" && it ? 'style="display:none"' : ""}>
               <label>Tipo</label>
               <select id="miExtra">
                 <option value="0" ${!(it?.is_extra || defaults.isExtra) ? "selected" : ""}>Plano fixo</option>
-                <option value="1" ${(it?.is_extra || defaults.isExtra) ? "selected" : ""}>Extra do dia</option>
+                <option value="1" ${(it?.is_extra || defaults.isExtra) ? "selected" : ""}>Extra</option>
               </select>
             </div>
           </div>
           <div class="m-row" style="justify-content:flex-end;margin-top:16px">
             <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
-            <button type="submit" class="primary">Salvar</button>
+            <button type="submit" class="primary" id="miSaveBtn">${scope === "today" && it ? "Salvar só hoje" : "Salvar no cardápio"}</button>
           </div>
         </form>
       `,
       onMount(body, close) {
+        const syncScopeUi = () => {
+          body.querySelector("#miScopeToday")?.classList.toggle("active", scope === "today");
+          body.querySelector("#miScopeTpl")?.classList.toggle("active", scope === "template");
+          body.querySelectorAll(".mi-tpl-only").forEach((el) => {
+            el.style.display = (scope === "today" && it) ? "none" : "";
+          });
+          const hint = body.querySelector("#miScopeHint");
+          if (hint) {
+            hint.textContent = scope === "today"
+              ? "Altera apenas esta refeição aberta hoje, sem mudar amanhã."
+              : "Altera o cardápio recorrente (refeições já concluídas hoje permanecem intactas).";
+          }
+          const lbl = body.querySelector("#miQtyLbl");
+          if (lbl) lbl.textContent = scope === "today" && it ? "Quantidade hoje *" : "Quantidade base *";
+          const btn = body.querySelector("#miSaveBtn");
+          if (btn) btn.textContent = scope === "today" && it ? "Salvar só hoje" : "Salvar no cardápio";
+          if (it) {
+            body.querySelector("#miQty").value = scope === "today" ? (it.qty ?? it.scaled_qty ?? it.base_qty) : it.base_qty;
+          }
+        };
+        body.querySelector("#miScopeToday")?.addEventListener("click", () => { scope = "today"; syncScopeUi(); });
+        body.querySelector("#miScopeTpl")?.addEventListener("click", () => { scope = "template"; syncScopeUi(); });
+
         body.querySelector("#nutMealItemForm").addEventListener("submit", async (ev) => {
           ev.preventDefault();
-          const payload = {
-            meal_key: body.querySelector("#miKey").value.trim(),
-            meal_name: body.querySelector("#miName").value.trim(),
-            food_id: body.querySelector("#miFood").value,
-            base_qty: Number(body.querySelector("#miQty").value),
-            qty_unit: body.querySelector("#miUnit").value,
-            scale_rule: body.querySelector("#miRule").value,
-            is_extra: body.querySelector("#miExtra").value === "1",
-          };
           try {
+            if (it && scope === "today") {
+              await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+                method: "POST",
+                body: {
+                  action: "set_qty",
+                  log_date: st.date,
+                  meal_key: mealKey,
+                  item_id: Number(it.id),
+                  qty: Number(body.querySelector("#miQty").value),
+                  qty_unit: body.querySelector("#miUnit").value,
+                },
+              });
+              close();
+              MaestriAPI.showToast("Porção ajustada só para hoje.", "ok");
+              await load();
+              return;
+            }
+            const payload = {
+              meal_key: body.querySelector("#miKey").value.trim(),
+              meal_name: body.querySelector("#miName").value.trim(),
+              food_id: body.querySelector("#miFood").value,
+              base_qty: Number(body.querySelector("#miQty").value),
+              qty_unit: body.querySelector("#miUnit").value,
+              scale_rule: body.querySelector("#miRule").value,
+              is_extra: body.querySelector("#miExtra").value === "1",
+            };
             if (it) {
               await MaestriAPI.fetchJson(`/api/maestri/nutrition/meal-plan/${it.id}`, { method: "PUT", body: payload });
             } else {
@@ -1147,7 +1721,7 @@
             }
             st.shopping = null;
             close();
-            MaestriAPI.showToast("Item salvo.", "ok");
+            MaestriAPI.showToast("Cardápio atualizado (refeições já concluídas hoje preservadas).", "ok");
             await load();
           } catch (err) {
             MaestriAPI.showToast(err.message, "err");
@@ -1362,73 +1936,6 @@
       st.shopping = null;
       MaestriAPI.showToast("Alimento removido.", "ok");
       await load();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
-  }
-
-  async function startBrotoBatch() {
-    const broto = st.prep.find((p) => p.id === "broto_lentilha");
-    const pState = broto ? (broto.state || safeJsonParse(broto.state_json, {})) : {};
-    if (Array.isArray(pState.steps)) pState.steps.forEach((s) => { s.done = false; });
-    try {
-      await MaestriAPI.fetchJson("/api/maestri/nutrition/prep/broto_lentilha", {
-        method: "PUT",
-        body: { started_at: new Date().toISOString(), state: pState },
-      });
-      MaestriAPI.showToast("Lote iniciado.", "ok");
-      await fetchPrep();
-      render();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
-  }
-
-  async function resetBrotoBatch() {
-    const broto = st.prep.find((p) => p.id === "broto_lentilha");
-    const pState = broto ? (broto.state || safeJsonParse(broto.state_json, {})) : {};
-    if (Array.isArray(pState.steps)) pState.steps.forEach((s) => { s.done = false; });
-    try {
-      await MaestriAPI.fetchJson("/api/maestri/nutrition/prep/broto_lentilha", {
-        method: "PUT",
-        body: { reset_timer: true, started_at: null, state: pState },
-      });
-      await fetchPrep();
-      render();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
-  }
-
-  async function toggleBrotoStep(idx, checked) {
-    const broto = st.prep.find((p) => p.id === "broto_lentilha");
-    if (!broto) return;
-    const pState = broto.state || safeJsonParse(broto.state_json, {});
-    if (pState.steps && pState.steps[idx]) pState.steps[idx].done = checked;
-    try {
-      await MaestriAPI.fetchJson("/api/maestri/nutrition/prep/broto_lentilha", {
-        method: "PUT",
-        body: { started_at: broto.started_at, state: pState },
-      });
-      await fetchPrep();
-      render();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
-  }
-
-  async function togglePrepDone(prepId, checked) {
-    const pr = st.prep.find((p) => p.id === prepId);
-    if (!pr) return;
-    const pState = pr.state || safeJsonParse(pr.state_json, {});
-    pState.done = checked;
-    try {
-      await MaestriAPI.fetchJson(`/api/maestri/nutrition/prep/${encodeURIComponent(prepId)}`, {
-        method: "PUT",
-        body: { state: pState },
-      });
-      await fetchPrep();
-      render();
     } catch (err) {
       MaestriAPI.showToast(err.message, "err");
     }
@@ -1895,9 +2402,22 @@
     load,
     switchSubtab,
     changeDate,
+    shiftDate,
+    goToday,
+    updateMealTime,
     activateMode,
     toggleAutoScale,
     toggleMealLog,
+    toggleTodayItem,
+    toggleTodaySaladItem,
+    restoreTodayMeal,
+    restoreTodaySalad,
+    removeTodayAddedItem,
+    openAddTodayItemModal,
+    openOffDietModal,
+    deleteOffDiet,
+    rebalanceToday,
+    openQuironTodayChat,
     toggleMealItemEnabled,
     restoreMealItems,
     askAiMissingItem,
@@ -1915,10 +2435,6 @@
     setFoodFilter,
     openFoodModal,
     deleteFood,
-    startBrotoBatch,
-    resetBrotoBatch,
-    toggleBrotoStep,
-    togglePrepDone,
     runAiMicroOptimize,
     runAiSwap,
     runAiNightHunger,

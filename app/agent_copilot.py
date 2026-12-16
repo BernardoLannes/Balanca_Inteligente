@@ -30,12 +30,17 @@ from app.gemini_service import (
 from app.maestri_db import MaestriDB
 from app.nutrition import (
     activate_diet_mode,
+    apply_day_meal_override,
     create_food,
     create_meal_plan_item,
+    create_off_diet_log,
     delete_food,
     delete_meal_plan_item,
+    delete_off_diet_log,
+    get_nutrition_overview,
     list_foods,
     list_meal_plan_items,
+    rebalance_open_meals_for_day,
     set_auto_scale,
     set_salad_item_availability,
     update_bulk_stock,
@@ -114,6 +119,10 @@ SUPPORTED_ACTION_TYPES: list[str] = [
     "add_meal_item",
     "update_meal_item",
     "remove_meal_item",
+    "override_today_meal",
+    "log_off_diet_item",
+    "delete_off_diet_item",
+    "rebalance_today_meals",
     "activate_diet_mode",
     "set_salad_availability",
     "update_biometrics",
@@ -570,6 +579,40 @@ def _normalize_action_params(
         mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
         if mkey is not None:
             p["meal_key"] = _normalize_meal_key(mkey)
+
+    elif atype == "override_today_meal":
+        mkey = _pick_first(p, ("meal_key", "meal", "meal_name", "refeicao"))
+        if mkey is not None:
+            p["meal_key"] = _normalize_meal_key(mkey)
+        fid = _pick_first(p, ("food_id", "food", "food_name", "alimento"))
+        if fid is not None:
+            p["food_id"] = _resolve_food_id(maestri_db, fid)
+        resolved_id = _resolve_meal_item_id(maestri_db, p)
+        if resolved_id is not None:
+            p["item_id"] = resolved_id
+        qty = _pick_first(p, ("qty", "base_qty", "new_qty", "quantity", "grams", "gramas", "amount_g"))
+        if qty is not None:
+            p["qty"] = float(qty)
+        unit = _pick_first(p, ("qty_unit", "unit", "unidade"))
+        if unit is not None:
+            p["qty_unit"] = _normalize_qty_unit(unit)
+
+    elif atype == "log_off_diet_item":
+        alias_map = {
+            "name": ("name", "nome", "food_name", "alimento", "item"),
+            "qty_desc": ("qty_desc", "porcao", "quantidade", "qty"),
+            "eaten_at": ("eaten_at", "hora", "time"),
+            "kcal": ("kcal", "calories", "calorias"),
+            "protein": ("protein", "P", "proteina"),
+            "carbs": ("carbs", "C", "carbo", "carboidrato"),
+            "fat": ("fat", "G", "gordura"),
+            "fiber": ("fiber", "fibra"),
+        }
+        for tk, sk in alias_map.items():
+            if tk not in p or p[tk] is None:
+                val = _pick_first(p, sk)
+                if val is not None:
+                    p[tk] = val
 
     elif atype == "log_hydration":
         if p.get("water_ml") is None and p.get("delta_ml") is None:
@@ -1074,15 +1117,88 @@ def execute_single_action(
                 meal_key=mkey,
                 log_date=params.get("log_date"),
                 completed=params.get("completed") if "completed" in params else True,
+                completed_at=params.get("completed_at"),
                 swapped_pts=params.get("swapped_pts") if "swapped_pts" in params else None,
                 notes=params.get("notes"),
+                base_db=base_db,
             )
+            at_lbl = f" às {res['completed_at']}" if res.get("completed_at") else ""
             return {
                 "type": atype,
                 "ok": True,
                 "executed": True,
                 "entity_id": mkey,
-                "summary": f"Refeição '{mkey}' atualizada (concluída={bool(res.get('completed'))}, PTS={bool(res.get('swapped_pts'))}).",
+                "summary": f"Refeição '{mkey}' {'concluída' + at_lbl if res.get('completed') else 'reaberta'}.",
+                "params": params,
+            }
+
+        if atype == "override_today_meal":
+            act_sub = str(params.get("action") or "").strip().lower()
+            if not act_sub:
+                if params.get("reset") is True:
+                    act_sub = "reset_meal"
+                elif params.get("enabled") is not None and params.get("qty") is None:
+                    act_sub = "toggle_item"
+                elif params.get("item_id") is not None and params.get("qty") is not None:
+                    act_sub = "set_qty"
+                elif params.get("food_id") and params.get("qty") is not None:
+                    act_sub = "add_item"
+                else:
+                    act_sub = "set_qty"
+            res = apply_day_meal_override(
+                maestri_db,
+                action=act_sub,
+                log_date=params.get("log_date"),
+                meal_key=params.get("meal_key"),
+                item_id=int(params["item_id"]) if params.get("item_id") is not None else None,
+                food_id=params.get("food_id"),
+                enabled=params.get("enabled"),
+                qty=float(params["qty"]) if params.get("qty") is not None else None,
+                qty_unit=params.get("qty_unit"),
+                sync_open_meals_by_food_id=bool(params.get("sync_open_meals_by_food_id", False)),
+            )
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": res.get("meal_key") or params.get("meal_key") or "today",
+                "summary": summary_hint or f"Ajuste aplicado só para hoje ({act_sub}).",
+                "params": params,
+            }
+
+        if atype == "log_off_diet_item":
+            created = create_off_diet_log(maestri_db, {**params, "source": "quiron_ai"})
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": created["id"],
+                "summary": f"Fora da dieta registrado ({created['eaten_at']}): {created['name']} ({created['kcal']:.0f} kcal, P {created['protein']:.0f}g)",
+                "params": params,
+            }
+
+        if atype == "delete_off_diet_item":
+            eid = int(params.get("entry_id") or params.get("id") or 0)
+            if eid <= 0:
+                raise ValueError("Informe o ID do registro fora da dieta para remover.")
+            delete_off_diet_log(maestri_db, eid)
+            return {
+                "type": atype,
+                "ok": True,
+                "executed": True,
+                "entity_id": eid,
+                "summary": f"Registro fora da dieta #{eid} removido.",
+                "params": params,
+            }
+
+        if atype == "rebalance_today_meals":
+            res = rebalance_open_meals_for_day(base_db, maestri_db, log_date=params.get("log_date"))
+            return {
+                "type": atype,
+                "ok": bool(res.get("ok")),
+                "executed": True,
+                "entity_id": res.get("date"),
+                "summary": res.get("message") or "Refeições abertas de hoje reequilibradas.",
                 "params": params,
             }
 
@@ -1396,6 +1512,23 @@ def _build_agent_context(
 
     if want_nutrition:
         ctx["nutrition_kpi"]["micros_attention"] = nut["micros_attention"]
+        try:
+            nut_ov = get_nutrition_overview(base_db, maestri_db)
+            ctx["today_diet"] = {
+                "consumed": nut_ov["consumed_totals"],
+                "open_planned": nut_ov["open_totals"],
+                "remaining_to_target": nut_ov["remaining_to_target"],
+                "meals_status": [
+                    f"{m['meal_key']}:{'feito ' + (m.get('completed_at') or '') if m['completed'] else 'aberta'}({m['totals']['kcal']:.0f}kcal)"
+                    for m in nut_ov["meals"]
+                ],
+                "off_diet_today": [
+                    f"#{od['id']} {od['eaten_at']} {od['name']}({od['kcal']:.0f}kcal,P{od['protein']:.0f}g)"
+                    for od in (nut_ov.get("off_diet_items") or [])
+                ],
+            }
+        except Exception:
+            pass
         foods = list_foods(maestri_db)
         meal_items = list_meal_plan_items(maestri_db)
         catalog["foods_format"] = "id|name|unit|R$price|kcal|P|C|G"
@@ -1517,12 +1650,15 @@ def _build_system_prompt(mode: str, auto_execute: bool) -> str:
     action_schemas_by_mode = {
         "nutricao": (
             'AÇÕES DE ALIMENTAÇÃO (`params_json` com chaves EXATAS):\n'
-            '- create_food: {"name","store":"Mercado|Granel|Feira","unit":"kg|un","price":25.0,"kcal":580,"protein":26,"carbs":16,"fat":49,"fiber":8}\n'
-            '- update_food: {"food_id","price?":15.0,"kcal?":...}\n'
-            '- add_meal_item: {"meal_key":"cafe|almoco|lanche|jantar|ceia","food_id","base_qty":20,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias"}\n'
-            '- update_meal_item: {"item_id":37,"base_qty":10} (ou {"meal_key":"cafe","food_id":"girassol","base_qty":10})\n'
-            '- remove_meal_item: {"item_id":37} (ou {"meal_key":"cafe","food_id":"girassol"})\n'
-            '- activate_diet_mode: {"mode_id"} | toggle_auto_scale: {"enabled":true|false} | set_salad_availability: {"food_id","enabled":true|false} | mark_meal_completed: {"meal_key","completed":true} | log_hydration: {"delta_ml":500}'
+            '- SÓ HOJE (não muda cardápio fixo nem refeições já concluídas):\n'
+            '  - log_off_diet_item: {"name","qty_desc":"2 fatias","eaten_at":"13:30","kcal":480,"protein":20,"carbs":52,"fat":20,"notes":""}\n'
+            '  - override_today_meal: {"meal_key":"jantar","item_id":20,"qty":50} ou {"meal_key":"jantar","food_id":"arroz","qty":50} ou {"meal_key":"jantar","item_id":20,"enabled":false}\n'
+            '  - rebalance_today_meals: {} (recalcula porções das refeições abertas de hoje)\n'
+            '  - mark_meal_completed: {"meal_key":"cafe","completed":true,"completed_at":"08:15"}\n'
+            '- CARDÁPIO FIXO (vale para próximas refeições e próximos dias):\n'
+            '  - create_food: {"name","store":"Mercado|Granel|Feira","unit":"kg|un","price":25.0,"kcal":580,"protein":26,"carbs":16,"fat":49,"fiber":8}\n'
+            '  - update_food: {"food_id","price?":15.0} | add_meal_item: {"meal_key","food_id","base_qty":20,"qty_unit":"g|un","scale_rule":"fixo|proteina|carbo|gordura|calorias"}\n'
+            '  - update_meal_item: {"item_id":37,"base_qty":10} | remove_meal_item: {"item_id":37} | activate_diet_mode: {"mode_id"} | log_hydration: {"delta_ml":500}'
         ),
         "treino": (
             'AÇÕES DE TREINO (`params_json` com chaves EXATAS):\n'

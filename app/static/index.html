@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Quíron" />
   <title>Quíron</title>
-  <link rel="icon" type="image/png" href="/static/brand/favicon-light-sage.png?v=20261216a" />
-  <link rel="apple-touch-icon" href="/static/brand/quiron-light-sage.png?v=20261216a" />
+  <link rel="icon" type="image/png" href="/static/brand/favicon-light-sage.png?v=20261216b" />
+  <link rel="apple-touch-icon" href="/static/brand/quiron-light-sage.png?v=20261216b" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <script>
     (function () {
@@ -26,9 +26,9 @@
           var m = document.querySelector('meta[name="theme-color"]');
           if (m) m.setAttribute("content", bgMap[t]);
           var f = document.querySelector('link[rel="icon"]');
-          if (f) f.setAttribute("href", "/static/brand/favicon-" + t + ".png?v=20261216a");
+          if (f) f.setAttribute("href", "/static/brand/favicon-" + t + ".png?v=20261216b");
           var a = document.querySelector('link[rel="apple-touch-icon"]');
-          if (a) a.setAttribute("href", "/static/brand/quiron-" + t + ".png?v=20261216a");
+          if (a) a.setAttribute("href", "/static/brand/quiron-" + t + ".png?v=20261216b");
         }
       } catch (e) {}
     })();
@@ -37,14 +37,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="/static/css/maestri.css?v=20261216a" />
+  <link rel="stylesheet" href="/static/css/maestri.css?v=20261216b" />
 </head>
 <body>
   <div class="container">
     <header class="q-header">
       <div class="brand">
         <div class="q-avatar" style="width:34px;height:34px">
-          <img data-quiron-brand src="/static/brand/quiron-light-sage.png?v=20261216a" alt="Quíron" class="q-brand-img" />
+          <img data-quiron-brand src="/static/brand/quiron-light-sage.png?v=20261216b" alt="Quíron" class="q-brand-img" />
         </div>
         <h1>Quíron</h1>
       </div>
@@ -1670,12 +1670,12 @@
     connectSSE();
     setInterval(() => api("/api/status").then(renderStatus).catch(() => {}), 15000);
   </script>
-  <script src="/static/js/maestri_api.js?v=20261216a"></script>
-  <script src="/static/js/maestri_biometrics.js?v=20261216a"></script>
-  <script src="/static/js/maestri_nutrition.js?v=20261216a"></script>
-  <script src="/static/js/maestri_workouts.js?v=20261216a"></script>
-  <script src="/static/js/maestri_chadex.js?v=20261216a"></script>
-  <script src="/static/js/maestri_copilot.js?v=20261216a"></script>
-  <script src="/static/js/maestri_fab.js?v=20261216a"></script>
+  <script src="/static/js/maestri_api.js?v=20261216b"></script>
+  <script src="/static/js/maestri_biometrics.js?v=20261216b"></script>
+  <script src="/static/js/maestri_nutrition.js?v=20261216b"></script>
+  <script src="/static/js/maestri_workouts.js?v=20261216b"></script>
+  <script src="/static/js/maestri_chadex.js?v=20261216b"></script>
+  <script src="/static/js/maestri_copilot.js?v=20261216b"></script>
+  <script src="/static/js/maestri_fab.js?v=20261216b"></script>
 </body>
 </html>

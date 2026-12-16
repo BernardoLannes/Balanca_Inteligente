@@ -64,6 +64,8 @@
     delete_: { label: "Remover", cls: "err" },
     remove_: { label: "Remover", cls: "err" },
     start_: { label: "Treino", cls: "purple" },
+    override_: { label: "Só hoje", cls: "info" },
+    rebalance_: { label: "Reequilibrar", cls: "ok" },
   };
 
   const st = {
@@ -593,6 +595,12 @@
   function render() {
     const drawer = document.getElementById("maestriDrawer");
     if (!drawer) return;
+    const prevBox = document.getElementById("mDrawerMessages");
+    const prevScrollTop = prevBox ? prevBox.scrollTop : null;
+    const prevInp = document.getElementById("mDrawerInput");
+    const prevInputVal = prevInp ? prevInp.value : "";
+    const hadInputFocus = Boolean(prevInp && document.activeElement === prevInp);
+
     const { esc } = MaestriAPI;
     const configured = Boolean(MaestriAPI.state.aiConfigured);
     const prompts = MODE_PROMPTS[st.mode] || MODE_PROMPTS.geral;
@@ -601,7 +609,7 @@
 
     const brandUrl = (window.MaestriAPI && MaestriAPI.brandIconUrl)
       ? MaestriAPI.brandIconUrl()
-      : "/static/brand/quiron-light-sage.png?v=20261215e";
+      : "/static/brand/quiron-light-sage.png?v=20261216a";
 
     drawer.innerHTML = `
       <div class="m-drawer-head">
@@ -667,6 +675,16 @@
         <button type="submit" class="primary small" ${st.busy ? "disabled" : ""}>Enviar</button>
       </form>
     `;
+
+    const newBox = document.getElementById("mDrawerMessages");
+    if (newBox && prevScrollTop !== null) {
+      newBox.scrollTop = prevScrollTop;
+    }
+    const newInp = document.getElementById("mDrawerInput");
+    if (newInp && prevInputVal) {
+      newInp.value = prevInputVal;
+      if (hadInputFocus) newInp.focus();
+    }
   }
 
   function init() {

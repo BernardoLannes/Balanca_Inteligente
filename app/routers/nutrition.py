@@ -7,13 +7,17 @@ from pydantic import BaseModel, Field
 
 from app.nutrition import (
     activate_diet_mode,
+    apply_day_meal_override,
     apply_salad_portion_adjustments,
     create_diet_mode,
     create_food,
     create_meal_plan_item,
+    create_off_diet_log,
     delete_diet_mode,
     delete_food,
     delete_meal_plan_item,
+    delete_off_diet_log,
+    estimate_off_diet_with_ai,
     get_micros_overview,
     get_night_hunger_assistant,
     get_nutrition_overview,
@@ -21,7 +25,9 @@ from app.nutrition import (
     list_diet_modes,
     list_foods,
     list_meal_plan_items,
+    list_off_diet_logs,
     list_prep_protocols,
+    rebalance_open_meals_for_day,
     set_all_salad_availability,
     set_auto_scale,
     set_salad_item_availability,
@@ -147,8 +153,48 @@ class DailyMealLogPayload(BaseModel):
     log_date: str | None = None
     meal_key: str = Field(..., min_length=1, max_length=40)
     completed: bool | None = None
+    completed_at: str | None = Field(default=None, max_length=20)
     swapped_pts: bool | None = None
     notes: str | None = Field(default=None, max_length=500)
+
+
+class DayOverridePayload(BaseModel):
+    action: str = Field(..., min_length=1, max_length=40)
+    log_date: str | None = None
+    meal_key: str | None = Field(default=None, max_length=40)
+    item_id: int | None = None
+    food_id: str | None = Field(default=None, max_length=60)
+    enabled: bool | None = None
+    qty: float | None = Field(default=None, gt=0.0, le=5000.0)
+    qty_unit: str | None = Field(default=None, pattern="^(g|un|kg)$")
+    added_id: str | None = Field(default=None, max_length=60)
+    sync_open_meals_by_food_id: bool = False
+
+
+class OffDietCreatePayload(BaseModel):
+    log_date: str | None = None
+    eaten_at: str | None = Field(default=None, max_length=20)
+    name: str = Field(default="", max_length=120)
+    food_id: str | None = Field(default=None, max_length=60)
+    grams: float | None = Field(default=None, gt=0.0, le=5000.0)
+    qty_desc: str = Field(default="", max_length=80)
+    kcal: float = Field(default=0.0, ge=0.0, le=10000.0)
+    protein: float = Field(default=0.0, ge=0.0, le=1000.0)
+    carbs: float = Field(default=0.0, ge=0.0, le=1000.0)
+    fat: float = Field(default=0.0, ge=0.0, le=1000.0)
+    fiber: float = Field(default=0.0, ge=0.0, le=500.0)
+    cost: float = Field(default=0.0, ge=0.0, le=10000.0)
+    notes: str = Field(default="", max_length=400)
+    source: str = Field(default="manual", max_length=30)
+
+
+class OffDietEstimatePayload(BaseModel):
+    description: str = Field(..., min_length=2, max_length=600)
+    log_date: str | None = None
+
+
+class RebalanceDayPayload(BaseModel):
+    log_date: str | None = None
 
 
 class MicronutrientTargetUpdate(BaseModel):
@@ -320,9 +366,71 @@ def api_upsert_daily_meal_log(payload: DailyMealLogPayload):
         meal_key=payload.meal_key,
         log_date=payload.log_date,
         completed=payload.completed,
+        completed_at=payload.completed_at,
         swapped_pts=payload.swapped_pts,
         notes=payload.notes,
+        base_db=get_base_db(),
     )
+
+
+@router.post("/day-override")
+def api_day_meal_override(payload: DayOverridePayload):
+    try:
+        return apply_day_meal_override(
+            get_maestri_db(),
+            action=payload.action,
+            log_date=payload.log_date,
+            meal_key=payload.meal_key,
+            item_id=payload.item_id,
+            food_id=payload.food_id,
+            enabled=payload.enabled,
+            qty=payload.qty,
+            qty_unit=payload.qty_unit,
+            added_id=payload.added_id,
+            sync_open_meals_by_food_id=payload.sync_open_meals_by_food_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/off-diet")
+def api_list_off_diet(date: str | None = Query(default=None)):
+    return list_off_diet_logs(get_maestri_db(), log_date=date)
+
+
+@router.post("/off-diet", status_code=201)
+def api_create_off_diet(payload: OffDietCreatePayload):
+    try:
+        return create_off_diet_log(get_maestri_db(), payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/off-diet/{entry_id}")
+def api_delete_off_diet(entry_id: int):
+    try:
+        return delete_off_diet_log(get_maestri_db(), entry_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/off-diet/estimate-ai")
+async def api_estimate_off_diet(payload: OffDietEstimatePayload):
+    try:
+        return await estimate_off_diet_with_ai(
+            get_base_db(),
+            get_maestri_db(),
+            description=payload.description,
+            log_date=payload.log_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/rebalance-today")
+def api_rebalance_today(payload: RebalanceDayPayload | None = None):
+    p = payload or RebalanceDayPayload()
+    return rebalance_open_meals_for_day(get_base_db(), get_maestri_db(), log_date=p.log_date)
 
 
 # ---------- Micronutrients ----------

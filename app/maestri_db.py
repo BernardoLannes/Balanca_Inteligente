@@ -395,9 +395,33 @@ class MaestriDB:
                     completed INTEGER NOT NULL DEFAULT 0,
                     swapped_pts INTEGER NOT NULL DEFAULT 0,
                     notes TEXT NOT NULL DEFAULT '',
+                    completed_at TEXT,
+                    snapshot_json TEXT,
+                    day_override_json TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (log_date, meal_key)
                 );
+
+                CREATE TABLE IF NOT EXISTS daily_off_diet_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    log_date TEXT NOT NULL,
+                    eaten_at TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL,
+                    food_id TEXT,
+                    qty_desc TEXT NOT NULL DEFAULT '',
+                    kcal REAL NOT NULL DEFAULT 0.0,
+                    protein REAL NOT NULL DEFAULT 0.0,
+                    carbs REAL NOT NULL DEFAULT 0.0,
+                    fat REAL NOT NULL DEFAULT 0.0,
+                    fiber REAL NOT NULL DEFAULT 0.0,
+                    cost REAL NOT NULL DEFAULT 0.0,
+                    notes TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_off_diet_date
+                    ON daily_off_diet_logs(log_date, id);
 
                 CREATE TABLE IF NOT EXISTS daily_hydration_logs (
                     log_date TEXT PRIMARY KEY,
@@ -755,6 +779,11 @@ class MaestriDB:
             self._ensure_column(conn, "workout_sets", "completed", "INTEGER NOT NULL DEFAULT 1")
             self._ensure_column(conn, "workout_sets", "completed_at", "TEXT")
             self._ensure_column(conn, "workout_sets", "actual_rest_sec", "INTEGER")
+
+            # Migrações idempotentes do diário alimentar (hora feita, snapshot congelado e edições só do dia)
+            self._ensure_column(conn, "daily_meal_logs", "completed_at", "TEXT")
+            self._ensure_column(conn, "daily_meal_logs", "snapshot_json", "TEXT")
+            self._ensure_column(conn, "daily_meal_logs", "day_override_json", "TEXT")
 
             # Seed Maestri biometrics (row id=1)
             conn.execute(
