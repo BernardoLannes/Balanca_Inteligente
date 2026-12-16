@@ -13,6 +13,7 @@
     shopping: null,
     foodQuery: "",
     foodStore: "",
+    microFilter: "all",
     aiMicroResult: null,
     aiNightResult: null,
     aiSwapResult: null,
@@ -684,7 +685,12 @@
     `;
   }
 
-  /* ---------- SUB-ABA 2: VITAMINAS E MINERAIS ---------- */
+  /* ---------- SUB-ABA 3: VITAMINAS E MINERAIS ---------- */
+
+  function setMicroFilter(f) {
+    st.microFilter = f || "all";
+    render();
+  }
 
   function renderMicrosTab() {
     const { esc, fmt, aiBtnAttrs, renderAiResultHtml, icon } = MaestriAPI;
@@ -694,84 +700,193 @@
 
     const statusInfo = (status) => {
       const s = String(status || "").toUpperCase();
-      if (s.includes("OTIMO") || s.includes("ÓTIMO")) return { cls: "otimo", label: "Ótimo" };
-      if (s.includes("ADEQ")) return { cls: "adequado", label: "Adequado" };
-      if (s.includes("UL") || s.includes("ACIMA")) return { cls: "acima_ul", label: "Acima do limite" };
-      return { cls: "atencao", label: "Baixo" };
+      if (s.includes("OTIMO") || s.includes("ÓTIMO")) return { cls: "otimo", bar: "", label: "Ótimo" };
+      if (s.includes("ADEQ")) return { cls: "adequado", bar: "", label: "Adequado" };
+      if (s.includes("UL") || s.includes("ACIMA")) return { cls: "acima_ul", bar: "err", label: "Acima do limite" };
+      return { cls: "atencao", bar: "warn", label: "Baixo" };
     };
+
+    const catLabel = (cat) => {
+      if (cat === "vitamina") return "Vitamina";
+      if (cat === "acido_graxo") return "Ácido graxo";
+      return "Mineral";
+    };
+
+    const fmtMicroAmt = (val, unit) => {
+      const n = Number(val || 0);
+      const dec = unit === "g" ? 2 : (Math.abs(n) >= 100 ? 0 : 1);
+      return `${fmt.num(n, dec)} ${unit}`;
+    };
+
+    const countOtimo = micros.filter((m) => statusInfo(m.status).cls === "otimo").length;
+    const countAdeq = micros.filter((m) => statusInfo(m.status).cls === "adequado").length;
+    const countAttn = micros.filter((m) => statusInfo(m.status).cls === "atencao").length;
+    const countUl = micros.filter((m) => statusInfo(m.status).cls === "acima_ul").length;
+
+    const dangerAlerts = alerts.filter((a) => (a.severity || "").toLowerCase() === "danger");
+    const infoNotes = alerts.filter((a) => ["sodium_salt", "vit_d_sun", "iron_tannins_caffeine"].includes(a.id));
+
+    const filtered = micros.filter((mc) => {
+      if (st.microFilter === "attention") {
+        const c = statusInfo(mc.status).cls;
+        return c === "atencao" || c === "acima_ul";
+      }
+      if (st.microFilter === "mineral") return mc.category === "mineral";
+      if (st.microFilter === "vitamina") return mc.category === "vitamina" || mc.category === "acido_graxo";
+      return true;
+    });
+
+    const filters = [
+      { id: "all", label: `Todos (${micros.length})` },
+      { id: "attention", label: `Em atenção (${countAttn + countUl})` },
+      { id: "mineral", label: "Minerais" },
+      { id: "vitamina", label: "Vitaminas e Ômega-3" },
+    ];
 
     return `
       <div class="m-card">
-        <div class="m-card-head">
+        <div class="m-card-head" style="margin-bottom:14px">
           <div>
             <h2>Vitaminas e minerais</h2>
-            <div class="m-xs">Calculado para ${fmt.num(ov.weight_kg, 2)} kg · Ótimo ≥ 95% · Adequado ≥ 75%</div>
+            <div class="m-xs">
+              Metas para ${fmt.num(ov.weight_kg, 2)} kg em ${esc(ov.date || st.date)} ·
+              ${ov.completed_meals || 0}/${ov.total_meals || 0} refeições feitas
+            </div>
           </div>
-          <div class="m-row">
-            <button type="button" class="btn-ai small" ${aiBtnAttrs("Sugerir ajustes")} onclick="MaestriNutrition.runAiMicroOptimize()">
+          <div class="m-row" style="gap:6px">
+            <button type="button" class="small btn-ai" ${aiBtnAttrs("Sugerir ajustes")} onclick="MaestriNutrition.runAiMicroOptimize()">
               Sugerir ajustes
             </button>
-            <button type="button" class="small ghost" onclick="MaestriNutrition.askAiFixAttentionMicros()">
+            <button type="button" class="small" onclick="MaestriNutrition.askAiFixAttentionMicros()">
               Corrigir no chat
             </button>
           </div>
         </div>
 
-        ${alerts.length ? `
+        <!-- Resumo de Cobertura -->
+        <div class="m-grid-4" style="margin-bottom:14px">
+          <div class="m-card-tight">
+            <div class="q-metric-label">Na meta (≥ 95%)</div>
+            <div class="m-num" style="font-size:1.25rem;font-weight:700;margin-top:4px;color:var(--accent)">
+              ${countOtimo} <span class="m-xs">/ ${micros.length}</span>
+            </div>
+          </div>
+          <div class="m-card-tight">
+            <div class="q-metric-label">Adequados (75–94%)</div>
+            <div class="m-num" style="font-size:1.25rem;font-weight:700;margin-top:4px">${countAdeq}</div>
+          </div>
+          <div class="m-card-tight">
+            <div class="q-metric-label">Em atenção (&lt; 75%)</div>
+            <div class="m-num" style="font-size:1.25rem;font-weight:700;margin-top:4px;${countAttn > 0 ? "color:var(--warning)" : ""}">${countAttn}</div>
+          </div>
+          <div class="m-card-tight">
+            <div class="q-metric-label">Acima do limite</div>
+            <div class="m-num" style="font-size:1.25rem;font-weight:700;margin-top:4px;${countUl > 0 ? "color:var(--danger)" : ""}">${countUl}</div>
+          </div>
+        </div>
+
+        ${dangerAlerts.length ? `
           <div class="m-stack" style="gap:8px;margin-bottom:14px">
-            ${alerts.map((al) => {
-              const sev = (al.severity || al.level || "warn").toLowerCase();
-              const cls = sev === "danger" || sev === "err" ? "m-alert-danger" : sev === "info" ? "m-alert-info" : "m-alert-warn";
-              const title = al.title ? `<strong>${esc(al.title)}:</strong> ` : "";
-              const msg = typeof al === "string" ? al : (al.message || al.detail || "");
-              return `<div class="m-alert ${cls}"><div>${title}${esc(msg)}</div></div>`;
-            }).join("")}
+            ${dangerAlerts.map((al) => `
+              <div class="m-alert m-alert-danger"><div><strong>${esc(al.title)}:</strong> ${esc(al.message)}</div></div>
+            `).join("")}
           </div>
         ` : ""}
 
         ${st.aiMicroResult ? `<div style="margin-bottom:14px">${renderAiResultHtml("Sugestão para vitaminas e minerais", st.aiMicroResult)}</div>` : ""}
 
+        <!-- Filtros + Legenda -->
+        <div class="m-row-between" style="margin-bottom:12px;gap:10px">
+          <div class="chip-group">
+            ${filters.map((f) => `
+              <button type="button" class="chip ${st.microFilter === f.id ? "active" : ""}" onclick="MaestriNutrition.setMicroFilter('${f.id}')">
+                ${esc(f.label)}
+              </button>
+            `).join("")}
+          </div>
+          <div class="m-xs">Barra sólida: já consumido · Clara: previsto no dia</div>
+        </div>
+
         <div class="table-wrap">
-          <table class="m-table-compact">
+          <table class="m-table-compact q-micro-table">
             <thead>
               <tr>
-                <th>Nutriente</th>
-                <th>Hoje</th>
-                <th>Meta</th>
-                <th>Limite seguro</th>
-                <th style="min-width:160px">Cobertura</th>
+                <th>Nutriente e principais fontes</th>
+                <th>Previsto / Consumido</th>
+                <th>Meta e teto</th>
+                <th style="min-width:175px">Cobertura</th>
                 <th>Situação</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              ${micros.map((mc) => {
+              ${filtered.length ? filtered.map((mc) => {
                 const si = statusInfo(mc.status);
-                const barCls = si.cls === "otimo" ? "ok" : si.cls === "adequado" ? "accent" : si.cls === "acima_ul" ? "err" : "warn";
                 const pct = Number(mc.pct || 0);
+                const eatenPct = Number(mc.eaten_pct || 0);
+                const diff = Number(mc.deficit || 0);
+                const sources = Array.isArray(mc.top_sources) ? mc.top_sources : [];
+                const srcText = sources.length
+                  ? sources.map((s) => `${esc(s.food_name)} (${fmtMicroAmt(s.amount, mc.unit)})`).join(" · ")
+                  : "Sem fonte ativa no plano hoje";
+                const diffText = diff >= 0
+                  ? `+${fmtMicroAmt(diff, mc.unit)}`
+                  : `Falta ${fmtMicroAmt(Math.abs(diff), mc.unit)}`;
+
                 return `
                   <tr>
-                    <td><strong>${esc(mc.name)}</strong></td>
-                    <td class="m-num">${fmt.num(mc.consumed, 2)} ${esc(mc.unit)}</td>
-                    <td class="m-num">${fmt.num(mc.target, 2)} ${esc(mc.unit)}</td>
-                    <td class="m-num m-muted">${fmt.num(mc.ul, 1)} ${esc(mc.unit)}</td>
+                    <td class="wrap">
+                      <div class="m-row" style="gap:6px">
+                        <strong>${esc(mc.name)}</strong>
+                        <span class="m-xs" style="opacity:0.7">${catLabel(mc.category)}</span>
+                      </div>
+                      <div class="m-xs q-micro-sources">${srcText}</div>
+                      ${mc.context_note ? `<div class="m-xs q-micro-note">${esc(mc.context_note)}</div>` : ""}
+                    </td>
+                    <td class="m-num">
+                      <div style="font-weight:650">${fmtMicroAmt(mc.consumed, mc.unit)}</div>
+                      <div class="m-xs">Feito: ${fmtMicroAmt(mc.eaten ?? 0, mc.unit)}</div>
+                    </td>
+                    <td class="m-num">
+                      <div>${fmtMicroAmt(mc.target, mc.unit)}</div>
+                      <div class="m-xs">Máx. ${fmtMicroAmt(mc.ul, mc.unit)}</div>
+                    </td>
                     <td>
-                      <div class="m-row" style="gap:8px;flex-wrap:nowrap">
-                        <div class="m-progress slim" style="flex:1">
-                          <div class="m-progress-bar ${barCls}" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
+                      <div class="m-row" style="gap:8px;flex-wrap:nowrap;margin-bottom:4px">
+                        <div class="q-dual-progress" style="flex:1" title="Sólido: consumido (${fmt.num(eatenPct, 0)}%) · Claro: previsto (${fmt.num(pct, 0)}%)">
+                          <div class="q-dual-projected ${si.bar}" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
+                          <div class="q-dual-consumed ${si.bar}" style="width:${Math.min(100, Math.max(0, eatenPct))}%"></div>
                         </div>
-                        <span class="m-num m-xs" style="min-width:36px;text-align:right">${fmt.num(pct, 0)}%</span>
+                        <span class="m-num m-xs" style="min-width:38px;text-align:right;font-weight:600">${fmt.num(pct, 0)}%</span>
+                      </div>
+                      <div class="m-xs m-num" style="color:${diff < 0 && si.cls === "atencao" ? "var(--warning)" : "var(--text-tertiary)"}">
+                        ${diffText}
                       </div>
                     </td>
                     <td><span class="m-badge ${si.cls}">${si.label}</span></td>
-                    <td><button type="button" class="small ghost" title="Editar meta" onclick="MaestriNutrition.openMicroEditModal('${esc(mc.key)}')">${icon("edit", "sm")}</button></td>
+                    <td>
+                      <button type="button" class="small ghost" title="Editar meta de ${esc(mc.name)}" onclick="MaestriNutrition.openMicroEditModal('${esc(mc.key)}')">${icon("edit", "sm")}</button>
+                    </td>
                   </tr>
                 `;
-              }).join("")}
+              }).join("") : `
+                <tr><td colspan="6" class="m-muted" style="text-align:center;padding:24px">Nenhum nutriente neste filtro.</td></tr>
+              `}
             </tbody>
           </table>
         </div>
       </div>
+
+      ${infoNotes.length ? `
+        <div class="m-grid-3">
+          ${infoNotes.map((al) => `
+            <div class="m-card-tight">
+              <div class="q-metric-label" style="margin-bottom:5px">${esc(al.title)}</div>
+              <div class="m-xs" style="line-height:1.5;color:var(--text-secondary)">${esc(al.message)}</div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
     `;
   }
 
@@ -2613,6 +2728,7 @@
     openMealItemModal,
     deleteMealItem,
     openMicroEditModal,
+    setMicroFilter,
     setShoppingDays,
     saveBulkStock,
     setFoodFilter,

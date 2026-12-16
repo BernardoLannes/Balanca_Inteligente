@@ -2325,3 +2325,18 @@ tbody tr:hover td { background: var(--surface-subtle); }
   border-color: var(--border-strong);
   color: var(--text);
 }
+
+.q-micro-table td {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+.q-micro-sources {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.q-micro-note {
+  margin-top: 2px;
+  color: var(--accent);
+  line-height: 1.4;
+}

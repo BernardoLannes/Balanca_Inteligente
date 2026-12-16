@@ -1449,25 +1449,45 @@ def update_micronutrient_target(
     return dict(updated)
 
 
+MICRO_CATEGORIES: dict[str, str] = {
+    "omega3": "acido_graxo",
+    "calcium": "mineral",
+    "iron": "mineral",
+    "magnesium": "mineral",
+    "potassium": "mineral",
+    "zinc": "mineral",
+    "sodium": "mineral",
+    "vit_c": "vitamina",
+    "vit_d": "vitamina",
+    "vit_b12": "vitamina",
+    "vit_a": "vitamina",
+    "folate": "vitamina",
+    "vit_e": "vitamina",
+}
+
+
 def compute_micronutrients_report(
     maestri_db: MaestriDB,
     weight_kg: float,
     consumed_micros: dict[str, float],
+    eaten_micros: dict[str, float] | None = None,
+    micro_sources: dict[str, dict[str, dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Calcula os 13 micronutrientes vinculados ao Peso Ativo:
       Meta = Peso_Ativo * factor_per_kg
       Status: ACIMA UL (> ul_value), OTIMO (>= 95%), ADEQUADO (>= 75%), ATENCAO (< 75%)
+    Separa `eaten` (já consumido hoje) de `consumed` (previsto total do dia) e inclui `top_sources`.
     """
     targets = list_micronutrient_targets(maestri_db)
     report: list[dict[str, Any]] = []
     w = max(20.0, float(weight_kg))
 
     status_labels = {
-        "ACIMA UL": "Acima do UL",
+        "ACIMA UL": "Acima do limite",
         "OTIMO": "Ótimo",
         "ADEQUADO": "Adequado",
-        "ATENCAO": "Atenção",
+        "ATENCAO": "Baixo",
     }
 
     for mt in targets:
@@ -1475,7 +1495,9 @@ def compute_micronutrients_report(
         target_val = round(w * float(mt["factor_per_kg"]), 2)
         ul_val = float(mt["ul_value"])
         consumed = round(float(consumed_micros.get(key, 0.0)), 2)
+        eaten = round(float((eaten_micros or {}).get(key, 0.0)), 2)
         pct = round((consumed / target_val) * 100.0, 1) if target_val > 0 else 0.0
+        eaten_pct = round((eaten / target_val) * 100.0, 1) if target_val > 0 else 0.0
         deficit = round(consumed - target_val, 2)
 
         if ul_val > 0 and consumed > ul_val:
@@ -1487,12 +1509,40 @@ def compute_micronutrients_report(
         else:
             status = "ATENCAO"
 
+        raw_srcs = (micro_sources or {}).get(key) or {}
+        sorted_srcs = sorted(raw_srcs.values(), key=lambda x: float(x.get("amount") or 0.0), reverse=True)
+        top_sources = [
+            {
+                "food_id": s["food_id"],
+                "food_name": s["food_name"],
+                "amount": round(float(s["amount"]), 2),
+                "pct_of_target": round((float(s["amount"]) / target_val) * 100.0, 1) if target_val > 0 else 0.0,
+            }
+            for s in sorted_srcs[:3]
+            if float(s.get("amount") or 0.0) > 0
+        ]
+
+        context_note = ""
+        if key == "sodium":
+            est_salt = round(consumed + 1170.0)
+            context_note = (
+                f"Só o sódio natural dos alimentos. Com ~3g de sal no preparo fica ~{est_salt} mg"
+                + (" (atenção ao limite)." if ul_val > 0 and est_salt > ul_val else " (dentro da meta).")
+            )
+        elif key == "vit_d":
+            context_note = "15–20 min de sol direto 3–4x/sem cobrem a meta sem suplemento."
+        elif key == "iron":
+            context_note = "Vitamina C (limão) melhora absorção; evite chá verde/preto 1h antes ou depois."
+
         report.append(
             {
                 "key": key,
                 "name": mt["name"],
+                "category": MICRO_CATEGORIES.get(key, "mineral"),
                 "unit": mt["unit"],
                 "factor_per_kg": float(mt["factor_per_kg"]),
+                "eaten": eaten,
+                "eaten_pct": eaten_pct,
                 "consumed": consumed,
                 "target": target_val,
                 "ul": ul_val,
@@ -1500,6 +1550,8 @@ def compute_micronutrients_report(
                 "deficit": deficit,
                 "status": status,
                 "status_label": status_labels[status],
+                "top_sources": top_sources,
+                "context_note": context_note,
             }
         )
     return report
@@ -1512,21 +1564,22 @@ def build_smart_alerts(
     by_key = {m["key"]: m for m in micros_report}
     alerts: list[dict[str, Any]] = []
 
-    # 1. Sódio intrínseco + ~3g de sal
+    # 1. Sódio intrínseco + ~3g de sal (dinâmico em relação ao limite seguro)
     na = by_key.get("sodium")
     if na:
         intrinsic_mg = na["consumed"]
-        est_with_salt = round(intrinsic_mg + 1170.0, 0)  # ~3g sal refinado ≈ 1170 mg Na
+        est_with_salt = round(intrinsic_mg + 1170.0, 0)
+        over_with_salt = na["ul"] > 0 and est_with_salt > na["ul"]
         alerts.append(
             {
                 "id": "sodium_salt",
                 "type": "sodium",
-                "severity": "info",
-                "title": "Sódio Intrínseco + Sal de Cozinha (~3 g/dia)",
+                "severity": "warning" if over_with_salt else "info",
+                "title": "Sódio natural + sal de cozinha",
                 "message": (
-                    f"O plano fornece ~{intrinsic_mg:.0f} mg de sódio intrínseco dos alimentos "
-                    f"(meta {na['target']:.0f} mg). Somando ~3 g de sal no preparo (~1.170 mg Na), "
-                    f"o total fica em ~{est_with_salt:.0f} mg — dentro da faixa segura (UL {na['ul']:.0f} mg)."
+                    f"Os alimentos somam ~{intrinsic_mg:.0f} mg de sódio natural (meta {na['target']:.0f} mg). "
+                    f"Com ~3 g de sal no preparo (+1.170 mg), vai a ~{est_with_salt:.0f} mg"
+                    + (f" — acima do limite de {na['ul']:.0f} mg; maneire no sal hoje." if over_with_salt else f" — dentro do limite seguro ({na['ul']:.0f} mg).")
                 ),
                 "related_micros": ["sodium"],
             }
@@ -1540,11 +1593,10 @@ def build_smart_alerts(
                 "id": "vit_d_sun",
                 "type": "vitamin_d",
                 "severity": "warning" if vit_d["pct"] < 75.0 else "info",
-                "title": "Vitamina D — Exposição Solar Estratégica",
+                "title": "Vitamina D e sol",
                 "message": (
-                    f"Ingestão alimentar em {vit_d['consumed']:.1f} {vit_d['unit']} ({vit_d['pct']:.0f}% da meta "
-                    f"de {vit_d['target']:.1f} {vit_d['unit']}). Recomenda-se 15–20 min de sol direto "
-                    f"3–4x/semana (braços/pernas) para síntese endógena adequada."
+                    f"A alimentação cobre {vit_d['consumed']:.1f} {vit_d['unit']} ({vit_d['pct']:.0f}% da meta). "
+                    f"15–20 min de sol direto 3–4x por semana completam a produção natural."
                 ),
                 "related_micros": ["vit_d"],
             }
@@ -1553,25 +1605,22 @@ def build_smart_alerts(
     # 3. Ferro + Taninos + Limão + Corte Cafeína
     iron = by_key.get("iron")
     vit_c = by_key.get("vit_c")
-    iron_msg = ""
-    if iron:
-        iron_msg = f"Ferro diário em {iron['consumed']:.1f} mg ({iron['pct']:.0f}% da meta). "
+    iron_msg = f"Ferro previsto em {iron['consumed']:.1f} mg ({iron['pct']:.0f}% da meta). " if iron else ""
     alerts.append(
         {
             "id": "iron_tannins_caffeine",
             "type": "absorption",
             "severity": "info",
-            "title": "Ferro + Taninos & Corte de Cafeína",
+            "title": "Absorção de ferro e cafeína",
             "message": (
-                f"{iron_msg}Use suco de limão no prato (Vitamina C potencializa absorção do ferro vegetal), "
-                f"evite chá verde/preto em janela de 1h antes/após almoço e jantar (taninos reduzem absorção) "
-                f"e respeite o corte de cafeína após {caffeine_cutoff_hour:02d}h."
+                f"{iron_msg}Espremer limão no prato ajuda na absorção do ferro vegetal; "
+                f"evite chá verde ou preto até 1h antes/após almoço e jantar e corte cafeína após {caffeine_cutoff_hour:02d}h."
             ),
             "related_micros": ["iron", "vit_c"] if vit_c else ["iron"],
         }
     )
 
-    # 4. Alertas dinâmicos para qualquer micro ACIMA UL ou outros em ATENÇÃO
+    # 4. Alertas dinâmicos para qualquer micro ACIMA UL
     for m in micros_report:
         if m["status"] == "ACIMA UL":
             alerts.append(
@@ -1579,10 +1628,10 @@ def build_smart_alerts(
                     "id": f"ul_{m['key']}",
                     "type": "ul_exceeded",
                     "severity": "danger",
-                    "title": f"{m['name']} Acima do Limite Seguro (UL)",
+                    "title": f"{m['name']} acima do limite seguro",
                     "message": (
-                        f"Consumo atual de {m['consumed']:.1f} {m['unit']} ultrapassa o UL de "
-                        f"{m['ul']:.1f} {m['unit']}. Revise porções ou suplementação."
+                        f"Previsto em {m['consumed']:.1f} {m['unit']}, acima do teto diário de "
+                        f"{m['ul']:.1f} {m['unit']}. Revise porções ou suplementos."
                     ),
                     "related_micros": [m["key"]],
                 }
@@ -1599,8 +1648,8 @@ def build_smart_alerts(
                 "id": "low_micros_summary",
                 "type": "deficit",
                 "severity": "warning",
-                "title": "Micronutrientes em Atenção (< 75%)",
-                "message": f"Pontos para reforçar no plano: {names}.",
+                "title": "Nutrientes abaixo de 75%",
+                "message": f"Vale reforçar no plano: {names}.",
                 "related_micros": [m["key"] for m in low_others],
             }
         )
@@ -1865,6 +1914,17 @@ def _evaluate_plan(
     open_totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
     off_diet_totals = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0, "fiber": 0.0, "cost_daily": 0.0}
     consumed_micros: dict[str, float] = {k: 0.0 for k in MICRO_KEYS}
+    eaten_micros: dict[str, float] = {k: 0.0 for k in MICRO_KEYS}
+    micro_sources: dict[str, dict[str, dict[str, Any]]] = {k: {} for k in MICRO_KEYS}
+
+    def _add_micro_source(mk: str, fid: str, fname: str, amt: float) -> None:
+        if amt <= 0:
+            return
+        bucket_s = micro_sources[mk].get(fid)
+        if bucket_s:
+            bucket_s["amount"] += amt
+        else:
+            micro_sources[mk][fid] = {"food_id": fid, "food_name": fname, "amount": amt}
 
     for mkey in sorted(meals_buckets.keys(), key=_meal_sort_key):
         m = meals_buckets[mkey]
@@ -1873,7 +1933,19 @@ def _evaluate_plan(
 
         if isinstance(frozen_micros, dict) and frozen_micros:
             for mk in MICRO_KEYS:
-                consumed_micros[mk] += float(frozen_micros.get(mk) or 0.0)
+                v = float(frozen_micros.get(mk) or 0.0)
+                consumed_micros[mk] += v
+                if m["completed"]:
+                    eaten_micros[mk] += v
+            # Também extrai fontes aproximadas a partir dos itens do snapshot
+            for it in m["items"]:
+                if not it.get("enabled", True):
+                    continue
+                ef = foods_map.get(it["food_id"])
+                if ef:
+                    nut = compute_item_nutrients(float(it.get("grams") or 0.0), ef)
+                    for mk in MICRO_KEYS:
+                        _add_micro_source(mk, ef["id"], ef["name"], nut[mk])
         else:
             for it in m["items"]:
                 if not it.get("enabled", True):
@@ -1883,6 +1955,9 @@ def _evaluate_plan(
                     nut = compute_item_nutrients(it["grams"], ef)
                     for mk in MICRO_KEYS:
                         consumed_micros[mk] += nut[mk]
+                        if m["completed"]:
+                            eaten_micros[mk] += nut[mk]
+                        _add_micro_source(mk, ef["id"], ef["name"], nut[mk])
 
         target_acc = consumed_totals if m["completed"] else open_totals
         target_acc["kcal"] += m["totals"]["kcal"]
@@ -1902,7 +1977,7 @@ def _evaluate_plan(
         }
         meals_list.append(m)
 
-    # Soma registros fora da dieta ao consumido de hoje
+    # Soma registros fora da dieta ao consumido de hoje (incluindo micros quando vinculado a alimento do catálogo!)
     for od in off_diet_items:
         off_diet_totals["kcal"] += float(od.get("kcal") or 0.0)
         off_diet_totals["protein"] += float(od.get("protein") or 0.0)
@@ -1910,6 +1985,17 @@ def _evaluate_plan(
         off_diet_totals["fat"] += float(od.get("fat") or 0.0)
         off_diet_totals["fiber"] += float(od.get("fiber") or 0.0)
         off_diet_totals["cost_daily"] += float(od.get("cost") or 0.0)
+        od_fid = od.get("food_id")
+        if od_fid and od_fid in foods_map:
+            ef = foods_map[od_fid]
+            ef_kcal = float(ef.get("kcal") or 0.0)
+            est_g = (float(od.get("kcal") or 0.0) / ef_kcal * 100.0) if ef_kcal > 0 else 0.0
+            if est_g > 0:
+                nut = compute_item_nutrients(est_g, ef)
+                for mk in MICRO_KEYS:
+                    consumed_micros[mk] += nut[mk]
+                    eaten_micros[mk] += nut[mk]
+                    _add_micro_source(mk, ef["id"], f"{ef['name']} (extra)", nut[mk])
 
     for k in consumed_totals:
         consumed_totals[k] += off_diet_totals[k]
@@ -1971,6 +2057,8 @@ def _evaluate_plan(
         "total_meals": total_meals,
         "adherence_pct": adherence_pct,
         "consumed_micros": consumed_micros,
+        "eaten_micros": eaten_micros,
+        "micro_sources": micro_sources,
         "foods_map": foods_map,
     }
 
@@ -2037,7 +2125,13 @@ def get_nutrition_overview(
     except ValueError:
         cutoff_hour = 16
 
-    micros = compute_micronutrients_report(maestri_db, ev["weight_kg"], ev["consumed_micros"])
+    micros = compute_micronutrients_report(
+        maestri_db,
+        ev["weight_kg"],
+        ev["consumed_micros"],
+        eaten_micros=ev.get("eaten_micros"),
+        micro_sources=ev.get("micro_sources"),
+    )
     smart_alerts = build_smart_alerts(micros, caffeine_cutoff_hour=cutoff_hour)
     night_hunger = get_night_hunger_assistant(
         base_db, maestri_db, log_date=ev["date"], meals_override=ev["meals"]
@@ -2083,7 +2177,13 @@ def get_micros_overview(
         cutoff_hour = int(settings.get("caffeine_cutoff_hour", "16"))
     except ValueError:
         cutoff_hour = 16
-    micros = compute_micronutrients_report(maestri_db, ev["weight_kg"], ev["consumed_micros"])
+    micros = compute_micronutrients_report(
+        maestri_db,
+        ev["weight_kg"],
+        ev["consumed_micros"],
+        eaten_micros=ev.get("eaten_micros"),
+        micro_sources=ev.get("micro_sources"),
+    )
     smart_alerts = build_smart_alerts(micros, caffeine_cutoff_hour=cutoff_hour)
     return {
         "date": ev["date"],
