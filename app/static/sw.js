@@ -1,8 +1,12 @@
-const CACHE_NAME = "balanca-inteligente-v3";
+const CACHE_NAME = "quiron-v4";
 const STATIC_ASSETS = [
   "/static/icon-192.png",
   "/static/icon.png",
   "/static/favicon.png",
+  "/static/brand/quiron-light-sage.png",
+  "/static/brand/quiron-light-sand.png",
+  "/static/brand/quiron-dark-graphite.png",
+  "/static/brand/quiron-dark-amber.png",
   "/static/manifest.json"
 ];
 
@@ -26,20 +30,15 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Nunca intercepta SSE ou requisições fora da origem
   if (url.origin !== self.location.origin || url.pathname === "/api/stream") return;
-
-  // API sempre network-only
   if (url.pathname.startsWith("/api/")) return;
 
-  // Navegação (incluindo start_url "/"): sempre network-first com fallback offline
-  // (atende ao requisito obrigatório do Chrome WebAPK sem servir cache desatualizado de auth)
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(
         () =>
           new Response(
-            "<!doctype html><html lang='pt-BR'><body style='background:#0b1120;color:#f1f5f9;font-family:sans-serif;display:grid;place-items:center;min-height:100vh;text-align:center'><div><h2>Sem conexão com o CasaOS</h2><p>Verifique sua internet e tente novamente.</p></div></body></html>",
+            "<!doctype html><html lang='pt-BR'><body style='background:#f7f7f5;color:#141618;font-family:Inter,sans-serif;display:grid;place-items:center;min-height:100vh;text-align:center'><div><h2>Sem conexão com o servidor</h2><p>Verifique sua rede e tente novamente.</p></div></body></html>",
             { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
           )
       )
@@ -47,7 +46,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Demais estáticos: network-first com fallback em cache
   event.respondWith(
     fetch(req).catch(() => caches.match(req))
   );

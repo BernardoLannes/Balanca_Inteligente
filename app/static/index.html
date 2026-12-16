@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Quíron" />
   <title>Quíron</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png" />
-  <link rel="apple-touch-icon" href="/static/icon.png" />
+  <link rel="icon" type="image/png" href="/static/brand/favicon-light-sage.png?v=20261215e" />
+  <link rel="apple-touch-icon" href="/static/brand/quiron-light-sage.png?v=20261215e" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <script>
     (function () {
@@ -25,6 +25,10 @@
           document.documentElement.setAttribute("data-theme", t);
           var m = document.querySelector('meta[name="theme-color"]');
           if (m) m.setAttribute("content", bgMap[t]);
+          var f = document.querySelector('link[rel="icon"]');
+          if (f) f.setAttribute("href", "/static/brand/favicon-" + t + ".png?v=20261215e");
+          var a = document.querySelector('link[rel="apple-touch-icon"]');
+          if (a) a.setAttribute("href", "/static/brand/quiron-" + t + ".png?v=20261215e");
         }
       } catch (e) {}
     })();
@@ -33,14 +37,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215d" />
+  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215e" />
 </head>
 <body>
   <div class="container">
     <header class="q-header">
       <div class="brand">
-        <div class="brand-mark" style="overflow:hidden;padding:0">
-          <img src="/static/icon.png" alt="Quíron" style="width:100%;height:100%;object-fit:cover;display:block" />
+        <div class="q-avatar" style="width:34px;height:34px">
+          <img data-quiron-brand src="/static/brand/quiron-light-sage.png?v=20261215e" alt="Quíron" class="q-brand-img" />
         </div>
         <h1>Quíron</h1>
       </div>
@@ -129,7 +133,7 @@
         CháDex
       </button>
       <button type="button" class="maestri-tab-btn" data-tab="copilot">
-        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 10.64A7.5 7.5 0 1 1 13.36 5.64"/><path d="M12 12l6.5-6.5"/><path d="M15 5.5h3.5V9"/><path d="M15.5 15.5L19 19"/></svg>
         Quíron <span class="tab-dot offline" data-ai-status-dot></span>
       </button>
     </nav>
@@ -310,7 +314,7 @@
       <span>CháDex</span>
     </button>
     <button type="button" class="maestri-bnav-btn" data-tab="copilot">
-      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <svg class="q-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 10.64A7.5 7.5 0 1 1 13.36 5.64"/><path d="M12 12l6.5-6.5"/><path d="M15 5.5h3.5V9"/><path d="M15.5 15.5L19 19"/></svg>
       <span>Quíron</span>
     </button>
   </nav>
@@ -1666,12 +1670,12 @@
     connectSSE();
     setInterval(() => api("/api/status").then(renderStatus).catch(() => {}), 15000);
   </script>
-  <script src="/static/js/maestri_api.js?v=20261215d"></script>
-  <script src="/static/js/maestri_biometrics.js?v=20261215d"></script>
-  <script src="/static/js/maestri_nutrition.js?v=20261215d"></script>
-  <script src="/static/js/maestri_workouts.js?v=20261215d"></script>
-  <script src="/static/js/maestri_chadex.js?v=20261215d"></script>
-  <script src="/static/js/maestri_copilot.js?v=20261215d"></script>
-  <script src="/static/js/maestri_fab.js?v=20261215d"></script>
+  <script src="/static/js/maestri_api.js?v=20261215e"></script>
+  <script src="/static/js/maestri_biometrics.js?v=20261215e"></script>
+  <script src="/static/js/maestri_nutrition.js?v=20261215e"></script>
+  <script src="/static/js/maestri_workouts.js?v=20261215e"></script>
+  <script src="/static/js/maestri_chadex.js?v=20261215e"></script>
+  <script src="/static/js/maestri_copilot.js?v=20261215e"></script>
+  <script src="/static/js/maestri_fab.js?v=20261215e"></script>
 </body>
 </html>

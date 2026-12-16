@@ -27,7 +27,7 @@
     nutrition: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
     workouts: '<path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/>',
     tea: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/><path d="M6 2v3M10 2v3M14 2v3"/>',
-    assistant: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/>',
+    assistant: '<path d="M18.36 10.64A7.5 7.5 0 1 1 13.36 5.64"/><path d="M12 12l6.5-6.5"/><path d="M15 5.5h3.5V9"/><path d="M15.5 15.5L19 19"/>',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>',
@@ -69,12 +69,32 @@
     return "light-sage";
   }
 
+  const BRAND_VER = "20261215e";
+
+  function brandIconUrl(themeId) {
+    const id = THEMES.some((t) => t.id === themeId) ? themeId : getTheme();
+    return `/static/brand/quiron-${id}.png?v=${BRAND_VER}`;
+  }
+
+  function faviconUrl(themeId) {
+    const id = THEMES.some((t) => t.id === themeId) ? themeId : getTheme();
+    return `/static/brand/favicon-${id}.png?v=${BRAND_VER}`;
+  }
+
   function setTheme(themeId) {
     const target = THEMES.find((t) => t.id === themeId) || THEMES[0];
     document.documentElement.setAttribute("data-theme", target.id);
     try { localStorage.setItem(THEME_STORAGE_KEY, target.id); } catch (_) {}
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", target.bg);
+    const fav = document.querySelector('link[rel="icon"]');
+    if (fav) fav.setAttribute("href", faviconUrl(target.id));
+    const apple = document.querySelector('link[rel="apple-touch-icon"]');
+    if (apple) apple.setAttribute("href", brandIconUrl(target.id));
+    const bUrl = brandIconUrl(target.id);
+    document.querySelectorAll("img[data-quiron-brand]").forEach((img) => {
+      if (img.getAttribute("src") !== bUrl) img.setAttribute("src", bUrl);
+    });
     document.querySelectorAll("[data-theme-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-theme-opt") === target.id);
     });
@@ -752,6 +772,8 @@
     THEMES,
     getTheme,
     setTheme,
+    brandIconUrl,
+    faviconUrl,
     chartTheme,
     icon,
     skeletonHtml,

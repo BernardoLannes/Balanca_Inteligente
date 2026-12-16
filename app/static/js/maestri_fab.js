@@ -131,9 +131,12 @@
     fab.id = "maestriFabBtn";
     fab.type = "button";
     fab.className = "m-fab";
+    const brandUrl = (window.MaestriAPI && MaestriAPI.brandIconUrl)
+      ? MaestriAPI.brandIconUrl()
+      : "/static/brand/quiron-light-sage.png?v=20261215e";
     fab.setAttribute("aria-label", "Abrir Quíron");
     fab.innerHTML = `
-      <svg class="q-ico" viewBox="0 0 24 24" style="color:var(--accent)" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span class="q-avatar sm" style="border-color:rgba(255,255,255,0.25)"><img data-quiron-brand src="${brandUrl}" alt="" class="q-brand-img" /></span>
       <span>Quíron</span>
       <span class="m-fab-dot" data-ai-status-dot></span>
     `;
@@ -199,7 +202,9 @@
     }
     st.open = true;
     const bd = document.getElementById("maestriDrawerBackdrop");
+    const dr = document.getElementById("maestriDrawer");
     if (bd) bd.classList.add("open");
+    if (dr) dr.classList.add("open");
 
     if (!st.loadedByMode[st.mode]) {
       render();
@@ -226,7 +231,9 @@
   function close() {
     st.open = false;
     const bd = document.getElementById("maestriDrawerBackdrop");
+    const dr = document.getElementById("maestriDrawer");
     if (bd) bd.classList.remove("open");
+    if (dr) dr.classList.remove("open");
   }
 
   function toggle() {
@@ -592,9 +599,14 @@
     const msgs = currentMessages();
     const modeLabel = MODE_LABELS[st.mode] || st.mode;
 
+    const brandUrl = (window.MaestriAPI && MaestriAPI.brandIconUrl)
+      ? MaestriAPI.brandIconUrl()
+      : "/static/brand/quiron-light-sage.png?v=20261215e";
+
     drawer.innerHTML = `
       <div class="m-drawer-head">
         <div class="m-row" style="gap:8px">
+          <span class="q-avatar"><img data-quiron-brand src="${brandUrl}" alt="Quíron" class="q-brand-img" /></span>
           <strong style="font-size:0.96rem">Quíron</strong>
           <span class="m-badge ${configured ? "ok" : "warn"}">
             ${configured ? "Online" : "Offline"}
@@ -629,10 +641,13 @@
           ${MaestriAPI.skeletonHtml(2)}
         ` : (msgs.length ? msgs.map((m, idx) => renderMessage(m, idx, msgs.length)).join("") : `
           <div class="m-drawer-welcome">
-            <strong>Quíron · ${esc(modeLabel)}</strong>
-            <p class="m-xs" style="margin:6px 0 0;line-height:1.5">
-              Conversa dedicada a <strong>${esc(modeLabel)}</strong>. Qualquer alteração no app só é aplicada depois da sua confirmação.
-            </p>
+            <span class="q-avatar lg"><img data-quiron-brand src="${brandUrl}" alt="Quíron" class="q-brand-img" /></span>
+            <div>
+              <strong>Quíron · ${esc(modeLabel)}</strong>
+              <p class="m-xs" style="margin:5px 0 0;line-height:1.5">
+                Conversa dedicada a <strong>${esc(modeLabel)}</strong>. Qualquer alteração no app só é aplicada depois da sua confirmação.
+              </p>
+            </div>
           </div>
         `)}
         ${st.busy ? `<div class="m-chat-msg is-ai"><div class="m-chat-bubble m-muted">Analisando seus dados...</div></div>` : ""}

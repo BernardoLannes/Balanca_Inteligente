@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#f7f7f5" />
   <title>Entrar — Quíron</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png" />
-  <link rel="apple-touch-icon" href="/static/icon.png" />
+  <link rel="icon" type="image/png" href="/static/brand/favicon-light-sage.png?v=20261215e" />
+  <link rel="apple-touch-icon" href="/static/brand/quiron-light-sage.png?v=20261215e" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215d" />
+  <link rel="stylesheet" href="/static/css/maestri.css?v=20261215e" />
   <script>
     (function () {
       try {
@@ -89,8 +89,8 @@
   <main class="login-shell">
     <div class="login-head">
       <div class="login-brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg class="q-ico" viewBox="0 0 24 24"><path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/><path d="M9 11a3 3 0 0 1 6 0"/><path d="M12 11l1.5-1.5"/></svg>
+        <span class="q-avatar" style="width:36px;height:36px" aria-hidden="true">
+          <img data-quiron-brand src="/static/brand/quiron-light-sage.png?v=20261215e" alt="Quíron" class="q-brand-img" />
         </span>
         <h1>Quíron</h1>
       </div>
@@ -120,9 +120,18 @@
 
   <script>
     function pickTheme(id) {
+      var bgMap = { "light-sage": "#f7f7f5", "light-sand": "#f6f3ee", "dark-graphite": "#111214", "dark-amber": "#121110" };
+      if (!bgMap[id]) id = "light-sage";
       document.documentElement.setAttribute("data-theme", id);
       try { localStorage.setItem("quiron_theme", id); } catch (e) {}
-      document.querySelectorAll(".login-dot-btn").forEach((b) => {
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", bgMap[id]);
+      var fav = document.querySelector('link[rel="icon"]');
+      if (fav) fav.setAttribute("href", "/static/brand/favicon-" + id + ".png?v=20261215e");
+      document.querySelectorAll("img[data-quiron-brand]").forEach(function (img) {
+        img.setAttribute("src", "/static/brand/quiron-" + id + ".png?v=20261215e");
+      });
+      document.querySelectorAll(".login-dot-btn").forEach(function (b) {
         b.classList.toggle("active", b.getAttribute("data-t") === id);
       });
     }

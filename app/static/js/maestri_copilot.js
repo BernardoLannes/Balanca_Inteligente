@@ -88,9 +88,12 @@
         <!-- 1. Conversas por assunto -->
         <div class="m-card">
           <div class="m-card-head">
-            <div>
-              <h2>Conversar com o Quíron</h2>
-              <div class="m-xs">Cada assunto guarda sua própria conversa e sempre pede confirmação antes de alterar qualquer dado.</div>
+            <div class="m-row" style="gap:12px;align-items:center">
+              <span class="q-avatar lg"><img data-quiron-brand src="${MaestriAPI.brandIconUrl()}" alt="Quíron" class="q-brand-img" /></span>
+              <div>
+                <h2>Conversar com o Quíron</h2>
+                <div class="m-xs">Cada assunto guarda sua própria conversa e sempre pede confirmação antes de alterar qualquer dado.</div>
+              </div>
             </div>
             <div class="m-row">
               ${configured
