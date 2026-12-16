@@ -817,6 +817,9 @@ def _save_day_override(
         dis = sorted({int(x) for x in (override.get("disabled_item_ids") or [])})
         if dis:
             clean_ovr["disabled_item_ids"] = dis
+        ena = sorted({int(x) for x in (override.get("enabled_item_ids") or []) if int(x) not in dis})
+        if ena:
+            clean_ovr["enabled_item_ids"] = ena
         qov = {
             str(k): v
             for k, v in (override.get("qty_overrides") or {}).items()
@@ -895,12 +898,23 @@ def apply_day_meal_override(
                     continue
                 ovr = dict(logs.get(mk, {}).get("day_override") or {})
                 dis = set(int(x) for x in (ovr.get("disabled_item_ids") or []))
+                ena = set(int(x) for x in (ovr.get("enabled_item_ids") or []))
                 for iid in ids:
+                    tpl_on = bool(by_id.get(iid, {}).get("enabled", True))
                     if enabled:
                         dis.discard(iid)
+                        if not tpl_on:
+                            ena.add(iid)
+                        else:
+                            ena.discard(iid)
                     else:
-                        dis.add(iid)
+                        ena.discard(iid)
+                        if tpl_on:
+                            dis.add(iid)
+                        else:
+                            dis.discard(iid)
                 ovr["disabled_item_ids"] = sorted(dis)
+                ovr["enabled_item_ids"] = sorted(ena)
                 _save_day_override(maestri_db, date_str, mk, ovr)
                 affected_meals.append(mk)
             return {
@@ -913,18 +927,52 @@ def apply_day_meal_override(
 
         if item_id is None or int(item_id) not in by_id:
             raise ValueError("item_id inválido para toggle_item.")
-        mk = resolved_mkey or by_id[int(item_id)]["meal_key"]
+        iid = int(item_id)
+        mk = resolved_mkey or by_id[iid]["meal_key"]
         if logs.get(mk, {}).get("completed"):
             raise ValueError("Esta refeição já foi concluída hoje — desmarque primeiro para alterar.")
         ovr = dict(logs.get(mk, {}).get("day_override") or {})
         dis = set(int(x) for x in (ovr.get("disabled_item_ids") or []))
+        ena = set(int(x) for x in (ovr.get("enabled_item_ids") or []))
+        tpl_on = bool(by_id[iid].get("enabled", True))
         if enabled:
-            dis.discard(int(item_id))
+            dis.discard(iid)
+            if not tpl_on:
+                ena.add(iid)
+            else:
+                ena.discard(iid)
         else:
-            dis.add(int(item_id))
+            ena.discard(iid)
+            if tpl_on:
+                dis.add(iid)
+            else:
+                dis.discard(iid)
         ovr["disabled_item_ids"] = sorted(dis)
+        ovr["enabled_item_ids"] = sorted(ena)
         _save_day_override(maestri_db, date_str, mk, ovr)
-        return {"ok": True, "action": act, "date": date_str, "meal_key": mk, "item_id": int(item_id), "enabled": bool(enabled)}
+        return {"ok": True, "action": act, "date": date_str, "meal_key": mk, "item_id": iid, "enabled": bool(enabled)}
+
+    if act == "clear_toggle_for_open":
+        # Remove overrides conflitantes de hoje nas refeições abertas após alteração permanente no cardápio
+        target_ids = set()
+        if item_id is not None:
+            target_ids.add(int(item_id))
+        if food_id:
+            for it in plan_items:
+                if it["food_id"] == str(food_id).strip():
+                    target_ids.add(int(it["id"]))
+        for mk, log in logs.items():
+            if log.get("completed"):
+                continue
+            ovr = dict(log.get("day_override") or {})
+            if not ovr:
+                continue
+            dis = [int(x) for x in (ovr.get("disabled_item_ids") or []) if int(x) not in target_ids]
+            ena = [int(x) for x in (ovr.get("enabled_item_ids") or []) if int(x) not in target_ids]
+            ovr["disabled_item_ids"] = dis
+            ovr["enabled_item_ids"] = ena
+            _save_day_override(maestri_db, date_str, mk, ovr)
+        return {"ok": True, "action": act, "date": date_str}
 
     if act == "restore_disabled":
         target_meals = (
@@ -1584,10 +1632,26 @@ def _evaluate_plan(
 
     foods_map = get_foods_map(maestri_db)
     plan_items = list_meal_plan_items(maestri_db)
-    scale_factors = compute_scale_factors(plan_items, foods_map, targets)
     daily_logs = get_daily_meal_logs(maestri_db, date_str) if apply_daily_swaps else {}
     off_diet_items = list_off_diet_logs(maestri_db, date_str) if apply_daily_swaps else []
     pts_food = foods_map.get("pts")
+
+    # Para auto-escala do dia, considera os overrides de ativação/desativação das refeições abertas
+    # (assim, desativar ou reativar um item hoje recalcula imediatamente as porções das abertas!)
+    if apply_daily_swaps:
+        items_for_scale: list[dict[str, Any]] = []
+        for it in plan_items:
+            mk = it["meal_key"]
+            lg = daily_logs.get(mk, {})
+            ovr = (lg.get("day_override") or {}) if not (lg.get("completed") and force_open_meal_key != mk) else {}
+            dis = {int(x) for x in (ovr.get("disabled_item_ids") or [])}
+            ena = {int(x) for x in (ovr.get("enabled_item_ids") or [])}
+            iid = int(it["id"])
+            eff_on = True if iid in ena else (False if iid in dis else bool(it["enabled"]))
+            items_for_scale.append({**it, "enabled": eff_on})
+        scale_factors = compute_scale_factors(items_for_scale, foods_map, targets)
+    else:
+        scale_factors = compute_scale_factors(plan_items, foods_map, targets)
 
     # Agrupar por refeição preservando ordem canônica
     meals_buckets: dict[str, dict[str, Any]] = {}
@@ -1645,9 +1709,17 @@ def _evaluate_plan(
             continue
 
         disabled_ids = {int(x) for x in (day_ovr.get("disabled_item_ids") or [])}
+        enabled_ids = {int(x) for x in (day_ovr.get("enabled_item_ids") or [])}
         qty_overrides = day_ovr.get("qty_overrides") or {}
-        is_day_disabled = int(item["id"]) in disabled_ids
-        is_enabled = bool(item["enabled"]) and (not is_day_disabled)
+        iid = int(item["id"])
+        is_day_disabled = iid in disabled_ids
+        is_day_enabled = iid in enabled_ids
+        if is_day_enabled:
+            is_enabled = True
+        elif is_day_disabled:
+            is_enabled = False
+        else:
+            is_enabled = bool(item["enabled"])
 
         rule = (item.get("scale_rule") or "fixo").lower()
         qty_unit = (item.get("qty_unit") or "g").lower()

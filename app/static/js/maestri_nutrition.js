@@ -625,6 +625,7 @@
           </span>
           ${autoOn ? `<span class="m-num">Escala: Prot ×${fmt.num(sf.proteina ?? 1, 2)} · Carb ×${fmt.num(sf.carbo ?? 1, 2)} · Gord ×${fmt.num(sf.gordura ?? 1, 2)}</span>` : ""}
         </div>
+        ${st.aiSwapResult && st.subtab === "template" ? `<div class="q-divider"></div>${MaestriAPI.renderAiResultHtml("Sugestão de troca", st.aiSwapResult)}` : ""}
       </div>
 
       <div class="m-row-between">
@@ -647,21 +648,29 @@
               <div>
                 ${(meal.items || []).map((it) => {
                   const unit = it.qty_unit || "g";
+                  const isOn = it.enabled !== false;
                   const effQty = it.scaled_qty ?? it.qty ?? it.base_qty;
                   const ruleLbl = SCALE_RULE_LABELS[it.scale_rule] || "Fixo";
                   return `
-                    <div class="m-meal-item ${it.enabled === false ? "is-missing" : ""}">
-                      <div style="min-width:0;flex:1">
-                        <div class="m-meal-item-title">${esc(it.food_name || it.food_id)}</div>
-                        <div class="m-xs m-num">${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g</div>
-                      </div>
+                    <div class="m-meal-item ${isOn ? "" : "is-missing"}">
+                      <label class="m-meal-item-check" title="${isOn ? "Desativar no cardápio fixo" : "Reativar no cardápio fixo"}">
+                        <input type="checkbox" ${isOn ? "checked" : ""}
+                          onchange="MaestriNutrition.toggleMealItemEnabled(${Number(it.id)}, this.checked)" />
+                        <div style="min-width:0">
+                          <div class="m-meal-item-title">
+                            ${esc(it.food_name || it.food_id)}
+                            ${!isOn ? `<span class="m-badge warn">Desativado</span>` : ""}
+                          </div>
+                          <div class="m-xs m-num">${fmt.int(it.kcal)} kcal · P ${fmt.num(it.protein, 1)}g · C ${fmt.num(it.carbs, 1)}g · G ${fmt.num(it.fat, 1)}g</div>
+                        </div>
+                      </label>
                       <div class="m-num" style="text-align:right;font-weight:600;white-space:nowrap">
                         ${fmt.num(effQty, unit === "un" ? 1 : 0)} ${esc(unit)}
                         <div class="m-xs" style="font-weight:400">base ${fmt.num(it.base_qty, unit === "un" ? 1 : 0)}${esc(unit)} · ${esc(ruleLbl)}</div>
                       </div>
                       <div class="m-row" style="gap:3px;flex-wrap:nowrap">
                         <button type="button" class="small ghost" title="Sugerir troca" onclick="MaestriNutrition.runAiSwap('${esc(it.food_id)}')">${icon("swap", "sm")}</button>
-                        <button type="button" class="small ghost" title="Editar no cardápio" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)}, { defaultScope: 'template' })">${icon("edit", "sm")}</button>
+                        <button type="button" class="small ghost" title="Editar" onclick="MaestriNutrition.openMealItemModal(${Number(it.id)}, { defaultScope: 'today' })">${icon("edit", "sm")}</button>
                         <button type="button" class="small danger" title="Remover do cardápio" onclick="MaestriNutrition.deleteMealItem(${Number(it.id)})">${icon("x", "sm")}</button>
                       </div>
                     </div>
@@ -1047,47 +1056,175 @@
     }
   }
 
+  function openToggleScopeModal({ label, enabled, onToday, onAllDays }) {
+    const { esc } = MaestriAPI;
+    const verb = enabled ? "Reativar" : "Desativar";
+    let handled = false;
+    MaestriAPI.openModal({
+      title: `${verb} · ${label}`,
+      size: "sm",
+      html: `
+        <div class="m-stack" style="gap:12px">
+          <div style="font-size:13.5px;line-height:1.5;color:var(--text-secondary)">
+            Deseja ${enabled ? "reativar" : "desativar"} <strong>${esc(label)}</strong> apenas hoje ou para todos os dias no cardápio fixo?
+          </div>
+          <div class="m-xs">
+            Os macros e porções das refeições abertas serão recalculados automaticamente. Refeições já concluídas hoje permanecem intactas.
+          </div>
+          <div class="m-stack" style="gap:8px;margin-top:4px">
+            <button type="button" class="primary" style="justify-content:center" id="tgScopeToday">
+              Só hoje (${esc(st.date)} · refeições abertas)
+            </button>
+            <button type="button" style="justify-content:center" id="tgScopeAll">
+              Todos os dias (cardápio fixo)
+            </button>
+            <button type="button" class="ghost" style="justify-content:center" id="tgScopeCancel">
+              Cancelar
+            </button>
+          </div>
+        </div>
+      `,
+      onMount(body, close) {
+        const done = () => { handled = true; close(); };
+        body.querySelector("#tgScopeToday").addEventListener("click", async () => {
+          done();
+          await onToday();
+        });
+        body.querySelector("#tgScopeAll").addEventListener("click", async () => {
+          done();
+          await onAllDays();
+        });
+        body.querySelector("#tgScopeCancel").addEventListener("click", () => {
+          done();
+          render();
+        });
+        // Se o modal for fechado pelo X/Esc sem escolher, re-renderiza para restaurar o checkbox
+        const bd = document.querySelector(".m-modal-backdrop");
+        if (bd) {
+          const obs = new MutationObserver(() => {
+            if (!document.body.contains(bd)) {
+              obs.disconnect();
+              if (!handled) render();
+            }
+          });
+          obs.observe(document.body, { childList: true });
+        }
+      },
+    });
+  }
+
   async function toggleTodayItem(mealKey, itemId, enabled) {
-    try {
-      await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
-        method: "POST",
-        body: {
-          action: "toggle_item",
-          log_date: st.date,
-          meal_key: mealKey,
-          item_id: Number(itemId),
-          enabled: Boolean(enabled),
-        },
-      });
-      MaestriAPI.showToast(enabled ? "Item incluído hoje." : "Item desmarcado só hoje.", enabled ? "ok" : "info");
-      await load();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
+    const found = findMealItemById(itemId);
+    const label = found?.item?.food_name || found?.item?.food_id || "item";
+    openToggleScopeModal({
+      label,
+      enabled: Boolean(enabled),
+      onToday: async () => {
+        try {
+          await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+            method: "POST",
+            body: {
+              action: "toggle_item",
+              log_date: st.date,
+              meal_key: mealKey,
+              item_id: Number(itemId),
+              enabled: Boolean(enabled),
+            },
+          });
+          MaestriAPI.showToast(
+            enabled ? `${label} reativado só hoje — recalculado.` : `${label} desativado só hoje — recalculado.`,
+            enabled ? "ok" : "info"
+          );
+          await load();
+        } catch (err) {
+          MaestriAPI.showToast(err.message, "err");
+          render();
+        }
+      },
+      onAllDays: async () => {
+        try {
+          await MaestriAPI.fetchJson(`/api/maestri/nutrition/meal-plan/${Number(itemId)}`, {
+            method: "PUT",
+            body: { enabled: Boolean(enabled) },
+          });
+          await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+            method: "POST",
+            body: {
+              action: "clear_toggle_for_open",
+              log_date: st.date,
+              item_id: Number(itemId),
+            },
+          });
+          st.shopping = null;
+          MaestriAPI.showToast(
+            enabled ? `${label} reativado no cardápio fixo — recalculado.` : `${label} desativado no cardápio fixo — recalculado.`,
+            enabled ? "ok" : "info"
+          );
+          await load();
+        } catch (err) {
+          MaestriAPI.showToast(err.message, "err");
+          render();
+        }
+      },
+    });
   }
 
   async function toggleTodaySaladItem(foodId, enabled, mealKey) {
-    try {
-      const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
-        method: "POST",
-        body: {
-          action: "toggle_item",
-          log_date: st.date,
-          meal_key: mealKey,
-          food_id: foodId,
-          enabled: Boolean(enabled),
-          sync_open_meals_by_food_id: true,
-        },
-      });
-      const nOpen = (res.affected_meals || []).length;
-      MaestriAPI.showToast(
-        enabled ? "Item marcado nas refeições abertas de hoje." : `Desmarcado em ${nOpen} refeição(ões) aberta(s) de hoje.`,
-        enabled ? "ok" : "info"
-      );
-      await load();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
+    const food = st.foods.find((f) => f.id === foodId);
+    const label = food?.name || foodId;
+    openToggleScopeModal({
+      label: `${label} (salada)`,
+      enabled: Boolean(enabled),
+      onToday: async () => {
+        try {
+          const res = await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+            method: "POST",
+            body: {
+              action: "toggle_item",
+              log_date: st.date,
+              meal_key: mealKey,
+              food_id: foodId,
+              enabled: Boolean(enabled),
+              sync_open_meals_by_food_id: true,
+            },
+          });
+          const nOpen = (res.affected_meals || []).length;
+          MaestriAPI.showToast(
+            enabled ? `${label} reativado nas abertas de hoje.` : `${label} desativado em ${nOpen} refeição(ões) aberta(s) de hoje.`,
+            enabled ? "ok" : "info"
+          );
+          await load();
+        } catch (err) {
+          MaestriAPI.showToast(err.message, "err");
+          render();
+        }
+      },
+      onAllDays: async () => {
+        try {
+          await MaestriAPI.fetchJson("/api/maestri/nutrition/salad/availability", {
+            method: "POST",
+            body: { food_id: foodId, enabled: Boolean(enabled), meal_key: mealKey, sync_all_meals: true },
+          });
+          await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+            method: "POST",
+            body: {
+              action: "clear_toggle_for_open",
+              log_date: st.date,
+              food_id: foodId,
+            },
+          });
+          st.shopping = null;
+          MaestriAPI.showToast(
+            enabled ? `${label} reativado na salada para todos os dias.` : `${label} desativado na salada para todos os dias.`,
+            enabled ? "ok" : "info"
+          );
+          await load();
+        } catch (err) {
+          MaestriAPI.showToast(err.message, "err");
+          render();
+        }
+      },
+    });
   }
 
   async function restoreTodayMeal(mealKey) {
@@ -1595,7 +1732,8 @@
     const it = found ? found.item : null;
     const mealKey = it?.meal_key || defaults.mealKey || (defaults.isExtra ? "extra" : "almoco");
     const mealName = it?.meal_name || found?.meal?.meal_name || defaults.mealName || (defaults.isExtra ? "Refeição Extra" : "Almoço");
-    let scope = defaults.defaultScope || (it ? "today" : "template");
+    let scope = it ? (defaults.defaultScope || "today") : (defaults.defaultScope || "template");
+    if (it && defaults.defaultScope !== "template") scope = "today";
 
     MaestriAPI.openModal({
       title: it ? `Editar · ${it.food_name || it.food_id}` : "Adicionar item no cardápio",
@@ -1957,18 +2095,58 @@
   }
 
   async function runAiSwap(foodId) {
-    const reason = prompt("Motivo da troca (opcional, ex.: preço alto, enjoei, em falta):", "economizar mantendo macros");
-    if (reason === null) return;
-    try {
-      MaestriAPI.showToast("Buscando alternativas...", "info");
-      st.aiSwapResult = await MaestriAPI.fetchJson("/api/maestri/ai/nutrition-swap", {
-        method: "POST",
-        body: { food_id: foodId, reason: reason.trim() },
-      });
-      render();
-    } catch (err) {
-      MaestriAPI.showToast(err.message, "err");
-    }
+    const { esc } = MaestriAPI;
+    const food = st.foods.find((f) => f.id === foodId);
+    const foodName = food?.name || foodId;
+    const quickReasons = [
+      "Economizar mantendo macros",
+      "Enjoei desse alimento",
+      "Em falta em casa hoje",
+      "Mais proteína por caloria",
+    ];
+    MaestriAPI.openModal({
+      title: `Sugerir troca · ${foodName}`,
+      size: "sm",
+      html: `
+        <form id="aiSwapReasonForm">
+          <div class="field" style="margin-bottom:10px">
+            <label>Motivo da troca (opcional)</label>
+            <input type="text" id="aiSwapReasonInput" value="Economizar mantendo macros" placeholder="Ex.: preço alto, enjoei, em falta..." />
+          </div>
+          <div class="chip-group" style="margin-bottom:14px">
+            ${quickReasons.map((r) => `<button type="button" class="chip ai-swap-preset" data-r="${esc(r)}">${esc(r)}</button>`).join("")}
+          </div>
+          <div class="m-row" style="justify-content:flex-end;gap:8px">
+            <button type="button" onclick="MaestriAPI.closeModal()">Cancelar</button>
+            <button type="submit" class="primary">Buscar alternativas</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        const inp = body.querySelector("#aiSwapReasonInput");
+        body.querySelectorAll(".ai-swap-preset").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            inp.value = btn.dataset.r || "";
+            inp.focus();
+          });
+        });
+        body.querySelector("#aiSwapReasonForm").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const reason = (inp.value || "").trim();
+          close();
+          try {
+            MaestriAPI.showToast("Buscando alternativas...", "info");
+            st.aiSwapResult = await MaestriAPI.fetchJson("/api/maestri/ai/nutrition-swap", {
+              method: "POST",
+              body: { food_id: foodId, reason },
+            });
+            render();
+          } catch (err) {
+            MaestriAPI.showToast(err.message, "err");
+          }
+        });
+      },
+    });
   }
 
   async function runAiNightHunger() {
@@ -1996,7 +2174,12 @@
         method: "PUT",
         body: { enabled: Boolean(enabled) },
       });
-      MaestriAPI.showToast(enabled ? "Item disponível." : "Item em falta — valores recalculados.", enabled ? "ok" : "warn");
+      await MaestriAPI.fetchJson("/api/maestri/nutrition/day-override", {
+        method: "POST",
+        body: { action: "clear_toggle_for_open", log_date: st.date, item_id: Number(itemId) },
+      });
+      st.shopping = null;
+      MaestriAPI.showToast(enabled ? "Item reativado no cardápio — recalculado." : "Item desativado no cardápio — recalculado.", enabled ? "ok" : "info");
       await load();
     } catch (err) {
       MaestriAPI.showToast(err.message, "err");
